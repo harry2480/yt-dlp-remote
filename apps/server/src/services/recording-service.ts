@@ -79,7 +79,12 @@ export function createImmediateRecording(
 }
 
 type StopResult =
-	| { ok: true; status: RecordingStatus; signalWorker: boolean }
+	| {
+			ok: true;
+			status: RecordingStatus;
+			signalWorker: boolean /** この要求で状態が変わったか */;
+			changed: boolean;
+	  }
 	| { ok: false; error: 'not_found' | 'not_stoppable'; status?: RecordingStatus };
 
 /**
@@ -95,7 +100,7 @@ export function requestRecordingStop(deps: ServiceDeps, id: string): StopResult 
 		if (!current) return { ok: false, error: 'not_found' } as const;
 		// 既に停止処理中なら同じ結果を返す（冪等）
 		if (current.status === 'stopping') {
-			return { ok: true, status: current.status, signalWorker: true } as const;
+			return { ok: true, status: current.status, signalWorker: true, changed: false } as const;
 		}
 		const next: RecordingStatus | undefined =
 			current.status === 'queued'
@@ -128,6 +133,6 @@ export function requestRecordingStop(deps: ServiceDeps, id: string): StopResult 
 				createdAt: now,
 			})
 			.run();
-		return { ok: true, status: next, signalWorker: next === 'stopping' } as const;
+		return { ok: true, status: next, signalWorker: next === 'stopping', changed: true } as const;
 	});
 }

@@ -1,6 +1,11 @@
-import { type CreateRecordingResponse, createRecordingRequestSchema } from '@app/shared';
+import {
+	type CreateRecordingResponse,
+	createRecordingRequestSchema,
+	type ServerEvent,
+} from '@app/shared';
 import { Hono } from 'hono';
 import type { AppDatabase } from '../database/client';
+import { recordingStatusEvent } from '../events/recording-events';
 import type { RequestIdVariables } from '../middleware/request-id';
 import { createImmediateRecording, requestRecordingStop } from '../services/recording-service';
 import { errorResponse } from './errors';
@@ -11,11 +16,17 @@ type RecordingRoutesDeps = {
 	onRecordingQueued?: () => void;
 	/** 停止要求を録画ワーカーへ伝える（録画プロセスへシグナルを送る） */
 	onRecordingStopRequested?: (id: string) => void;
+	/** 状態の変化を SSE へ流す（§14） */
+	publish?: (event: ServerEvent) => void;
 };
 
 /** 録画 API（§11.3）。録画の完了を待たずに 202 を返す（§7.3） */
 export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 	const app = new Hono<{ Variables: RequestIdVariables }>();
+	function publishStatus(id: string, status: CreateRecordingResponse['status']) {
+		const event = recordingStatusEvent(id, status);
+		if (event) deps.publish?.(event);
+	}
 
 	app.post('/', async (c) => {
 		const body = await c.req.json().catch(() => undefined);
@@ -48,6 +59,7 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		c.get('logger')
 			.child({ category: 'recording', recordingId: result.id })
 			.info('即時録画を受け付けました');
+		publishStatus(result.id, result.status);
 		deps.onRecordingQueued?.();
 		const response: CreateRecordingResponse = { id: result.id, status: result.status };
 		return c.json(response, 202);
@@ -71,6 +83,8 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		c.get('logger')
 			.child({ category: 'recording', recordingId: id })
 			.info({ status: result.status }, '録画の停止要求を受け付けました');
+		// 既に stopping だった場合（再送）は状態が変わっていないため通知しない
+		if (result.changed) publishStatus(id, result.status);
 		if (result.signalWorker) deps.onRecordingStopRequested?.(id);
 		const response: CreateRecordingResponse = { id, status: result.status };
 		return c.json(response, 202);

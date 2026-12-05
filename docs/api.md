@@ -46,12 +46,14 @@
 }
 ```
 
-| code                  | HTTP | 意味                                            |
-| --------------------- | ---- | ----------------------------------------------- |
-| `VALIDATION_ERROR`    | 400  | 入力形式の不正（`details` に Zod の検証結果）   |
-| `INVALID_YOUTUBE_URL` | 400  | 対応していない URL（`details.reason` に理由）   |
-| `RECORDING_CONFLICT`  | 409  | 同一動画 ID の未完了の録画・予約がある（§9.11） |
-| `INTERNAL_ERROR`      | 500  | 内部エラー                                      |
+| code                      | HTTP | 意味                                            |
+| ------------------------- | ---- | ----------------------------------------------- |
+| `VALIDATION_ERROR`        | 400  | 入力形式の不正（`details` に Zod の検証結果）   |
+| `INVALID_YOUTUBE_URL`     | 400  | 対応していない URL（`details.reason` に理由）   |
+| `RECORDING_CONFLICT`      | 409  | 同一動画 ID の未完了の録画・予約がある（§9.11） |
+| `RECORDING_NOT_FOUND`     | 404  | 録画ジョブが存在しない                          |
+| `RECORDING_NOT_STOPPABLE` | 409  | 終了済みの録画を停止しようとした                |
+| `INTERNAL_ERROR`          | 500  | 内部エラー                                      |
 
 ## 2. 認証API
 
@@ -119,7 +121,12 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 
 ### 3.2 停止・再実行
 
-- `POST /recordings/:id/stop`：停止要求を記録し、ジョブを `stopping` にします（§FR-007）。既に終了している録画には `409` を返します（案）。
+- `POST /recordings/:id/stop`：停止要求を記録し、`202` と `{ "id", "status" }` を返します（§FR-007）。
+  - 実行中のジョブは `stopping` にし、録画ワーカーが録画プロセスへ SIGINT を送ります。`graceful_stop_timeout`（既定 30 秒）以内に終了しなければ、プロセスグループへ SIGKILL を送ります。
+  - シグナルを送る前に、PID と OS 上のプロセス開始時刻（`ps -o lstart`）を照合します。一致しなければシグナルを送らず、`PROCESS_MISMATCH` をログに残します（§7.2）。
+  - 実行前（`queued`）のジョブは、そのまま `cancelled` にします。
+  - 停止理由は `user_requested` として記録し、自動で再試行しません（§7.5）。停止後に有効なファイルがあれば `completed` になります。
+  - 既に `stopping` のジョブには同じ応答を返します。終了済みのジョブには `409`（`RECORDING_NOT_STOPPABLE`）、存在しないジョブには `404`（`RECORDING_NOT_FOUND`）を返します。
 - `POST /recordings/:id/retry`：再実行の対象状態は未決です（案：`failed` / `partial` / `interrupted` / `missed`）。手動停止済みのジョブは自動リトライしません（§7.5）。
 
 ## 4. 予約API

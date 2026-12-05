@@ -14,6 +14,7 @@ type AppDeps = {
 	db: AppDatabase;
 	logger: AppLogger;
 	onRecordingQueued?: () => void;
+	onRecordingStopRequested?: (id: string) => void;
 	loginRateLimiter?: LoginRateLimiter;
 	/** 公開オリジン（YTLR_PUBLIC_ORIGIN）。変更系リクエストの Origin を完全一致で検証する */
 	allowedOrigins?: readonly string[];
@@ -46,7 +47,11 @@ export function createApp(deps: AppDeps) {
 	);
 	app.route(
 		`${API_BASE_PATH}/recordings`,
-		createRecordingRoutes({ db: deps.db, onRecordingQueued: deps.onRecordingQueued }),
+		createRecordingRoutes({
+			db: deps.db,
+			onRecordingQueued: deps.onRecordingQueued,
+			onRecordingStopRequested: deps.onRecordingStopRequested,
+		}),
 	);
 	return app;
 }

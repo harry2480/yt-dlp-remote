@@ -83,6 +83,31 @@ describe('ログファイル', () => {
 		});
 	});
 
+	it('再起動したら、その日のいちばん大きい番号のファイルに書く（上限の手前で分割したファイルに戻らない）', () => {
+		const now = () => new Date('2026-12-05T10:00:00Z');
+		writeFileSync(path.join(dir, 'app-2026-12-05.log'), 'x'.repeat(90));
+		writeFileSync(path.join(dir, 'app-2026-12-05.1.log'), 'y'.repeat(95));
+		writeFileSync(path.join(dir, 'app-2026-12-05.2.log'), 'z'.repeat(10));
+		const writer = createRotatingFile({ directory: dir, prefix: 'app', maxFileBytes: 100, now });
+		writer.write('new\n');
+		writer.close();
+		expect(readFileSync(path.join(dir, 'app-2026-12-05.2.log'), 'utf8')).toBe(
+			`${'z'.repeat(10)}new\n`,
+		);
+		expect(statSync(path.join(dir, 'app-2026-12-05.log')).size).toBe(90);
+	});
+
+	it('ファイルを開けなかった後も、開けるようになれば書き続ける', () => {
+		const target = path.join(dir, 'logs');
+		writeFileSync(target, '');
+		const writer = createRotatingFile({ directory: target, prefix: 'app' });
+		expect(() => writer.write('a\n')).toThrow();
+		rmSync(target);
+		writer.write('b\n');
+		writer.close();
+		expect(readdirSync(target)).toHaveLength(1);
+	});
+
 	describe('cleanupLogs', () => {
 		function put(name: string, bytes = 10) {
 			writeFileSync(path.join(dir, name), 'x'.repeat(bytes));
@@ -157,6 +182,23 @@ describe('ログファイル', () => {
 			});
 			const logger = createLogger({ destination });
 			expect(() => logger.info('書けない')).not.toThrow();
+			destination.close();
+		});
+
+		it('保存期間が決まるまで（null の間）は片付けない', () => {
+			const directories = resolveLogDirectories({ YTLR_LOG_DIR: dir });
+			mkdirSync(directories.application, { recursive: true });
+			writeFileSync(path.join(directories.application, 'app-2026-10-01.log'), 'old');
+			const destination = createLogDestination({
+				directories,
+				retentionDays: null,
+				maxTotalBytes: 1,
+				now: () => new Date('2026-12-05T10:00:00Z'),
+			});
+			createLogger({ destination }).info('起動');
+			expect(readdirSync(directories.application)).toContain('app-2026-10-01.log');
+			destination.setRetentionDays(30);
+			expect(readdirSync(directories.application)).not.toContain('app-2026-10-01.log');
 			destination.close();
 		});
 

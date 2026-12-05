@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { API_BASE_PATH, DEFAULT_SETTINGS } from '@app/shared';
+import { API_BASE_PATH } from '@app/shared';
 import { createAdaptorServer } from '@hono/node-server';
 import { createApp } from './app';
 import { resolveServerConfig } from './config/server-config';
@@ -44,7 +44,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	// ログはファイルに書き、日付・サイズで分割して古いものを消す（§23.3）。端末から起動したときは画面にも出す
 	const logFiles = createLogDestination({
 		directories: resolveLogDirectories(env),
-		retentionDays: DEFAULT_SETTINGS.log_retention,
+		// 保存期間は設定を読んでから決める（それまでは片付けない）
+		retentionDays: null,
 		echo: process.stdout.isTTY ? process.stdout : undefined,
 	});
 	const logger = createLogger({ destination: logFiles });
@@ -205,6 +206,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	} catch (error) {
 		database.close();
 		releaseLock();
+		logFiles.close();
 		throw error;
 	}
 	server.on('error', (error) =>

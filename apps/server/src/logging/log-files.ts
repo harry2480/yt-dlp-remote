@@ -70,7 +70,6 @@ export function createRotatingFile(options: {
 	let fd: number | null = null;
 	let file: string | null = null;
 	let date = '';
-	let part = 0;
 	let size = 0;
 
 	function fileName(day: string, index: number): string {
@@ -80,16 +79,41 @@ export function createRotatingFile(options: {
 		);
 	}
 
-	function open(day: string) {
-		if (fd !== null) closeSync(fd);
-		mkdirSync(options.directory, { recursive: true, mode: 0o700 });
-		// 再起動したときは、その日の続きの番号から書く（上限に達したファイルには追記しない）
-		while (existsSync(fileName(day, part)) && statSync(fileName(day, part)).size >= maxBytes) {
-			part += 1;
+	/** その日のファイルのうち、いちばん大きい番号。無ければ null */
+	function lastPart(day: string): number | null {
+		if (!existsSync(options.directory)) return null;
+		const pattern = new RegExp(`^${options.prefix}-${day}(?:\\.(\\d+))?\\.log$`);
+		let last: number | null = null;
+		for (const name of readdirSync(options.directory)) {
+			const match = pattern.exec(name);
+			if (match) last = Math.max(last ?? 0, Number(match[1] ?? 0));
 		}
+		return last;
+	}
+
+	function closeCurrent() {
+		if (fd === null) return;
+		// 先に null にする。閉じた番号を残すと、OS が再利用した別のファイル（DB など）を後で閉じてしまう
+		const old = fd;
+		fd = null;
+		file = null;
+		closeSync(old);
+	}
+
+	/**
+	 * その日のファイルを開く。新しい行は常にいちばん大きい番号のファイルに書く（再起動後も時系列を保つ）。
+	 * next が true なら、いまのファイルに入らないので次の番号へ進む
+	 */
+	function open(day: string, next: boolean) {
+		closeCurrent();
+		mkdirSync(options.directory, { recursive: true, mode: 0o700 });
+		let part = lastPart(day) ?? 0;
+		const target = fileName(day, part);
+		if (next || (existsSync(target) && statSync(target).size >= maxBytes)) part += 1;
+		const opened = openSync(fileName(day, part), 'a', 0o600);
+		fd = opened;
 		file = fileName(day, part);
-		fd = openSync(file, 'a', 0o600);
-		size = fstatSync(fd).size;
+		size = fstatSync(opened).size;
 		date = day;
 	}
 
@@ -98,12 +122,10 @@ export function createRotatingFile(options: {
 			const day = utcDate(now());
 			const bytes = Buffer.byteLength(line);
 			if (fd === null || day !== date) {
-				part = 0;
-				open(day);
+				open(day, false);
 				options.onRotate?.();
 			} else if (size > 0 && size + bytes > maxBytes) {
-				part += 1;
-				open(day);
+				open(day, true);
 				options.onRotate?.();
 			}
 			if (fd === null) return;
@@ -111,10 +133,7 @@ export function createRotatingFile(options: {
 			size += bytes;
 		},
 		currentFile: () => file,
-		close() {
-			if (fd !== null) closeSync(fd);
-			fd = null;
-		},
+		close: closeCurrent,
 	};
 }
 
@@ -181,7 +200,8 @@ function categoryOf(line: string): string | undefined {
  */
 export function createLogDestination(options: {
 	directories: LogDirectories;
-	retentionDays: number;
+	/** 保存期間（日）。null の間（設定を読む前）は片付けない。既定より短い・長い設定のログを誤って消さないため */
+	retentionDays: number | null;
 	maxFileBytes?: number;
 	maxTotalBytes?: number;
 	/** 標準出力にも書く（開発時） */
@@ -193,6 +213,7 @@ export function createLogDestination(options: {
 	let retentionDays = options.retentionDays;
 	const writers: { directory: string; writer: FileWriter }[] = [];
 	const cleanup = () => {
+		if (retentionDays === null) return;
 		for (const { directory, writer } of writers) {
 			try {
 				cleanupLogs({

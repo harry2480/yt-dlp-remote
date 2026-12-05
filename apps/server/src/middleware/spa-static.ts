@@ -8,6 +8,7 @@ import { PathOutsideRootError, resolveWithinRoot } from '../storage/safe-path';
  * Web UI の静的ファイル配信（要件定義 §2.2）。
  * Vite のビルド結果を同一オリジンで配信し、SPA のルーティングのため、
  * 拡張子の無いパスには index.html を返す。API のパスは扱わない。
+ * セキュリティヘッダー（CSP など）は security-headers.ts で付ける。
  */
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -28,14 +29,6 @@ const CONTENT_TYPES: Record<string, string> = {
 
 /** Vite がファイル名にハッシュを付けるディレクトリ。内容が変われば名前が変わるため長くキャッシュする */
 const HASHED_DIRECTORY = 'assets/';
-
-function securityHeaders(): Record<string, string> {
-	return {
-		'X-Content-Type-Options': 'nosniff',
-		'X-Frame-Options': 'DENY',
-		'Referrer-Policy': 'no-referrer',
-	};
-}
 
 function respond(method: string, body: Buffer, headers: Record<string, string>): Response {
 	return new Response(method === 'HEAD' ? null : new Uint8Array(body), { status: 200, headers });
@@ -83,7 +76,6 @@ export function spaStaticMiddleware(options: { root: string }): MiddlewareHandle
 		if (body && file) {
 			const type = CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 			return respond(c.req.method, body, {
-				...securityHeaders(),
 				'Content-Type': type,
 				'Cache-Control': relative.startsWith(HASHED_DIRECTORY)
 					? 'public, max-age=31536000, immutable'
@@ -95,7 +87,6 @@ export function spaStaticMiddleware(options: { root: string }): MiddlewareHandle
 		const index = await readRegularFile(path.join(root, 'index.html'));
 		if (!index) return next();
 		return respond(c.req.method, index, {
-			...securityHeaders(),
 			'Content-Type': CONTENT_TYPES['.html'] ?? 'text/html',
 			'Cache-Control': 'no-cache',
 		});

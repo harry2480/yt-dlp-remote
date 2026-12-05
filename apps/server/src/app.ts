@@ -15,6 +15,7 @@ import { errorHandler } from './middleware/error-handler';
 import { originCheckMiddleware } from './middleware/origin-check';
 import { type RequestIdVariables, requestIdMiddleware } from './middleware/request-id';
 import { requireSessionMiddleware } from './middleware/require-session';
+import { securityHeadersMiddleware } from './middleware/security-headers';
 import { spaStaticMiddleware } from './middleware/spa-static';
 import type { ReadOnlySettings } from './services/settings-service';
 import type { StorageMonitor } from './storage/storage-monitor';
@@ -73,6 +74,8 @@ export function createApp(deps: AppDeps) {
 		});
 	const publish = eventBus.publish;
 	const { storage } = deps;
+	// エラー応答・404 を含むすべての応答に付ける
+	app.use(securityHeadersMiddleware());
 	app.use(requestIdMiddleware(deps.logger));
 	app.onError(errorHandler);
 	app.use(`${API_BASE_PATH}/*`, originCheckMiddleware({ allowedOrigins: deps.allowedOrigins }));

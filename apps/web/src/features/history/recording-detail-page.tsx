@@ -21,6 +21,7 @@ import {
 	STOP_REASON_LABELS,
 } from '@/lib/labels';
 import { cn } from '@/lib/utils';
+import { FilePlayback } from './file-playback';
 import { StatusBadge } from './history-page';
 import { thumbnailFor } from './history-query';
 
@@ -105,6 +106,11 @@ function FileRow({
 				{file.fileSize !== null && ` ・ ${formatBytes(file.fileSize)}`}
 				{file.containerFormat && ` ・ ${file.containerFormat}`}
 			</p>
+			<FilePlayback
+				recordingId={recording.id}
+				file={file}
+				recordingActive={ACTIVE.has(recording.status)}
+			/>
 			{file.availabilityStatus === 'missing' && (
 				<p className="text-destructive text-xs">
 					ファイルが見つかりません。Mac 上で移動・削除された可能性があります（履歴は残しています）。

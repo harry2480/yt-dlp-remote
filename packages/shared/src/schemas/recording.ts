@@ -55,6 +55,8 @@ export type RecordingFileResponse = {
 	durationSeconds: number | null;
 	verificationStatus: string;
 	availabilityStatus: string;
+	/** ブラウザでそのまま再生できる形式か（直接配信する。トランスコードはしない） */
+	playable: boolean;
 	createdAt: string;
 	updatedAt: string;
 };

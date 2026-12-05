@@ -11,10 +11,10 @@ import { createLoginRateLimiter, type LoginRateLimiter } from './auth/login-rate
 import type { AppDatabase } from './database/client';
 import { createEventBus, type EventBus } from './events/event-bus';
 import type { AppLogger } from './logging/logger';
+import { authenticateMiddleware, hasAuthorizationHeader } from './middleware/authenticate';
 import { errorHandler } from './middleware/error-handler';
 import { originCheckMiddleware } from './middleware/origin-check';
 import { type RequestIdVariables, requestIdMiddleware } from './middleware/request-id';
-import { requireSessionMiddleware } from './middleware/require-session';
 import { securityHeadersMiddleware } from './middleware/security-headers';
 import { spaStaticMiddleware } from './middleware/spa-static';
 import type { ReadOnlySettings } from './services/settings-service';
@@ -80,11 +80,18 @@ export function createApp(deps: AppDeps) {
 	app.use(securityHeadersMiddleware());
 	app.use(requestIdMiddleware(deps.logger));
 	app.onError(errorHandler);
-	app.use(`${API_BASE_PATH}/*`, originCheckMiddleware({ allowedOrigins: deps.allowedOrigins }));
-	// 新しい API を足したときに認証を付け忘れないよう、既定で認証を求める
-	const requireSession = requireSessionMiddleware(deps.db);
+	const originCheck = originCheckMiddleware({ allowedOrigins: deps.allowedOrigins });
+	// API トークン（Authorization ヘッダー）で呼ぶ要求は Origin 検証の対象外にする（§15.3）。
+	// ブラウザは別オリジンから Authorization ヘッダーを付けて送れない（CORS を許可していない）ため CSRF にならず、
+	// 認証でも Cookie を見ない。セッションなしで使える API は従来どおり Origin を検証する
 	app.use(`${API_BASE_PATH}/*`, (c, next) =>
-		PUBLIC_API_PATHS.has(c.req.path) ? next() : requireSession(c, next),
+		hasAuthorizationHeader(c) && !PUBLIC_API_PATHS.has(c.req.path) ? next() : originCheck(c, next),
+	);
+	// 新しい API を足したときに認証を付け忘れないよう、既定で認証を求める。
+	// API トークンで使える API はスコープの表（middleware/authenticate.ts）に載せたものだけ
+	const authenticate = authenticateMiddleware(deps.db);
+	app.use(`${API_BASE_PATH}/*`, (c, next) =>
+		PUBLIC_API_PATHS.has(c.req.path) ? next() : authenticate(c, next),
 	);
 	app.route(
 		`${API_BASE_PATH}/auth`,

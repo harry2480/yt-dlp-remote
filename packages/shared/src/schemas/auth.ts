@@ -11,3 +11,59 @@ export type SessionResponse = {
 	/** セッションの有効期限（ISO 8601） */
 	expiresAt: string;
 };
+
+/**
+ * API トークンのスコープ（要件定義 §15.3）。iOS ショートカットなどには必要な最小限だけを付ける。
+ * - recordings:create：録画の登録（POST /recordings）
+ * - schedules:create：予約の登録（POST /schedules）
+ * - recordings:read：録画の一覧・詳細（GET /recordings、GET /recordings/:id）
+ * - schedules:read：予約の一覧・詳細（GET /schedules、GET /schedules/:id）
+ * これ以外の API（停止・削除・設定・トークンの管理など）は API トークンでは使えない
+ */
+export const API_TOKEN_SCOPES = [
+	'recordings:create',
+	'schedules:create',
+	'recordings:read',
+	'schedules:read',
+] as const;
+
+export type ApiTokenScope = (typeof API_TOKEN_SCOPES)[number];
+
+/** 有効期限の上限（日） */
+export const API_TOKEN_MAX_EXPIRES_DAYS = 3650;
+/** 有効期限の既定（日） */
+export const API_TOKEN_DEFAULT_EXPIRES_DAYS = 365;
+
+/** POST /api/v1/auth/tokens の入力 */
+export const createApiTokenRequestSchema = z.object({
+	name: z.string().trim().min(1).max(100),
+	scopes: z
+		.array(z.enum(API_TOKEN_SCOPES))
+		.min(1)
+		.refine((scopes) => new Set(scopes).size === scopes.length, 'スコープが重複しています'),
+	/** 有効期限（発行からの日数）。無期限のトークンは発行しない */
+	expiresInDays: z
+		.number()
+		.int()
+		.min(1)
+		.max(API_TOKEN_MAX_EXPIRES_DAYS)
+		.default(API_TOKEN_DEFAULT_EXPIRES_DAYS),
+});
+
+export type CreateApiTokenRequest = z.input<typeof createApiTokenRequestSchema>;
+
+/** API トークンの情報（平文のトークンは含めない） */
+export type ApiTokenResponse = {
+	id: string;
+	name: string;
+	scopes: ApiTokenScope[];
+	createdAt: string;
+	lastUsedAt: string | null;
+	expiresAt: string;
+	revokedAt: string | null;
+};
+
+/** 発行時だけ、平文のトークンを返す */
+export type CreateApiTokenResponse = ApiTokenResponse & { token: string };
+
+export type ApiTokenListResponse = { items: ApiTokenResponse[] };

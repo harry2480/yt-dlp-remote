@@ -51,6 +51,11 @@ describe('maskString', () => {
 		expect(maskString('https://canary.discordapp.com/api/webhooks/1/x')).toBe(REDACTED);
 	});
 
+	it('このアプリの API トークンの平文を置換する', () => {
+		const token = `ytlr_${'A'.repeat(43)}`;
+		expect(maskString(`漏れたトークン ${token} です`)).toBe(`漏れたトークン ${REDACTED} です`);
+	});
+
 	it('認証ヘッダーの値を置換する', () => {
 		expect(maskString('Authorization: Bearer abc.def-ghi')).toBe(`Authorization: ${REDACTED}`);
 		expect(maskString('token Bearer abc.def-ghi')).toBe(`token Bearer ${REDACTED}`);

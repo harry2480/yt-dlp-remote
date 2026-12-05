@@ -67,6 +67,8 @@
 | `FILE_NOT_DELETABLE`      | 409  | 削除できる場所にないファイルを削除しようとした       |
 | `STORAGE_UNAVAILABLE`     | 503  | 保存先が設定されていない                             |
 | `SETTING_NOT_EDITABLE`    | 400  | 画面から変更できない設定を変更しようとした           |
+| `INSUFFICIENT_SCOPE`      | 403  | API トークンのスコープ不足・トークンで使えない API   |
+| `API_TOKEN_NOT_FOUND`     | 404  | 失効させる API トークンが存在しない                  |
 | `INTERNAL_ERROR`          | 500  | 内部エラー                                           |
 
 ## 2. 認証API
@@ -97,6 +99,36 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - `/auth/login`・`/auth/logout`・`/auth/session` 以外の API は、有効なセッションが無いと `401`（`UNAUTHENTICATED`）を返します。新しい API を追加したときに認証の付け忘れが起きないよう、`/api/v1/*` 全体を既定で保護しています。
 - 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返し、security ログに記録します（§15.4）。
 - 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `YTLR_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。
+
+### 2.1 APIトークン
+
+iOS ショートカットなどから、最小限の権限で録画・予約を登録するためのトークンです（§15.3、§9.7）。
+
+- 発行・一覧・失効（`/auth/tokens`）はセッションでだけ使えます。API トークンでトークンを発行・失効することはできません（`403`）。
+- `POST /auth/tokens`（`{ "name": "iPhone", "scopes": ["recordings:create"], "expiresInDays": 365 }`）は `201` を返し、平文のトークン（`token`、`ytlr_` で始まる 48 文字）をこの応答でだけ返します（`Cache-Control: no-store`）。DB にはトークンの SHA-256 ハッシュだけを保存します。
+  - `name`：1〜100 文字
+  - `scopes`：下表から 1 つ以上（重複は不可）
+  - `expiresInDays`：1〜3650 日。省略すると 365 日。無期限のトークンは発行しません。
+- `GET /auth/tokens` は失効・期限切れを含む一覧（新しい順）を返します。平文のトークンは含めません。各項目は `id`・`name`・`scopes`・`createdAt`・`lastUsedAt`・`expiresAt`・`revokedAt` です。
+- `DELETE /auth/tokens/:id` で個別に失効させます（失効後の項目を返します。既に失効していてもそのまま返します）。無ければ `404`（`API_TOKEN_NOT_FOUND`）。
+- 使い方：`Authorization: Bearer <トークン>` を付けて送ります。このヘッダーがある要求は API トークンだけで認証し、Cookie は見ません。
+  - トークンが正しくない・失効・期限切れ・形式違いのときは `401`（`UNAUTHENTICATED`、`WWW-Authenticate: Bearer`）を返します。
+  - スコープが足りない、または API トークンで使えない API には `403`（`INSUFFICIENT_SCOPE`、`details.requiredScope`）を返します。
+- 使うたびに最終利用日時（`lastUsedAt`）を記録します（1 分以内の再利用では更新を間引きます）。
+- 管理者パスワードを変更すると、セッションとあわせてすべての API トークンを失効させます（セッションを奪われた間に発行されたトークンを残さないため）。変更後はトークンを発行し直します。
+- 不正なトークンの警告（security ログの `API_TOKEN_INVALID`）は 1 分に 1 件に間引き、間引いた件数を `suppressedCount` に残します。
+- API トークンで使える詳細の API（`/:id`）は、ID が UUID の形式のものに限ります。将来 1 段の API を足しても、表に載せない限りトークンでは使えません。
+- API トークンの要求（`Authorization` ヘッダー付き）は Origin 検証の対象外です。ブラウザは別オリジンから `Authorization` ヘッダーを付けて送れず（CORS を許可していない）、認証に Cookie を使わないため CSRF になりません。ログインなどセッションなしで使える API は、ヘッダーがあっても従来どおり Origin を検証します。
+- トークンの平文・失敗時の値はログに出しません。`ytlr_` で始まる文字列はマスキングの対象です。
+
+| スコープ            | 使える API                               |
+| ------------------- | ---------------------------------------- |
+| `recordings:create` | `POST /recordings`（録画の登録）         |
+| `recordings:read`   | `GET /recordings`、`GET /recordings/:id` |
+| `schedules:create`  | `POST /schedules`（予約の登録）          |
+| `schedules:read`    | `GET /schedules`、`GET /schedules/:id`   |
+
+上記以外の API（停止・削除・再実行・録画ログ・設定・システム・SSE・メタデータ取得・トークンの管理）は、API トークンでは使えません。iOS ショートカットには `recordings:create`（必要なら `schedules:create`）だけを付けます。
 
 ## 3. 録画API
 
@@ -327,5 +359,4 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - ページネーションの方式：録画・予約の一覧はオフセット方式（`limit` / `offset`）で実装済み。件数が増えた場合にカーソル方式へ移るかは未決
 - 再実行の対象に `partial` / `missed` を加えるか（現在は `failed` / `interrupted` のみ）
 - ファイルが残る録画の履歴を、ファイルを残したまま消せるようにするか（論理削除など。現在は先にファイルの削除を求める）
-- APIトークンのスコープ一覧
 - APIバージョニングの移行方針（`/api/v2` を併存させるかどうか）

@@ -16,6 +16,7 @@ import { createProgressThrottle } from '../events/progress-throttle';
 import { recordingStatusEvent } from '../events/recording-events';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { maskString } from '../logging/mask';
+import { resolveStopDeadline, type StopDeadline } from '../recording/end-condition';
 import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
 import { classifyExit, summarizeStderr } from '../recording/exit-classifier';
 import {
@@ -62,6 +63,8 @@ type RecordingWorkerOptions = {
 	 * 予約由来は予約の開始日時から、即時録画は登録日時から数え、超えたら missed にする（FR-008、§6.4）
 	 */
 	missedGraceMs?: number;
+	/** 1 件の録画の最大録画時間（max_recording_duration、既定 24 時間）。実際の録画開始から数える */
+	maxRecordingDurationMs?: number;
 	retryPolicy?: RetryPolicyOptions;
 	/** SIGINT を送ってから SIGKILL に切り替えるまでの時間（graceful_stop_timeout、既定 30 秒） */
 	gracefulStopTimeoutMs?: number;
@@ -95,6 +98,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const pollIntervalMs = options.pollIntervalMs ?? 1_000;
 	const maxConcurrent = options.maxConcurrent ?? 3;
 	const missedGraceMs = options.missedGraceMs ?? 30 * 60_000;
+	const maxRecordingDurationMs = options.maxRecordingDurationMs ?? 24 * 60 * 60_000;
 	const retryPolicy = options.retryPolicy ?? DEFAULT_RETRY_POLICY;
 	const gracefulStopTimeoutMs = options.gracefulStopTimeoutMs ?? 30_000;
 	const now = options.now ?? (() => new Date());
@@ -260,8 +264,107 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		return running.size + retryTimers.size + pendingRetries.length;
 	}
 
+	/**
+	 * stopping にしたジョブの録画プロセスを止める（FR-007、§7.2）。
+	 * 再試行の待機中なら再試行を取りやめて確定させる。起動準備中のジョブは、プロセスの起動直後に止める（runAttempt）
+	 */
+	async function stopJob(id: string): Promise<void> {
+		if (processes.has(id)) {
+			await signalStop(id);
+			return;
+		}
+		const retryTimer = retryTimers.get(id);
+		const pendingIndex = pendingRetries.indexOf(id);
+		if (retryTimer || pendingIndex !== -1) {
+			if (retryTimer) clearTimeout(retryTimer);
+			retryTimers.delete(id);
+			if (pendingIndex !== -1) pendingRetries.splice(pendingIndex, 1);
+			try {
+				finalizeWithoutProcess(id);
+			} catch (error) {
+				logger.error(
+					{ err: error, recordingId: id, errorCode: 'STOP_FAILED' },
+					'停止の確定に失敗しました',
+				);
+				failUnexpectedly(id);
+			}
+		}
+	}
+
+	/** 終了条件・最大録画時間による停止の対象になる状態 */
+	const ENFORCED_STATUSES: readonly RecordingStatus[] = [
+		'waiting',
+		'starting',
+		'recording',
+		'retrying',
+	];
+
+	function stopDeadlineOf(job: RecordingRow): StopDeadline | null {
+		return resolveStopDeadline({
+			endType: job.endType,
+			endAt: job.endAt,
+			durationSeconds: job.durationSeconds,
+			recordingStartedAt: job.startedAt,
+			maxRecordingDurationMs,
+		});
+	}
+
+	/**
+	 * 止める時刻を過ぎていれば、停止理由を記録して stopping にし、停止処理（stopJob）で止める（FR-004）。
+	 * 停止理由は停止を始めた時点で確定させ、プロセスの終了の仕方で上書きしない。
+	 * stop_requested_at も記録し、止めたジョブを自動で再試行しないようにする。止めた場合は true
+	 */
+	function stopIfDeadlinePassed(id: string): boolean {
+		const job = load(id);
+		if (!job || !ENFORCED_STATUSES.includes(job.status)) return false;
+		const deadline = stopDeadlineOf(job);
+		if (!deadline || deadline.at.getTime() > now().getTime()) return false;
+		const stopped = transition(id, 'stopping', {
+			stopReason: deadline.reason,
+			stopRequestedAt: now(),
+		});
+		if (!stopped) return false;
+		logger.info(
+			{ recordingId: id, stopReason: deadline.reason },
+			'終了条件に達したため録画を停止します',
+		);
+		// 再試行の起動を取りやめたジョブ（restart から呼ばれた場合）は、プロセスも待機も無いのでここで確定させる
+		const idleRetry =
+			job.status === 'retrying' &&
+			!retryTimers.has(id) &&
+			!pendingRetries.includes(id) &&
+			!running.has(id);
+		if (idleRetry) {
+			finalizeWithoutProcess(id);
+			return true;
+		}
+		void stopJob(id).catch((error) => {
+			logger.error(
+				{ err: error, recordingId: id, errorCode: 'STOP_FAILED' },
+				'録画の停止に失敗しました',
+			);
+		});
+		return true;
+	}
+
+	/** 実行中・再試行待ちのジョブの終了条件を確かめる（取得の周期ごと） */
+	function enforceStopDeadlines(): void {
+		const ids = new Set([...running.keys(), ...retryTimers.keys(), ...pendingRetries]);
+		for (const id of ids) {
+			try {
+				stopIfDeadlinePassed(id);
+			} catch (error) {
+				logger.error(
+					{ err: error, recordingId: id, errorCode: 'END_CONDITION_FAILED' },
+					'終了条件の確認に失敗しました',
+				);
+			}
+		}
+	}
+
 	function tick(): void {
 		if (shuttingDown) return;
+		enforceStopDeadlines();
 		// 再試行を新しいジョブより先に起動する
 		while (running.size < maxConcurrent && pendingRetries.length > 0) {
 			const id = pendingRetries.shift();
@@ -568,7 +671,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 					retryCount: latest.retryCount,
 					stopReason,
 					userRequestedStop: latest.stopRequestedAt !== null,
-					deadlineAt: latest.endAt?.getTime(),
+					// 終了時刻・録画時間指定・最大録画時間のうち最も早い期限を越える再試行はしない
+					deadlineAt: stopDeadlineOf(latest)?.at.getTime(),
 					now: now().getTime(),
 				},
 				retryPolicy,
@@ -617,6 +721,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		try {
 			const latest = load(id);
 			if (latest?.status !== 'retrying') return;
+			// 再試行を待つ間に終了時刻などを過ぎていれば、起動し直さずに止める
+			if (stopIfDeadlinePassed(id)) return;
 			if (!transition(id, 'starting')) return;
 			const restarted = load(id);
 			if (restarted) launch(restarted);
@@ -827,29 +933,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			tick();
 		},
 		tick,
-		async requestStop(id) {
-			if (processes.has(id)) {
-				await signalStop(id);
-				return;
-			}
-			const retryTimer = retryTimers.get(id);
-			const pendingIndex = pendingRetries.indexOf(id);
-			if (retryTimer || pendingIndex !== -1) {
-				if (retryTimer) clearTimeout(retryTimer);
-				retryTimers.delete(id);
-				if (pendingIndex !== -1) pendingRetries.splice(pendingIndex, 1);
-				try {
-					finalizeWithoutProcess(id);
-				} catch (error) {
-					logger.error(
-						{ err: error, recordingId: id, errorCode: 'STOP_FAILED' },
-						'停止の確定に失敗しました',
-					);
-					failUnexpectedly(id);
-				}
-			}
-			// 起動準備中のジョブは、プロセスの起動直後に停止する（runAttempt）
-		},
+		requestStop: stopJob,
 		async shutdown() {
 			shuttingDown = true;
 			if (pollTimer) clearInterval(pollTimer);

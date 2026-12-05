@@ -1,3 +1,4 @@
+import type { StopReason } from '@app/shared';
 import type { EndConditionType } from '../database/schema';
 
 /**
@@ -23,4 +24,44 @@ export function resolveEndDeadline(input: {
 		case 'manual':
 			return null;
 	}
+}
+
+/** 終了条件・最大録画時間によって録画を止める時刻と、そのときの停止理由 */
+export type StopDeadline = {
+	at: Date;
+	reason: Extract<StopReason, 'scheduled_end' | 'duration_limit' | 'maximum_duration'>;
+};
+
+/**
+ * 録画を止める時刻を決める（FR-004、§10.4、§19 max_recording_duration）。
+ * 終了条件の時刻と、実際の録画開始から最大録画時間が経った時刻のうち早い方を返す。
+ * 同時刻なら、停止理由の優先順位（stop-reason.ts）に合わせて maximum_duration を優先する。
+ * 配信終了まで・手動停止で、録画も始まっていなければ null（止める時刻が無い）。
+ */
+export function resolveStopDeadline(input: {
+	endType: EndConditionType;
+	endAt: Date | null;
+	durationSeconds: number | null;
+	recordingStartedAt: Date | null;
+	maxRecordingDurationMs: number;
+}): StopDeadline | null {
+	const candidates: StopDeadline[] = [];
+	if (input.recordingStartedAt) {
+		candidates.push({
+			at: new Date(input.recordingStartedAt.getTime() + input.maxRecordingDurationMs),
+			reason: 'maximum_duration',
+		});
+	}
+	const end = resolveEndDeadline(input);
+	if (end) {
+		candidates.push({
+			at: end,
+			reason: input.endType === 'duration' ? 'duration_limit' : 'scheduled_end',
+		});
+	}
+	let earliest: StopDeadline | null = null;
+	for (const candidate of candidates) {
+		if (!earliest || candidate.at.getTime() < earliest.at.getTime()) earliest = candidate;
+	}
+	return earliest;
 }

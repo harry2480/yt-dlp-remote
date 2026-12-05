@@ -35,7 +35,23 @@
 | 503         | サービス利用不可（DB障害時の新規実行停止を含む）       |
 | 507         | ストレージ容量不足                                     |
 
-エラーレスポンスは構造化します（`code`、`message`、`requestId` を含む形式を想定）。詳細な形式は未決事項です。
+エラーレスポンスは次の形式です。リクエスト ID は全レスポンスの `X-Request-Id` ヘッダーで返し、ログと突き合わせられるようにします。`details` は入力検証の詳細など、必要な場合だけ付けます。内部エラー（500）では原因を返さず、ログにだけ記録します。
+
+```json
+{
+	"error": {
+		"code": "RECORDING_CONFLICT",
+		"message": "同じ動画の録画または予約が既に登録されています"
+	}
+}
+```
+
+| code                  | HTTP | 意味                                            |
+| --------------------- | ---- | ----------------------------------------------- |
+| `VALIDATION_ERROR`    | 400  | 入力形式の不正（`details` に Zod の検証結果）   |
+| `INVALID_YOUTUBE_URL` | 400  | 対応していない URL（`details.reason` に理由）   |
+| `RECORDING_CONFLICT`  | 409  | 同一動画 ID の未完了の録画・予約がある（§9.11） |
+| `INTERNAL_ERROR`      | 500  | 内部エラー                                      |
 
 ## 2. 認証API
 
@@ -81,7 +97,9 @@
 }
 ```
 
-成功時は `202 Accepted` と録画ジョブIDを返します。
+入力の型は `packages/shared/src/schemas/recording.ts`（Zod）で定義し、web と server で共有します。省略時の既定値は `quality: "1080p"`、`liveFromStart: true`、`waitForLive: true`、`endCondition: { "type": "stream_end" }`、`notificationEnabled: false` です（§19）。`endCondition.type` は `stream_end` / `end_at`（`endAt` にオフセット付き ISO 8601）/ `duration`（`durationSeconds`、24 時間以内）/ `manual` です。
+
+成功時は `202 Accepted` と `{ "id": "<録画ジョブID>", "status": "queued" }` を返します。録画は録画ワーカーが DB から取得して実行し、API は完了を待ちません。
 
 ### 3.2 停止・再実行
 

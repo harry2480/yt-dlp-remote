@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// 模擬録画エンジン（要件定義 §24.5）。yt-dlp と同じ引数を受け取り、実際の YouTube へはアクセスしない。
+// 動作は環境変数で指定する。
+//   MOCK_YTDLP_SCENARIO: normal | delayed-start | crash | network-error | long | ignore-sigint
+//   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
+//   MOCK_YTDLP_DELAY_MS: delayed-start での配信開始までの待機（既定 200）
+//   MOCK_YTDLP_ARGS_LOG: 受け取った引数を JSON で書き出すファイル
+import { appendFileSync, writeFileSync } from 'node:fs';
+
+const args = process.argv.slice(2);
+const scenario = process.env.MOCK_YTDLP_SCENARIO ?? 'normal';
+const durationMs = Number(process.env.MOCK_YTDLP_DURATION_MS ?? 200);
+const delayMs = Number(process.env.MOCK_YTDLP_DELAY_MS ?? 200);
+
+if (process.env.MOCK_YTDLP_ARGS_LOG) {
+	writeFileSync(process.env.MOCK_YTDLP_ARGS_LOG, JSON.stringify(args));
+}
+
+const separator = args.indexOf('--');
+if (!args.includes('--ignore-config') || separator === -1 || separator !== args.length - 2) {
+	process.stderr.write('ERROR: mock: 必須の引数がありません\n');
+	process.exit(2);
+}
+const url = args[separator + 1];
+const videoId = new URL(url).searchParams.get('v');
+const template = args[args.indexOf('-o') + 1];
+const outputPath = template.replace('%(id)s', videoId).replace('%(ext)s', 'mp4');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let progressTimer;
+
+function startRecording(partial = false) {
+	const path = partial ? `${outputPath}.part` : outputPath;
+	writeFileSync(path, '');
+	process.stdout.write(`[download] Destination: ${path}\n`);
+	let bytes = 0;
+	progressTimer = setInterval(() => {
+		bytes += 1024;
+		appendFileSync(path, Buffer.alloc(1024));
+		process.stdout.write(`[download] ${bytes} bytes\n`);
+	}, 20);
+}
+
+function finish(code) {
+	clearInterval(progressTimer);
+	process.exit(code);
+}
+
+if (scenario === 'ignore-sigint') {
+	process.on('SIGINT', () => process.stdout.write('[mock] SIGINT を無視します\n'));
+} else {
+	process.on('SIGINT', () => {
+		process.stdout.write('[download] Interrupted by user\n');
+		finish(0);
+	});
+}
+
+process.stdout.write(`[youtube] Extracting URL: ${url}\n`);
+
+switch (scenario) {
+	case 'normal':
+		startRecording();
+		await sleep(durationMs);
+		finish(0);
+		break;
+	case 'delayed-start':
+		process.stdout.write('[wait] Waiting for the live stream to start\n');
+		await sleep(delayMs);
+		startRecording();
+		await sleep(durationMs);
+		finish(0);
+		break;
+	case 'crash':
+		startRecording(true);
+		await sleep(50);
+		process.stderr.write('ERROR: mock: 録画プロセスが異常終了しました\n');
+		finish(1);
+		break;
+	case 'network-error':
+		startRecording(true);
+		await sleep(50);
+		process.stderr.write(
+			'ERROR: Unable to download: HTTP Error 503: Service Unavailable (network)\n',
+		);
+		finish(1);
+		break;
+	case 'long':
+	case 'ignore-sigint':
+		startRecording();
+		setInterval(() => {}, 1_000);
+		break;
+	default:
+		process.stderr.write(`ERROR: mock: 未知のシナリオ ${scenario}\n`);
+		process.exit(2);
+}

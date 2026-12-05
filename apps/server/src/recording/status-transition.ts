@@ -8,7 +8,7 @@ import { ACTIVE_RECORDING_STATUSES, type RecordingStatus } from '@app/shared';
  * - 配信開始待ちは yt-dlp の待機機能を使うため（§29.4）、待機中のプロセスがそのまま録画を始める
  *   waiting → recording と、待機中の停止 waiting → stopping を許可する
  * - 配信が自然に終わった場合は recording から直接 processing へ進む
- * - 一時的な障害は retrying を経由して starting へ戻る
+ * - 一時的な障害は retrying を経由して starting へ戻る（配信開始待ち中の障害も含む）
  * - partial は FFprobe 検証（FR-007 手順6）を経た processing からのみ決める
  * - 録画開始前の取消は cancelled（停止処理を経る場合は stopping → cancelled）、実行期限超過は missed
  * - failed / interrupted は利用者の再実行（§11.3 retry）で queued に戻せる。
@@ -16,7 +16,7 @@ import { ACTIVE_RECORDING_STATUSES, type RecordingStatus } from '@app/shared';
  */
 const ALLOWED_TRANSITIONS: Readonly<Record<RecordingStatus, readonly RecordingStatus[]>> = {
 	queued: ['waiting', 'starting', 'cancelled', 'missed', 'failed'],
-	waiting: ['starting', 'recording', 'stopping', 'cancelled', 'failed', 'interrupted'],
+	waiting: ['starting', 'recording', 'retrying', 'stopping', 'cancelled', 'failed', 'interrupted'],
 	starting: ['recording', 'retrying', 'stopping', 'failed', 'interrupted'],
 	recording: ['stopping', 'processing', 'retrying', 'failed', 'interrupted'],
 	retrying: ['starting', 'stopping', 'processing', 'failed', 'interrupted'],

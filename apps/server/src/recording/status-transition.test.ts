@@ -16,6 +16,7 @@ const EXPECTED: ReadonlySet<string> = new Set([
 	'queued>failed',
 	'waiting>starting',
 	'waiting>recording',
+	'waiting>retrying',
 	'waiting>stopping',
 	'waiting>cancelled',
 	'waiting>failed',

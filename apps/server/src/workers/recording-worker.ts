@@ -992,7 +992,16 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		placeFiles(job.id, { completed, finalAttemptId: result.attemptId });
 		if (current && canTransition(current.status, finalStatus)) {
 			if (transition(job.id, finalStatus, patch)) {
-				recordEvent(job.id, 'recording.finished', { status: finalStatus, stopReason: reason });
+				// 再試行を使い切ったかは、録画ワーカーの判断（起動時の再試行の設定）をそのまま記録する（通知で使う）
+				recordEvent(job.id, 'recording.finished', {
+					status: finalStatus,
+					stopReason: reason,
+					retryCount: job.retryCount,
+					retryExhausted:
+						finalStatus === 'failed' &&
+						retryPolicy.maxAttempts > 0 &&
+						job.retryCount >= retryPolicy.maxAttempts,
+				});
 				return;
 			}
 		}

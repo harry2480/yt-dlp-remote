@@ -240,6 +240,18 @@ describe('即時録画 API と録画ワーカー', () => {
 				(r) => r?.status === 'failed',
 			);
 			expect(failed).toMatchObject({ retryCount: 2, stopReason: 'network_error' });
+			// 再試行を使い切ったことを終了の記録に残す（通知で使う）
+			const finished = t.db
+				.select()
+				.from(events)
+				.where(eq(events.recordingId, id))
+				.all()
+				.find((e) => e.eventType === 'recording.finished');
+			expect(JSON.parse(finished?.payload ?? '{}')).toMatchObject({
+				status: 'failed',
+				retryCount: 2,
+				retryExhausted: true,
+			});
 			expect(
 				t.db.select().from(recordingAttempts).where(eq(recordingAttempts.recordingId, id)).all(),
 			).toHaveLength(3);

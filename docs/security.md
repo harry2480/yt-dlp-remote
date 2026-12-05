@@ -114,6 +114,7 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 
 - Discord Webhook URLなど、復号が必要な秘密情報は macOS Keychain に保存します。
 - 設定DB（`settings`）には秘密情報そのものを保存せず、Keychainの識別子だけを保持します。
+- Discord Webhook URL の Keychain の項目は、サービス名 `com.local.youtube-live-recorder`・アカウント名 `discord-webhook-url` に固定しています（コードの定数。設定 DB には値も識別子も置きません）。登録の手順は [operations.md](operations.md) §10.1 にあります。
 
 ## 8. ファイルアクセス制御
 

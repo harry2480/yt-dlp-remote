@@ -149,7 +149,7 @@ const defaultRunTailscale: RunTailscale = (file, args, env) =>
 
 /**
  * Tailscale の状態を調べる。結果は cacheMs の間使い回す（画面を開くたびにプロセスを起動しない）。
- * 確認が終わっていない間は、その結果を待つ（重ねて起動しない）
+ * 確認が終わっていない間は重ねて起動しない。初回だけは結果を待つ
  */
 export function createTailscaleChecker(options: {
 	port: number;
@@ -182,13 +182,24 @@ export function createTailscaleChecker(options: {
 		return { ...status, checkedAt: new Date(at).toISOString() };
 	}
 
+	let latest: TailscaleStatusResponse | undefined;
+
 	return {
+		/**
+		 * 期限が切れていれば確かめ直す。前回の結果があれば、確かめ直している間はそれを返す
+		 * （応答しない CLI を待って GET /system を遅らせない）
+		 */
 		check(): Promise<TailscaleStatusResponse> {
 			const at = now();
 			if (!cached || at - cached.at >= cacheMs) {
-				cached = { at, value: inspect(at) };
+				const value = inspect(at);
+				void value.then((result) => {
+					latest = result;
+				});
+				cached = { at, value };
+				if (latest) return Promise.resolve(latest);
 			}
-			return cached.value;
+			return latest ? Promise.resolve(latest) : cached.value;
 		},
 	};
 }

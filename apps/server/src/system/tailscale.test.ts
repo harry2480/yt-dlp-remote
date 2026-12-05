@@ -166,6 +166,33 @@ describe('Tailscale の状態確認', () => {
 	});
 });
 
+describe('Tailscale の状態の使い回し', () => {
+	it('期限が切れたら、確かめ直している間は前回の結果を返す', async () => {
+		let now = 0;
+		let state = 'Running';
+		let release: () => void = () => {};
+		const checker = createTailscaleChecker({
+			port: 3000,
+			exists: () => true,
+			run: async (_file, args) => {
+				if (args[0] !== 'status') return { ok: true, stdout: '{}' };
+				if (state === 'Stopped') await new Promise<void>((resolve) => (release = resolve));
+				return { ok: true, stdout: JSON.stringify({ BackendState: state }) };
+			},
+			cacheMs: 30_000,
+			now: () => now,
+		});
+		expect((await checker.check()).state).toBe('connected');
+		state = 'Stopped';
+		now = 30_000;
+		// 確かめ直しが終わっていなくても、待たずに前回の結果を返す
+		expect((await checker.check()).state).toBe('connected');
+		release();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect((await checker.check()).state).toBe('disconnected');
+	});
+});
+
 describe('起動後の案内', () => {
 	const base = {
 		state: 'connected' as const,

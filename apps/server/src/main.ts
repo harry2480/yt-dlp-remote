@@ -137,6 +137,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storageRoot: config.storageRoot,
 		pollIntervalMs: settings.scheduler_interval * 1_000,
 		maxConcurrent: settings.max_concurrent_recordings,
+		maxConcurrentWaiting: settings.max_concurrent_waiting_jobs,
+		maxLiveWaitMs: settings.max_live_wait * 1_000,
 		missedGraceMs,
 		maxRecordingDurationMs: settings.max_recording_duration * 1_000,
 		retryPolicy: {

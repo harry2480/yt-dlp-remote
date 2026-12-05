@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyExit, summarizeStderr } from './exit-classifier';
+import { classifyExit, isAccessRestricted, summarizeStderr } from './exit-classifier';
 
 describe('classifyExit', () => {
 	it.each([
@@ -32,5 +32,25 @@ describe('summarizeStderr', () => {
 	it('ERROR 行が無ければ最後の行、空なら null', () => {
 		expect(summarizeStderr('a\nb\n')).toBe('b');
 		expect(summarizeStderr('')).toBeNull();
+	});
+});
+
+describe('isAccessRestricted', () => {
+	it.each([
+		'ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.',
+		'ERROR: [youtube] abc: Join this channel to get access to members-only content',
+		"ERROR: [youtube] abc: Private video. Sign in if you've been granted access to this video",
+		'ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader',
+		'ERROR: unable to download video data: HTTP Error 403: Forbidden',
+	])('再試行しない: %s', (stderr) => {
+		expect(isAccessRestricted(stderr)).toBe(true);
+	});
+
+	it.each([
+		'ERROR: Unable to download: HTTP Error 503: Service Unavailable',
+		'ERROR: [youtube] abc: This live event will begin in 10 minutes.',
+		'',
+	])('再試行の対象になりうる: %s', (stderr) => {
+		expect(isAccessRestricted(stderr)).toBe(false);
 	});
 });

@@ -27,6 +27,7 @@ const spec = {
 	videoId: 'dQw4w9WgXcQ',
 	quality: '1080p',
 	liveFromStart: true,
+	waitForLive: false,
 	outputTemplate: '/tmp/ytlr/rec-1/%(id)s.%(ext)s',
 	workingDirectory: '/tmp/ytlr/rec-1',
 } as const;

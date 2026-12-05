@@ -17,6 +17,8 @@ export type YtDlpCommandOptions = {
 	videoId: string;
 	quality: RecordingQuality;
 	liveFromStart: boolean;
+	/** 配信開始を yt-dlp の待機機能で待つ（FR-003） */
+	waitForLive?: boolean;
 	/** サーバーが生成した出力パスのテンプレート（絶対パス） */
 	outputTemplate: string;
 };
@@ -31,6 +33,12 @@ type SpawnCommand = {
  * yt-dlp は `/` 区切りの候補を先頭から順に、選択した形式のコーデックと照合して決める。
  */
 const MERGE_OUTPUT_FORMAT = 'mp4/mkv';
+
+/**
+ * 配信開始を待つ間に yt-dlp が確認する間隔（秒、最小-最大）。
+ * 【未検証】実際の配信予定枠での待機の挙動は実機で確かめていない（#58）
+ */
+const WAIT_FOR_VIDEO_INTERVAL = '30-120';
 
 function assertAbsolutePath(value: string, label: string): void {
 	if (!path.isAbsolute(value) || /[\r\n\0]/.test(value)) {
@@ -54,6 +62,10 @@ export function buildYtDlpCommand(options: YtDlpCommandOptions): SpawnCommand {
 	];
 	if (options.liveFromStart) {
 		args.push('--live-from-start');
+	}
+	if (options.waitForLive) {
+		// 配信開始まで yt-dlp が待つ。確認の間隔を空けて、過剰なアクセスを避ける（FR-003）
+		args.push('--wait-for-video', WAIT_FOR_VIDEO_INTERVAL);
 	}
 	args.push('-f', toYtDlpFormat(options.quality));
 	if (!isAudioOnly(options.quality)) {

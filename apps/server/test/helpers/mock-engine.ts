@@ -15,7 +15,9 @@ export type MockScenario =
 	| 'silent'
 	| 'fragments'
 	| 'flaky'
-	| 'unmerged';
+	| 'unmerged'
+	| 'never-live'
+	| 'auth-required';
 
 /** 模擬の FFmpeg・FFprobe（test/fixtures/mock-ffmpeg.mjs、mock-ffprobe.mjs）を使う録画後の処理 */
 export function createMockPostProcessor(

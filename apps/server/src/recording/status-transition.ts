@@ -10,13 +10,23 @@ import { ACTIVE_RECORDING_STATUSES, type RecordingStatus } from '@app/shared';
  * - 配信が自然に終わった場合は recording から直接 processing へ進む
  * - 一時的な障害は retrying を経由して starting へ戻る（配信開始待ち中の障害も含む）
  * - partial は FFprobe 検証（FR-007 手順6）を経た processing からのみ決める
- * - 録画開始前の取消は cancelled（停止処理を経る場合は stopping → cancelled）、実行期限超過は missed
+ * - 録画開始前の取消は cancelled（停止処理を経る場合は stopping → cancelled）、実行期限超過は missed。
+ *   配信開始待ちで最大待機時間を過ぎた場合も waiting → missed（FR-003、§10.3）
  * - failed / interrupted は利用者の再実行（§11.3 retry）で queued に戻せる。
  *   再実行の対象範囲は docs/api.md §3.2 で未決のため、暫定でこの 2 つに限る
  */
 const ALLOWED_TRANSITIONS: Readonly<Record<RecordingStatus, readonly RecordingStatus[]>> = {
 	queued: ['waiting', 'starting', 'cancelled', 'missed', 'failed'],
-	waiting: ['starting', 'recording', 'retrying', 'stopping', 'cancelled', 'failed', 'interrupted'],
+	waiting: [
+		'starting',
+		'recording',
+		'retrying',
+		'stopping',
+		'cancelled',
+		'missed',
+		'failed',
+		'interrupted',
+	],
 	starting: ['recording', 'retrying', 'stopping', 'failed', 'interrupted'],
 	recording: ['stopping', 'processing', 'retrying', 'failed', 'interrupted'],
 	retrying: ['starting', 'stopping', 'processing', 'failed', 'interrupted'],

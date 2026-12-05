@@ -13,6 +13,7 @@ function job(id: string, overrides: Partial<QueuedJob> = {}): QueuedJob {
 		requestedAt: new Date(NOW.getTime() - MINUTE),
 		endType: 'stream_end',
 		endAt: null,
+		waitForLive: false,
 		...overrides,
 	};
 }
@@ -100,5 +101,31 @@ describe('planQueue', () => {
 		);
 		expect(result.expired).toEqual([{ id: 'ended', reason: 'end_passed' }]);
 		expect(result.launch).toEqual(['not-yet']);
+	});
+
+	it('配信開始待ちのジョブは待機の枠で数え、録画の枠を使わない', () => {
+		const jobs = [
+			job('w1', { waitForLive: true }),
+			job('w2', { waitForLive: true }),
+			job('w3', { waitForLive: true }),
+			job('r1'),
+		];
+		const result = planQueue(jobs, {
+			now: NOW,
+			availableSlots: 1,
+			availableWaitingSlots: 2,
+			missedGraceMs: GRACE,
+		});
+		expect(result.launch).toEqual(['w1', 'w2', 'r1']);
+	});
+
+	it('待機の枠が無ければ、配信開始待ちのジョブは queued のまま待つ（missed にしない）', () => {
+		const result = planQueue([job('w1', { waitForLive: true })], {
+			now: NOW,
+			availableSlots: 3,
+			availableWaitingSlots: 0,
+			missedGraceMs: GRACE,
+		});
+		expect(result).toEqual({ expired: [], launch: [] });
 	});
 });

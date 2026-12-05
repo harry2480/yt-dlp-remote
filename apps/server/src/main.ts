@@ -12,6 +12,9 @@ import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
 import { categoryLogger, createLogger } from './logging/logger';
+import { createDiscordClient } from './notifications/discord-client';
+import { createNotifier } from './notifications/notifier';
+import { createKeychainWebhookReader } from './notifications/webhook-secret';
 import { createSpawnRecordingEngine } from './recording/engine';
 import { createScheduler } from './scheduler/scheduler';
 import { readSettings } from './services/settings-service';
@@ -85,6 +88,14 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	});
 
 	logFiles.setRetentionDays(settings.log_retention);
+
+	// Discord 通知（§18）。設定で無効なら送らない。録画処理とは別のタイマーで動く
+	const notifier = createNotifier({
+		db: database.db,
+		logger: appLogger,
+		client: createDiscordClient(),
+		readWebhookUrl: createKeychainWebhookReader(),
+	});
 
 	const eventBus = createEventBus({
 		onListenerError: (error) =>
@@ -223,6 +234,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	scheduler.start();
 	sleepPreventer.start();
 	backups.start();
+	notifier.start();
 
 	let stopping: Promise<void> | undefined;
 	function stop(signal: string): Promise<void> {
@@ -234,7 +246,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			scheduler.stop();
 			storage.stop();
 			sleepPreventer.stop();
-			await Promise.all([closed, recordingWorker.shutdown(), backups.stop()]);
+			await Promise.all([closed, recordingWorker.shutdown(), backups.stop(), notifier.stop()]);
 			database.close();
 			releaseLock();
 			appLogger.info('サーバーを停止しました');

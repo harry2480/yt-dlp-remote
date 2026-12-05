@@ -57,6 +57,7 @@
 | `SCHEDULE_NOT_EDITABLE`   | 409  | 実行を開始した予約を変更・取消しようとした      |
 | `SCHEDULE_IN_PAST`        | 400  | 録画開始日時が過去                              |
 | `INVALID_END_CONDITION`   | 400  | 終了時刻が録画開始日時以前                      |
+| `TOO_MANY_CONNECTIONS`    | 503  | SSE の同時接続数の上限に達した                  |
 | `INTERNAL_ERROR`          | 500  | 内部エラー                                      |
 
 ## 2. 認証API
@@ -225,6 +226,37 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - 切断時はクライアントが自動再接続し、再接続後にAPIで最新状態を取得します。
 - SSEの切断によって録画を停止しません。
 - イベント履歴を無制限に保持しません。
+
+### 6.1 イベントの形式
+
+各メッセージは `event:` に種別、`data:` に JSON を入れて送ります。イベントは状態の変化を知らせるだけです。詳細は API から取り直します。
+
+| 種別                             | `data`                                                                                                      |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `recording.*`（progress を除く） | `{ recordingId, status }`（`status` は変化後のステータス）                                                  |
+| `recording.progress`             | `{ recordingId, message }`（yt-dlp の `[download]` 進捗行のみ。パスや URL を含む行は送らない。最大200文字） |
+| `schedule.*`                     | `{ scheduleId, status }`                                                                                    |
+| `system.status`                  | `{ serverTime }`（接続直後に送る）                                                                          |
+| `system.storage_warning`         | `{ freeBytes, minimumFreeBytes }`                                                                           |
+| `heartbeat`                      | `{ serverTime }`（ハートビート）                                                                            |
+
+録画のステータスと種別の対応は次のとおりです。`waiting`・`starting`・`processing` は通知しません。
+
+| ステータス                            | 種別                  |
+| ------------------------------------- | --------------------- |
+| `queued`                              | `recording.created`   |
+| `recording`                           | `recording.started`   |
+| `stopping`                            | `recording.stopping`  |
+| `retrying`                            | `recording.retrying`  |
+| `completed` / `partial` / `cancelled` | `recording.completed` |
+| `failed` / `interrupted` / `missed`   | `recording.failed`    |
+
+### 6.2 接続の制御
+
+- サーバーはイベントを保持せず、その時点の接続へ送るだけです。接続していなかった間の変化は API で取得します。
+- 同時接続数は20件までです。超えた接続には `503 TOO_MANY_CONNECTIONS` を返します。
+- 送信が追いつかない接続（未送信が100件を超えた接続）はサーバーから切断します。クライアントは再接続して API で最新の状態を取得します。
+- ハートビートのたびにセッションを確かめ、ログアウト・期限切れで失効していれば切断します。
 
 ## 7. 未決事項
 

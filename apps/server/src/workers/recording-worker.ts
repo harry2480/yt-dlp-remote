@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { RecordingStatus, StopReason } from '@app/shared';
+import type { RecordingStatus, ServerEvent, StopReason } from '@app/shared';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import {
@@ -11,6 +11,9 @@ import {
 	recordings,
 	schedules,
 } from '../database/schema';
+import { toProgressMessage } from '../events/progress-message';
+import { createProgressThrottle } from '../events/progress-throttle';
+import { recordingStatusEvent } from '../events/recording-events';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { maskString } from '../logging/mask';
 import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
@@ -64,6 +67,10 @@ type RecordingWorkerOptions = {
 	gracefulStopTimeoutMs?: number;
 	/** プロセス開始時刻の取得（既定は ps）。テストで差し替える */
 	processInspector?: ProcessInspector;
+	/** 状態の変化と進捗を SSE へ流す（§14） */
+	publish?: (event: ServerEvent) => void;
+	/** 進捗を通知する最短の間隔（progress_update_interval、既定 1 秒） */
+	progressIntervalMs?: number;
 	now?: () => Date;
 	newId?: () => string;
 };
@@ -104,6 +111,23 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	/** SIGINT を送った（または送ろうとしている）プロセス */
 	const stopSignaled = new WeakSet<RecordingProcess>();
 	const processInspector = options.processInspector ?? createPsProcessInspector();
+	/** 通知の失敗で録画処理を止めない */
+	function publish(event: ServerEvent | null): void {
+		if (!event || !options.publish) return;
+		try {
+			options.publish(event);
+		} catch (error) {
+			logger.warn(
+				{ err: error, errorCode: 'EVENT_PUBLISH_FAILED' },
+				'イベントの通知に失敗しました',
+			);
+		}
+	}
+	const progress = createProgressThrottle({
+		intervalMs: options.progressIntervalMs,
+		emit: (recordingId, message) =>
+			publish({ type: 'recording.progress', data: { recordingId, message } }),
+	});
 	const retryTimers = new Map<string, NodeJS.Timeout>();
 	/** 待機時間が過ぎたが、同時実行数の上限で起動を見送った再試行（古い順） */
 	const pendingRetries: string[] = [];
@@ -134,7 +158,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 	/** 現在のステータスから to へ遷移させる。並行して状態が変わっていた場合は false を返す */
 	function transition(id: string, to: RecordingStatus, patch: Partial<RecordingRow> = {}): boolean {
-		return db.transaction((tx) => {
+		const changed = db.transaction((tx) => {
 			const current = tx.select().from(recordings).where(eq(recordings.id, id)).get();
 			if (!current) return false;
 			assertTransition(current.status, to);
@@ -156,6 +180,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				.run();
 			return true;
 		});
+		if (changed) publish(recordingStatusEvent(id, to));
+		return changed;
 	}
 
 	/** 待機キュー（queued）のジョブを、取得方針の判定に必要な項目とともに読む */
@@ -456,6 +482,15 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				workingDirectory: outputDirectory,
 			});
 			processes.set(job.id, process);
+			// 出力行には保存先のパスや URL が含まれるため、進捗行だけを通し、念のためマスクもする
+			process.onProgress((line) => {
+				try {
+					const message = toProgressMessage(line);
+					if (message !== null) progress.push(job.id, maskString(message));
+				} catch (error) {
+					jobLogger.warn({ err: error, errorCode: 'PROGRESS_FAILED' }, '進捗の通知に失敗しました');
+				}
+			});
 
 			// readline のイベントから同期的に呼ばれるため、例外を外へ投げない（投げるとサーバーが落ちる）
 			process.onRecordingStarted(() => {
@@ -495,6 +530,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				stderrTail: error instanceof Error ? error.message : String(error),
 			};
 		} finally {
+			progress.clear(job.id);
 			processes.delete(job.id);
 			processStartTimes.delete(job.id);
 			const killTimer = killTimers.get(job.id);

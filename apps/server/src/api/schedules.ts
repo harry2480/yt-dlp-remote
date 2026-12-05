@@ -2,6 +2,7 @@ import {
 	createScheduleRequestSchema,
 	duplicateScheduleRequestSchema,
 	SCHEDULE_STATUSES,
+	type ServerEvent,
 	updateScheduleRequestSchema,
 } from '@app/shared';
 import { type Context, Hono } from 'hono';
@@ -22,7 +23,11 @@ import { errorResponse } from './errors';
 
 type ScheduleRoutesDeps = {
 	db: AppDatabase;
+	/** 予約の変化を SSE へ流す（§14） */
+	publish?: (event: ServerEvent) => void;
 };
+
+type ScheduleRow = Parameters<typeof toScheduleResponse>[0];
 
 const listQuerySchema = z.object({
 	status: z.enum(SCHEDULE_STATUSES).optional(),
@@ -81,6 +86,12 @@ async function readJson(c: AppContext): Promise<unknown> {
 /** 予約 API（§11.4）。SQLite への保存が完了してから応答する（§11.7、§12.9） */
 export function createScheduleRoutes(deps: ScheduleRoutesDeps) {
 	const app = new Hono<{ Variables: RequestIdVariables }>();
+	function publish(
+		type: 'schedule.created' | 'schedule.updated' | 'schedule.cancelled',
+		schedule: ScheduleRow,
+	) {
+		deps.publish?.({ type, data: { scheduleId: schedule.id, status: schedule.status } });
+	}
 
 	app.get('/', (c) => {
 		const query = listQuerySchema.safeParse(c.req.query());
@@ -114,6 +125,7 @@ export function createScheduleRoutes(deps: ScheduleRoutesDeps) {
 			c.get('logger')
 				.child({ category: 'scheduler', scheduleId: result.schedule.id })
 				.info('予約を登録しました');
+			publish('schedule.created', result.schedule);
 		}
 		// 同じ要求の再送には、既存の予約を 200 で返す
 		return c.json(toScheduleResponse(result.schedule), result.replayed ? 200 : 201);
@@ -138,12 +150,14 @@ export function createScheduleRoutes(deps: ScheduleRoutesDeps) {
 		}
 		const result = updateSchedule({ db: deps.db }, c.req.param('id'), parsed.data);
 		if (!result.ok) return scheduleErrorResponse(c, result.error);
+		publish('schedule.updated', result.schedule);
 		return c.json(toScheduleResponse(result.schedule));
 	});
 
 	app.delete('/:id', (c) => {
 		const result = cancelSchedule({ db: deps.db }, c.req.param('id'));
 		if (!result.ok) return scheduleErrorResponse(c, result.error);
+		publish('schedule.cancelled', result.schedule);
 		return c.json(toScheduleResponse(result.schedule));
 	});
 
@@ -164,6 +178,7 @@ export function createScheduleRoutes(deps: ScheduleRoutesDeps) {
 			c.get('logger')
 				.child({ category: 'scheduler', scheduleId: result.schedule.id })
 				.info({ sourceScheduleId: c.req.param('id') }, '予約を複製しました');
+			publish('schedule.created', result.schedule);
 		}
 		return c.json(toScheduleResponse(result.schedule), result.replayed ? 200 : 201);
 	});

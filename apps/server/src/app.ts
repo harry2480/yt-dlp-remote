@@ -1,10 +1,12 @@
 import { API_BASE_PATH } from '@app/shared';
 import { Hono } from 'hono';
 import { createAuthRoutes } from './api/auth';
+import { createEventRoutes } from './api/events';
 import { createRecordingRoutes } from './api/recordings';
 import { createScheduleRoutes } from './api/schedules';
 import { createLoginRateLimiter, type LoginRateLimiter } from './auth/login-rate-limiter';
 import type { AppDatabase } from './database/client';
+import { createEventBus, type EventBus } from './events/event-bus';
 import type { AppLogger } from './logging/logger';
 import { errorHandler } from './middleware/error-handler';
 import { originCheckMiddleware } from './middleware/origin-check';
@@ -19,6 +21,10 @@ type AppDeps = {
 	loginRateLimiter?: LoginRateLimiter;
 	/** 公開オリジン（YTLR_PUBLIC_ORIGIN）。変更系リクエストの Origin を完全一致で検証する */
 	allowedOrigins?: readonly string[];
+	/** SSE で配信するイベントの経路。録画ワーカーと共有する（§14） */
+	eventBus?: EventBus;
+	/** SSE のハートビートの間隔（sse_heartbeat_interval、既定 15 秒） */
+	sseHeartbeatIntervalMs?: number;
 };
 
 /** セッションなしで使える API（§15.2）。これ以外の API はすべてセッションが必要 */
@@ -31,6 +37,16 @@ const PUBLIC_API_PATHS = new Set([
 /** HTTP アプリケーションを組み立てる。サーバーの起動とは分けてテストできるようにする */
 export function createApp(deps: AppDeps) {
 	const app = new Hono<{ Variables: RequestIdVariables }>();
+	const eventBus =
+		deps.eventBus ??
+		createEventBus({
+			onListenerError: (error) =>
+				deps.logger.warn(
+					{ err: error, errorCode: 'EVENT_LISTENER_FAILED' },
+					'イベントの配信に失敗しました',
+				),
+		});
+	const publish = eventBus.publish;
 	app.use(requestIdMiddleware(deps.logger));
 	app.onError(errorHandler);
 	app.use(`${API_BASE_PATH}/*`, originCheckMiddleware({ allowedOrigins: deps.allowedOrigins }));
@@ -52,8 +68,17 @@ export function createApp(deps: AppDeps) {
 			db: deps.db,
 			onRecordingQueued: deps.onRecordingQueued,
 			onRecordingStopRequested: deps.onRecordingStopRequested,
+			publish,
 		}),
 	);
-	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db }));
+	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db, publish }));
+	app.route(
+		`${API_BASE_PATH}/events`,
+		createEventRoutes({
+			db: deps.db,
+			bus: eventBus,
+			heartbeatIntervalMs: deps.sseHeartbeatIntervalMs,
+		}),
+	);
 	return app;
 }

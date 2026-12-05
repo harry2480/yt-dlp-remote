@@ -5,7 +5,8 @@ import { Writable } from 'node:stream';
 import { setAdminPassword } from '../auth/admin-credential';
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../auth/password';
 import { resolveAppPaths } from '../config/paths';
-import { openDatabase, runMigrations } from '../database/client';
+import { runMigrationsWithBackup } from '../database/backup';
+import { openDatabase } from '../database/client';
 
 /**
  * 初回管理者パスワードの登録・変更（要件定義 §15.2、§22.1）。Mac 上でのみ実行するローカルコマンド。
@@ -73,7 +74,7 @@ async function main(): Promise<number> {
 	const handle = openDatabase(paths.databaseFile);
 	chmodSync(paths.databaseFile, 0o600);
 	try {
-		runMigrations(handle);
+		await runMigrationsWithBackup(handle, paths.backupsDirectory);
 		const result = await setAdminPassword(handle.db, password);
 		if (!result.ok) {
 			process.stderr.write(

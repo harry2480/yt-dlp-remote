@@ -8,7 +8,8 @@
 		"test:unit": "vitest run --project unit",
 		"test:integration": "vitest run --project integration",
 		"db:generate": "drizzle-kit generate",
-		"admin:set-password": "tsx src/cli/set-admin-password.ts"
+		"admin:set-password": "tsx src/cli/set-admin-password.ts",
+		"db:backup": "tsx src/cli/database-backup.ts"
 	},
 	"dependencies": {
 		"@app/shared": "workspace:*",

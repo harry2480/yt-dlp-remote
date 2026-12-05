@@ -1,5 +1,5 @@
 import pino, { type DestinationStream, type Logger } from 'pino';
-import { maskString, maskValue, REDACTED } from './mask';
+import { maskLogLine } from './mask';
 
 /**
  * 構造化ログ（要件定義 §23.1、§23.2）。
@@ -34,22 +34,6 @@ type LoggerOptions = {
 	destination?: DestinationStream;
 };
 
-/**
- * 子ロガーの固定値（child の bindings）は formatters.log を通らないため、
- * 代表的な機密キーを redact でも置換する。ログごとの値は formatters.log で深く置換する。
- */
-const SECRET_BINDING_KEYS = [
-	'password',
-	'token',
-	'sessionToken',
-	'apiToken',
-	'tokenHash',
-	'webhookUrl',
-	'cookie',
-	'authorization',
-	'secret',
-];
-
 export function createLogger(options: LoggerOptions = {}): AppLogger {
 	return pino(
 		{
@@ -57,17 +41,13 @@ export function createLogger(options: LoggerOptions = {}): AppLogger {
 			base: undefined,
 			timestamp: pino.stdTimeFunctions.isoTime,
 			messageKey: 'msg',
-			redact: { paths: SECRET_BINDING_KEYS, censor: REDACTED },
 			formatters: {
 				level: (label) => ({ level: label }),
-				log: (object) => maskValue(object) as Record<string, unknown>,
 			},
 			hooks: {
-				// メッセージ文字列に混ざった機密情報も置換する
-				logMethod(args, method) {
-					const masked = args.map((arg) => (typeof arg === 'string' ? maskString(arg) : arg));
-					return method.apply(this, masked as Parameters<typeof method>);
-				},
+				// 子ロガーの固定値、Error から作られる msg、書式引数（%s / %o）など、
+				// 経路を問わず出力直前の 1 行をマスキングする（§15.8）
+				streamWrite: maskLogLine,
 			},
 		},
 		options.destination,

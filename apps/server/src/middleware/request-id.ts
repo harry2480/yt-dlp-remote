@@ -22,17 +22,24 @@ export function requestIdMiddleware(
 	return async (c, next) => {
 		const incoming = c.req.header(REQUEST_ID_HEADER);
 		const requestId = incoming && SAFE_REQUEST_ID.test(incoming) ? incoming : randomUUID();
-		const logger = root.child({ requestId });
+		// ハンドラーのログは既定で app 分類にする。用途に応じて categoryLogger で分類を変える
+		const logger = categoryLogger(root, 'app', { requestId });
 		c.set('requestId', requestId);
 		c.set('logger', logger);
-		c.header(REQUEST_ID_HEADER, requestId);
 
 		const startedAt = performance.now();
 		try {
 			await next();
 		} finally {
-			// クエリ文字列には機密値が入りうるため、パスだけを記録する
-			categoryLogger(logger, 'access').info(
+			// ハンドラーが Response を直接返した場合にも付くよう、処理後に設定する
+			try {
+				c.res.headers.set(REQUEST_ID_HEADER, requestId);
+			} catch {
+				// 変更できないヘッダーの Response は対象外
+			}
+			// クエリ文字列には機密値が入りうるため、パスだけを記録する。
+			// durationMs はレスポンスヘッダーを返すまでの時間（SSE などの本文送信時間は含まない）
+			categoryLogger(root, 'access', { requestId }).info(
 				{
 					method: c.req.method,
 					path: c.req.path,

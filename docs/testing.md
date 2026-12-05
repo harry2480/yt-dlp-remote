@@ -96,13 +96,22 @@ GitHub Actionsで次を実行します。
 
 macOS固有の機能（launchd、Tailscale、Keychain、スリープ制御）はmacOS環境で別途検証します。
 
-## 5. 完了の基準
+## 5. テストの配置
+
+| 種類                  | 置き場所                                     | 実行コマンド                            |
+| --------------------- | -------------------------------------------- | --------------------------------------- |
+| 単体テスト（server）  | `apps/server/src/**/*.test.ts`（対象と同居） | `pnpm --filter server test:unit`        |
+| 結合テスト（server）  | `apps/server/test/integration/**/*.test.ts`  | `pnpm --filter server test:integration` |
+| 単体テスト（shared）  | `packages/shared/src/**/*.test.ts`           | `pnpm --filter @app/shared test:unit`   |
+| E2E・共通フィクスチャ | `tests/e2e/`、`tests/fixtures/`              | 後続 Issue で整備                       |
+
+## 6. 完了の基準
 
 - 変更後は `pnpm verify` を実行し、すべて成功することを確認します。
 - 録画に関わる変更では、模擬録画エンジンを使った結合テストを追加します。
 - 状態遷移を変更した場合は、不正な遷移が拒否されることを単体テストで確認します。
 
-## 6. 未決事項
+## 7. 未決事項
 
 - E2EのテストでPlaywrightを使う対象画面（スマートフォン幅の定義）
 - 結合テストでのSQLiteの扱い（テストごとに一時DBを作るか）

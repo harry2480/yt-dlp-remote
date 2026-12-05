@@ -19,7 +19,7 @@ import { assertWithinRoot, resolveWithinRoot } from './safe-path';
  *   partial/     異常終了などで残った部分ファイル
  */
 
-const STORAGE_DIRECTORIES = ['recordings', 'temporary', 'partial'] as const;
+export const STORAGE_DIRECTORIES = ['recordings', 'temporary', 'partial'] as const;
 type StorageDirectory = (typeof STORAGE_DIRECTORIES)[number];
 
 /** 同名ファイルがある場合に試す連番の上限 */

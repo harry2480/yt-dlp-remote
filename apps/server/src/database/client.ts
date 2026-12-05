@@ -35,6 +35,14 @@ export function openDatabase(filePath: string): DatabaseHandle {
 	return { db, sqlite, close: () => sqlite.close() };
 }
 
+/** 読み取り専用で開く（診断用）。ファイルが無ければ例外。DB の設定やファイルを変えない */
+export function openDatabaseReadOnly(filePath: string): DatabaseHandle {
+	const sqlite = new Database(filePath, { readonly: true, fileMustExist: true });
+	sqlite.pragma('busy_timeout = 5000');
+	const db = drizzle(sqlite, { schema });
+	return { db, sqlite, close: () => sqlite.close() };
+}
+
 /**
  * 未適用のマイグレーションがあるか。drizzle と同じく、適用済みの最新の時刻より新しいものを未適用とみなす。
  * まだ一度も適用していない（新しい）DB は false（バックアップするものが無いため）

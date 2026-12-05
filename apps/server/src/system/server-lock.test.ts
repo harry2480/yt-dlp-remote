@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProcessInspection, ProcessInspector } from '../recording/process-identity';
-import { acquireServerLock, serverLockHeld } from './server-lock';
+import { acquireServerLock, runningServers, serverLockHeld } from './server-lock';
 
 const STARTED = new Date('2026-12-05T10:00:00Z');
 
@@ -50,5 +50,19 @@ describe('サーバーの印', () => {
 
 	it('印のディレクトリが無ければ false', async () => {
 		expect(await serverLockHeld(dir, inspector({}))).toBe(false);
+	});
+
+	it('runningServers は開始時刻まで一致したサーバーの PID だけを返し、調べられない印を知らせる', async () => {
+		await acquireServerLock(dir, inspector({ 100: { state: 'running', startedAt: STARTED } }), 100);
+		await acquireServerLock(dir, inspector({ 200: { state: 'running', startedAt: STARTED } }), 200);
+		await acquireServerLock(dir, inspector({ 300: { state: 'running', startedAt: STARTED } }), 300);
+		const table = inspector({
+			100: { state: 'running', startedAt: STARTED },
+			// 200 は PID が再利用されている、300 は終了している
+			200: { state: 'running', startedAt: new Date(STARTED.getTime() + 60_000) },
+		});
+		expect(await runningServers(dir, table)).toEqual({ pids: [100], uncertain: false });
+		writeFileSync(path.join(dir, 'server-400.json'), '壊れた内容');
+		expect(await runningServers(dir, table)).toEqual({ pids: [100], uncertain: true });
 	});
 });

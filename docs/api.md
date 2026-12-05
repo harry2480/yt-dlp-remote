@@ -53,6 +53,10 @@
 | `RECORDING_CONFLICT`      | 409  | 同一動画 ID の未完了の録画・予約がある（§9.11） |
 | `RECORDING_NOT_FOUND`     | 404  | 録画ジョブが存在しない                          |
 | `RECORDING_NOT_STOPPABLE` | 409  | 終了済みの録画を停止しようとした                |
+| `SCHEDULE_NOT_FOUND`      | 404  | 予約が存在しない                                |
+| `SCHEDULE_NOT_EDITABLE`   | 409  | 実行を開始した予約を変更・取消しようとした      |
+| `SCHEDULE_IN_PAST`        | 400  | 録画開始日時が過去                              |
+| `INVALID_END_CONDITION`   | 400  | 終了時刻が録画開始日時以前                      |
 | `INTERNAL_ERROR`          | 500  | 内部エラー                                      |
 
 ## 2. 認証API
@@ -161,6 +165,31 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 
 `scheduledAt` はタイムゾーン付きで受け取り、UTCでDBに保存します。
 
+### 4.2 予約 API の動作
+
+- `POST /schedules`：SQLite への保存が完了してから `201` と予約を返します（§11.7）。
+  - `scheduledAt` が現在より 60 秒以上前なら `400`（`SCHEDULE_IN_PAST`）を返します。
+  - 終了時刻（`end_at`）が `scheduledAt` 以前なら `400`（`INVALID_END_CONDITION`）を返します。
+- `GET /schedules`：開始日時の昇順で返します。`status`、`limit`（既定 100、最大 500）、`offset` を指定できます。
+- `PATCH /schedules/:id`：`scheduled` の予約だけを変更できます。URL（動画）は変えられません。`dispatched` などの予約には `409`（`SCHEDULE_NOT_EDITABLE`）を返します。
+- `DELETE /schedules/:id`：予約を物理削除せず `cancelled` にし、予約を返します。
+- `POST /schedules/:id/duplicate`：同じ設定で新しい予約を作ります。`scheduledAt` だけを変えられます。
+- 同じ動画の未完了の予約、または未終了の録画があれば `409`（`RECORDING_CONFLICT`）を返します（§9.11）。
+
+### 4.3 冪等性
+
+冪等性キー（ヘッダー）は使わず、DB の一意制約と状態の条件付き更新で扱います。
+
+- `POST /schedules`・`POST /schedules/:id/duplicate`：同じ動画の未実行の予約が既にあり、内容（開始日時・終了条件・画質などすべて）が同じ場合は、同じ要求の再送とみなします。新しく登録せず、既存の予約を `200` で返します。内容が違う場合は `409` です。
+- `PATCH`：同じ内容を再送しても結果は変わりません。
+- `DELETE`：取消済みの予約に再送しても、同じ予約を `200` で返します。
+
+この方式にした理由は次のとおりです。
+
+- 単一ユーザーのアプリでは、同じ動画の予約は 1 件までという一意制約（§9.11）で二重登録を防げる。
+- 冪等性キーを保存するテーブルを増やさずに済む。
+- iPhone で通信が切れて再送した場合も、成功した予約をそのまま受け取れる。
+
 ## 5. システムAPI
 
 | Method | Endpoint               | 用途                                           |
@@ -195,7 +224,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 ## 7. 未決事項
 
 - エラーレスポンスの具体的なJSON形式
-- 冪等性キーの仕組み（ヘッダーで受けるか、DBの一意制約のみで扱うか）
+- 冪等性キーの仕組み：予約 API は DB の一意制約と内容の一致で扱う（§4.3）。録画 API の扱いは未決
 - ページネーションの方式（カーソル方式かオフセット方式か）
 - APIトークンのスコープ一覧
 - APIバージョニングの移行方針（`/api/v2` を併存させるかどうか）

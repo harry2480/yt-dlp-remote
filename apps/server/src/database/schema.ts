@@ -53,6 +53,7 @@ const flag = (name: string) => integer(name, { mode: 'boolean' });
 
 /** 録画終了条件の種類（FR-004） */
 export const END_CONDITION_TYPES = ['stream_end', 'end_at', 'duration', 'manual'] as const;
+export type EndConditionType = (typeof END_CONDITION_TYPES)[number];
 
 /** 予約（§9.1） */
 export const schedules = sqliteTable(

@@ -6,8 +6,15 @@ import {
 import { Hono } from 'hono';
 import type { AppDatabase } from '../database/client';
 import { recordingStatusEvent } from '../events/recording-events';
+import { storageWarningEvent } from '../events/storage-events';
 import type { RequestIdVariables } from '../middleware/request-id';
-import { createImmediateRecording, requestRecordingStop } from '../services/recording-service';
+import { normalizeYouTubeUrl } from '../recording/youtube-url';
+import {
+	createImmediateRecording,
+	recordStorageShortage,
+	requestRecordingStop,
+} from '../services/recording-service';
+import type { CapacityStatus } from '../storage/capacity';
 import { errorResponse } from './errors';
 
 type RecordingRoutesDeps = {
@@ -18,6 +25,8 @@ type RecordingRoutesDeps = {
 	onRecordingStopRequested?: (id: string) => void;
 	/** 状態の変化を SSE へ流す（§14） */
 	publish?: (event: ServerEvent) => void;
+	/** 録画を受け付ける前に保存先の空き容量を確かめる（§8.5）。省略すると確かめない */
+	checkStorage?: () => CapacityStatus;
 };
 
 /** 録画 API（§11.3）。録画の完了を待たずに 202 を返す（§7.3） */
@@ -39,6 +48,47 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 				'入力内容が正しくありません',
 				parsed.error.issues,
 			);
+		}
+
+		// 入力の誤りは容量に関係なく先に返す（容量不足の記録を誤った入力で増やさない）
+		const normalized = normalizeYouTubeUrl(parsed.data.url);
+		if (!normalized.ok) {
+			return errorResponse(c, 400, 'INVALID_YOUTUBE_URL', '対応していない YouTube URL です', {
+				reason: normalized.error,
+			});
+		}
+
+		// 空き容量が不足していれば新規録画を受け付けない（§8.5、§11.8）
+		let capacity: CapacityStatus | undefined;
+		try {
+			capacity = deps.checkStorage?.();
+		} catch (error) {
+			c.get('logger')
+				.child({ category: 'storage' })
+				.error(
+					{ err: error, errorCode: 'STORAGE_CHECK_FAILED' },
+					'保存先の空き容量を確かめられませんでした',
+				);
+			return errorResponse(
+				c,
+				503,
+				'STORAGE_CHECK_FAILED',
+				'保存先の空き容量を確かめられないため、録画を受け付けられません',
+			);
+		}
+		if (capacity && !capacity.ok) {
+			recordStorageShortage({ db: deps.db }, capacity);
+			c.get('logger')
+				.child({ category: 'storage' })
+				.warn(
+					{ freeBytes: capacity.freeBytes, requiredBytes: capacity.requiredBytes },
+					'保存先の空き容量が不足しているため、録画を受け付けませんでした',
+				);
+			deps.publish?.(storageWarningEvent(capacity));
+			return errorResponse(c, 507, 'STORAGE_FULL', '保存先の空き容量が不足しています', {
+				freeBytes: capacity.freeBytes,
+				requiredBytes: capacity.requiredBytes,
+			});
 		}
 
 		const result = createImmediateRecording({ db: deps.db }, parsed.data);

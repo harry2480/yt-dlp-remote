@@ -33,5 +33,9 @@ export type ServerEvent =
 	| { type: RecordingStateEventType; data: { recordingId: string; status: RecordingStatus } }
 	| { type: 'recording.progress'; data: { recordingId: string; message: string } }
 	| { type: ScheduleEventType; data: { scheduleId: string; status: ScheduleStatus } }
-	| { type: 'system.storage_warning'; data: { freeBytes: number; minimumFreeBytes: number } }
+	| {
+			type: 'system.storage_warning';
+			/** requiredBytes は最低空き容量に結合の作業領域を加えた、新しい録画に必要な空き容量 */
+			data: { freeBytes: number; minimumFreeBytes: number; requiredBytes: number };
+	  }
 	| { type: 'system.status'; data: { serverTime: string } };

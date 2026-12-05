@@ -5,6 +5,7 @@ import { type AppDatabase, isActiveVideoConflict } from '../database/client';
 import { events, recordings } from '../database/schema';
 import { canTransition } from '../recording/status-transition';
 import { normalizeYouTubeUrl } from '../recording/youtube-url';
+import type { CapacityStatus } from '../storage/capacity';
 
 /**
  * 即時録画の受付（要件定義 FR-001、§7.3、§9.11）。
@@ -136,4 +137,24 @@ export function requestRecordingStop(deps: ServiceDeps, id: string): StopResult 
 			.run();
 		return { ok: true, status: next, signalWorker: next === 'stopping', changed: true } as const;
 	});
+}
+
+/** 容量不足で録画を受け付けなかったことを events に記録する（§8.5） */
+export function recordStorageShortage(deps: ServiceDeps, status: CapacityStatus): void {
+	const now = (deps.now ?? (() => new Date()))();
+	deps.db
+		.insert(events)
+		.values({
+			id: (deps.newId ?? randomUUID)(),
+			eventType: 'storage.insufficient',
+			severity: 'error',
+			payload: JSON.stringify({
+				freeBytes: status.freeBytes,
+				requiredBytes: status.requiredBytes,
+				minimumFreeBytes: status.minimumFreeBytes,
+				workingBytes: status.workingBytes,
+			}),
+			createdAt: now,
+		})
+		.run();
 }

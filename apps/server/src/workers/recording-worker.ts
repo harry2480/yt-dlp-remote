@@ -2,13 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { RecordingStatus, StopReason } from '@app/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { events, recordingAttempts, recordingFiles, recordings } from '../database/schema';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { maskString } from '../logging/mask';
 import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
 import { classifyExit, summarizeStderr } from '../recording/exit-classifier';
+import {
+	createPsProcessInspector,
+	isSameProcess,
+	type ProcessInspector,
+} from '../recording/process-identity';
 import { DEFAULT_RETRY_POLICY, decideRetry } from '../recording/retry-policy';
 import { assertTransition, canTransition, isTerminalStatus } from '../recording/status-transition';
 import { resolveFinalStatus } from '../recording/stop-reason';
@@ -45,6 +50,8 @@ type RecordingWorkerOptions = {
 	retryPolicy?: RetryPolicyOptions;
 	/** SIGINT を送ってから SIGKILL に切り替えるまでの時間（graceful_stop_timeout、既定 30 秒） */
 	gracefulStopTimeoutMs?: number;
+	/** プロセス開始時刻の取得（既定は ps）。テストで差し替える */
+	processInspector?: ProcessInspector;
 	now?: () => Date;
 	newId?: () => string;
 };
@@ -54,6 +61,11 @@ export type RecordingWorker = {
 	start(): void;
 	/** 待たずに 1 回取得する（録画要求の登録直後など） */
 	tick(): void;
+	/**
+	 * 利用者の停止要求を録画プロセスへ伝える（FR-007）。DB は停止 API が stopping にしてから呼ぶ。
+	 * SIGINT を送り、猶予時間内に終わらなければ SIGKILL を送る
+	 */
+	requestStop(id: string): Promise<void>;
 	/** 新しいジョブの取得をやめ、実行中の録画プロセスを止めて終了を待つ */
 	shutdown(): Promise<void>;
 };
@@ -72,6 +84,13 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 	const running = new Map<string, Promise<void>>();
 	const processes = new Map<string, RecordingProcess>();
+	/** 録画プロセスの OS 上の開始時刻（PID の再利用で別のプロセスへシグナルを送らないため） */
+	const processStartTimes = new Map<string, Date | null>();
+	/** SIGINT の後、猶予時間が過ぎたら SIGKILL を送るタイマー */
+	const killTimers = new Map<string, NodeJS.Timeout>();
+	/** SIGINT を送った（または送ろうとしている）プロセス */
+	const stopSignaled = new WeakSet<RecordingProcess>();
+	const processInspector = options.processInspector ?? createPsProcessInspector();
 	const retryTimers = new Map<string, NodeJS.Timeout>();
 	/** 待機時間が過ぎたが、同時実行数の上限で起動を見送った再試行（古い順） */
 	const pendingRetries: string[] = [];
@@ -226,6 +245,103 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 	}
 
+	/**
+	 * 録画プロセスへ SIGINT を送り、猶予時間内に終わらなければ SIGKILL を送る（FR-007、§29.4）。
+	 * シグナルの前に PID とプロセス開始時刻を照合し、一致しなければ送らない（§7.2）
+	 */
+	async function signalStop(id: string): Promise<boolean> {
+		const process = processes.get(id);
+		// 開始時刻の記録前は送らない（記録の直後に runAttempt が停止要求と終了処理を確かめて送る）
+		if (!process || !processStartTimes.has(id)) return false;
+		// 照合を待つ間に届いた重複の停止要求で、シグナルを二重に送らない
+		if (stopSignaled.has(process)) return false;
+		stopSignaled.add(process);
+		if (!(await verifyProcess(id, process))) {
+			stopSignaled.delete(process);
+			return false;
+		}
+		// 照合の間にプロセスが終了していれば何もしない
+		if (processes.get(id) !== process) return false;
+		process.signal('SIGINT');
+		const timer = setTimeout(async () => {
+			if (processes.get(id) !== process) return;
+			if (await verifyProcess(id, process)) {
+				logger.warn({ recordingId: id }, '猶予時間内に終了しないため SIGKILL を送ります');
+				process.signal('SIGKILL');
+			}
+		}, gracefulStopTimeoutMs);
+		killTimers.set(id, timer);
+		return true;
+	}
+
+	/**
+	 * シグナルを送ってよいプロセスかを確かめる（§7.2）。
+	 * - 開始時刻を取得できた場合は、起動時に記録した開始時刻と照合し、一致しなければ送らない
+	 * - プロセスが無ければ送らない
+	 * - ps 自体が失敗した場合は、回収前の ChildProcess を根拠にする。
+	 *   子プロセスは回収（wait）されるまで PID が再利用されず、エンジンは回収済みのプロセスにシグナルを送らない
+	 */
+	async function verifyProcess(id: string, process: RecordingProcess): Promise<boolean> {
+		if (process.pid === null) return false;
+		const recorded = processStartTimes.get(id) ?? null;
+		const inspection = await processInspector.inspect(process.pid);
+		if (inspection.state === 'not_found') return false;
+		if (inspection.state === 'running' && recorded) {
+			if (isSameProcess(recorded, inspection.startedAt)) return true;
+			logger.error(
+				{ recordingId: id, pid: process.pid, errorCode: 'PROCESS_MISMATCH' },
+				'プロセス開始時刻が一致しないため、シグナルを送りません',
+			);
+			return false;
+		}
+		logger.warn(
+			{ recordingId: id, pid: process.pid, errorCode: 'PROCESS_START_TIME_UNKNOWN' },
+			'プロセス開始時刻を照合できないため、子プロセスのハンドルで同一性を確かめます',
+		);
+		return true;
+	}
+
+	/** 起動直後のプロセス開始時刻を記録する。ps が一時的に失敗した場合は数回やり直す */
+	async function recordStartTime(pid: number): Promise<Date | null> {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const inspection = await processInspector.inspect(pid);
+			if (inspection.state === 'running') return inspection.startedAt;
+			if (inspection.state === 'not_found') return null;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		logger.warn(
+			{ pid, errorCode: 'PROCESS_INSPECTION_FAILED' },
+			'プロセス開始時刻を取得できません',
+		);
+		return null;
+	}
+
+	/** 再試行の待機中など、プロセスが無い状態で停止要求を受けたジョブを確定させる */
+	function finalizeWithoutProcess(id: string): void {
+		const job = load(id);
+		if (job?.status !== 'stopping') return;
+		const lastAttempt = db
+			.select()
+			.from(recordingAttempts)
+			.where(eq(recordingAttempts.recordingId, id))
+			.orderBy(desc(recordingAttempts.attemptNumber))
+			.limit(1)
+			.get();
+		// 通常の終了と同じく、最後の試行のファイルで判定する（placeFiles が recordings/ に置く対象と揃える）
+		const hasValidFile = db
+			.select()
+			.from(recordingFiles)
+			.where(eq(recordingFiles.recordingId, id))
+			.all()
+			.some((file) => file.fileType === 'video' && file.attemptId === lastAttempt?.id);
+		finalize(job, 'user_requested', {
+			attemptId: lastAttempt?.id ?? '',
+			hasValidFile,
+			recordingStarted: job.startedAt !== null,
+			errorMessage: null,
+		});
+	}
+
 	async function runAttempt(job: RecordingRow): Promise<void> {
 		const attemptNumber = job.retryCount + 1;
 		const jobLogger = logger.child({
@@ -259,14 +375,6 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				workingDirectory: outputDirectory,
 			});
 			processes.set(job.id, process);
-			if (process.pid !== null) {
-				// processStartedAt は OS 上の開始時刻で照合する（#25 で置き換える）
-				db.update(recordingAttempts)
-					.set({ processId: process.pid, processGroupId: process.pid, processStartedAt: now() })
-					.where(eq(recordingAttempts.id, attemptId))
-					.run();
-				jobLogger.info({ pid: process.pid, attemptNumber }, '録画プロセスを起動しました');
-			}
 
 			// readline のイベントから同期的に呼ばれるため、例外を外へ投げない（投げるとサーバーが落ちる）
 			process.onRecordingStarted(() => {
@@ -284,6 +392,18 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 					);
 				}
 			});
+			if (process.pid !== null) {
+				// 停止時の照合に使うため、OS 上のプロセス開始時刻を記録する（§7.2）
+				const processStartedAt = await recordStartTime(process.pid);
+				processStartTimes.set(job.id, processStartedAt);
+				db.update(recordingAttempts)
+					.set({ processId: process.pid, processGroupId: process.pid, processStartedAt })
+					.where(eq(recordingAttempts.id, attemptId))
+					.run();
+				jobLogger.info({ pid: process.pid, attemptNumber }, '録画プロセスを起動しました');
+				// 起動準備中に停止要求や終了処理が始まっていれば、ここで止める
+				if (shuttingDown || load(job.id)?.status === 'stopping') void signalStop(job.id);
+			}
 			exit = await process.exited;
 		} catch (error) {
 			// 実行ファイルが無いなど、起動自体に失敗した。再試行しても直らない
@@ -295,18 +415,24 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			};
 		} finally {
 			processes.delete(job.id);
+			processStartTimes.delete(job.id);
+			const killTimer = killTimers.get(job.id);
+			if (killTimer) clearTimeout(killTimer);
+			killTimers.delete(job.id);
 		}
 
 		const stopReason = classifyExit(exit, { hostShutdown: shuttingDown });
 		const errorMessage =
 			stopReason === 'stream_ended' ? null : maskString(summarizeStderr(exit.stderrTail) ?? '');
+		// 利用者の停止で終わった試行は失敗として記録しない
+		const stopRequested = (load(job.id)?.stopRequestedAt ?? null) !== null;
 		db.update(recordingAttempts)
 			.set({
 				finishedAt: now(),
 				exitCode: exit.exitCode,
 				exitSignal: exit.signal,
-				status: stopReason === 'stream_ended' ? 'succeeded' : 'failed',
-				errorMessage,
+				status: stopRequested ? 'stopped' : stopReason === 'stream_ended' ? 'succeeded' : 'failed',
+				errorMessage: stopRequested ? null : errorMessage,
 			})
 			.where(eq(recordingAttempts.id, attemptId))
 			.run();
@@ -584,6 +710,29 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			tick();
 		},
 		tick,
+		async requestStop(id) {
+			if (processes.has(id)) {
+				await signalStop(id);
+				return;
+			}
+			const retryTimer = retryTimers.get(id);
+			const pendingIndex = pendingRetries.indexOf(id);
+			if (retryTimer || pendingIndex !== -1) {
+				if (retryTimer) clearTimeout(retryTimer);
+				retryTimers.delete(id);
+				if (pendingIndex !== -1) pendingRetries.splice(pendingIndex, 1);
+				try {
+					finalizeWithoutProcess(id);
+				} catch (error) {
+					logger.error(
+						{ err: error, recordingId: id, errorCode: 'STOP_FAILED' },
+						'停止の確定に失敗しました',
+					);
+					failUnexpectedly(id);
+				}
+			}
+			// 起動準備中のジョブは、プロセスの起動直後に停止する（runAttempt）
+		},
 		async shutdown() {
 			shuttingDown = true;
 			if (pollTimer) clearInterval(pollTimer);
@@ -607,12 +756,16 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				}
 			}
 			// SIGINT で止まらないプロセスは、猶予時間の後に SIGKILL で止める（FR-007、§29.4）
-			const killTimers = [...processes.values()].map((process) => {
-				process.signal('SIGINT');
-				return setTimeout(() => process.signal('SIGKILL'), gracefulStopTimeoutMs);
-			});
-			await Promise.allSettled([...running.values()]);
-			for (const timer of killTimers) clearTimeout(timer);
+			await Promise.all([...processes.keys()].map((id) => signalStop(id)));
+			// 照合できずにシグナルを送れなかったプロセスがあっても、終了処理が止まり続けないようにする
+			let giveUp: NodeJS.Timeout | undefined;
+			await Promise.race([
+				Promise.allSettled([...running.values()]),
+				new Promise((resolve) => {
+					giveUp = setTimeout(resolve, gracefulStopTimeoutMs * 2);
+				}),
+			]);
+			clearTimeout(giveUp);
 		},
 	};
 }

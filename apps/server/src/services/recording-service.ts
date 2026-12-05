@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { CreateRecordingRequest, RecordingStatus } from '@app/shared';
+import { and, eq } from 'drizzle-orm';
 import { type AppDatabase, isActiveVideoConflict } from '../database/client';
 import { events, recordings } from '../database/schema';
+import { canTransition } from '../recording/status-transition';
 import { normalizeYouTubeUrl } from '../recording/youtube-url';
 
 /**
@@ -74,4 +76,58 @@ export function createImmediateRecording(
 	}
 
 	return { ok: true, id, status: 'queued' };
+}
+
+type StopResult =
+	| { ok: true; status: RecordingStatus; signalWorker: boolean }
+	| { ok: false; error: 'not_found' | 'not_stoppable'; status?: RecordingStatus };
+
+/**
+ * 録画の停止要求を記録する（FR-007、§7.2）。
+ * 実行前（queued）のジョブはそのまま cancelled にし、実行中のジョブは stopping にして録画ワーカーに止めさせる。
+ * 停止理由を user_requested として記録するため、停止したジョブは自動で再試行されない（§7.5）。
+ */
+export function requestRecordingStop(deps: ServiceDeps, id: string): StopResult {
+	const now = (deps.now ?? (() => new Date()))();
+	const newId = deps.newId ?? randomUUID;
+	return deps.db.transaction((tx) => {
+		const current = tx.select().from(recordings).where(eq(recordings.id, id)).get();
+		if (!current) return { ok: false, error: 'not_found' } as const;
+		// 既に停止処理中なら同じ結果を返す（冪等）
+		if (current.status === 'stopping') {
+			return { ok: true, status: current.status, signalWorker: true } as const;
+		}
+		const next: RecordingStatus | undefined =
+			current.status === 'queued'
+				? 'cancelled'
+				: canTransition(current.status, 'stopping')
+					? 'stopping'
+					: undefined;
+		if (!next) return { ok: false, error: 'not_stoppable', status: current.status } as const;
+
+		const changed = tx
+			.update(recordings)
+			.set({
+				status: next,
+				stopReason: 'user_requested',
+				stopRequestedAt: now,
+				...(next === 'cancelled' ? { finishedAt: now } : {}),
+				updatedAt: now,
+			})
+			.where(and(eq(recordings.id, id), eq(recordings.status, current.status)))
+			.run().changes;
+		if (changed !== 1)
+			return { ok: false, error: 'not_stoppable', status: current.status } as const;
+		tx.insert(events)
+			.values({
+				id: newId(),
+				recordingId: id,
+				eventType: 'recording.status_changed',
+				severity: 'info',
+				payload: JSON.stringify({ from: current.status, to: next, stopReason: 'user_requested' }),
+				createdAt: now,
+			})
+			.run();
+		return { ok: true, status: next, signalWorker: next === 'stopping' } as const;
+	});
 }

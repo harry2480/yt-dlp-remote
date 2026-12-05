@@ -60,6 +60,7 @@ const listQuerySchema = z.object({
 		.pipe(z.array(z.string().max(100)).min(1).max(100))
 		.optional(),
 	title: z.string().trim().min(1).max(200).optional(),
+	channel: z.string().trim().min(1).max(200).optional(),
 	sort: z.enum(['createdAt', 'startedAt', 'finishedAt', 'size']).default('createdAt'),
 	order: z.enum(['asc', 'desc']).default('desc'),
 	limit: z.coerce.number().int().min(1).max(500).default(100),

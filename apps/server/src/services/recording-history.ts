@@ -115,6 +115,8 @@ type ListRecordingsQuery = {
 	scheduleId?: string[];
 	/** タイトルの部分一致 */
 	title?: string;
+	/** チャンネル名の部分一致 */
+	channel?: string;
 	sort: 'createdAt' | 'startedAt' | 'finishedAt' | 'size';
 	order: 'asc' | 'desc';
 	limit: number;
@@ -139,6 +141,11 @@ export function listRecordings(
 	if (query.scheduleId) conditions.push(inArray(recordings.scheduleId, query.scheduleId));
 	if (query.title) {
 		conditions.push(sql`${recordings.title} like ${`%${escapeLike(query.title)}%`} escape '\\'`);
+	}
+	if (query.channel) {
+		conditions.push(
+			sql`${recordings.channelName} like ${`%${escapeLike(query.channel)}%`} escape '\\'`,
+		);
 	}
 	const where = conditions.length > 0 ? and(...conditions) : undefined;
 	const sortColumn = {
@@ -167,7 +174,40 @@ export function listRecordings(
 	return { items: rows.map((r) => toRecordingResponse(r.recording, r.size)), total };
 }
 
-/** 録画詳細。ファイルの一覧を含む */
+/** ファイルが使えるとみなす状態と、アプリの外で消された・移された状態（§8.6） */
+const AVAILABLE = 'available';
+const MISSING = 'missing';
+
+/**
+ * ファイルが実際にあるかを確かめ、無ければ missing にする（履歴は消さない、§8.6）。
+ * 戻ってきたファイルは available に戻す。録画中の録画のファイルは確かめない（呼び出し側で除く）
+ */
+function refreshAvailability(deps: ServiceDeps, file: FileRow): FileRow {
+	if (file.availabilityStatus !== AVAILABLE && file.availabilityStatus !== MISSING) return file;
+	let exists: boolean;
+	try {
+		exists = lstatSync(file.filePath, { throwIfNoEntry: false })?.isFile() ?? false;
+	} catch {
+		// 確かめられないときは状態を変えない
+		return file;
+	}
+	const next = exists ? AVAILABLE : MISSING;
+	if (next === file.availabilityStatus) return file;
+	const now = (deps.now ?? (() => new Date()))();
+	deps.db
+		.update(recordingFiles)
+		.set({ availabilityStatus: next, updatedAt: now })
+		.where(
+			and(
+				eq(recordingFiles.id, file.id),
+				eq(recordingFiles.availabilityStatus, file.availabilityStatus),
+			),
+		)
+		.run();
+	return { ...file, availabilityStatus: next, updatedAt: now };
+}
+
+/** 録画詳細。ファイルの一覧を含む。終わった録画はファイルが実際にあるかを確かめる */
 export function getRecordingDetail(
 	deps: ServiceDeps & { storageRoot?: string },
 	id: string,
@@ -183,7 +223,10 @@ export function getRecordingDetail(
 		.from(recordingFiles)
 		.where(eq(recordingFiles.recordingId, id))
 		.orderBy(asc(recordingFiles.createdAt), asc(recordingFiles.id))
-		.all();
+		.all()
+		.map((file) =>
+			isTerminalStatus(row.recording.status) ? refreshAvailability(deps, file) : file,
+		);
 	return {
 		...toRecordingResponse(row.recording, row.size),
 		files: files.map((file) => toFileResponse(file, deps.storageRoot)),

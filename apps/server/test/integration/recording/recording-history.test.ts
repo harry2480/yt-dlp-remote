@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type {
 	RecordingDetailResponse,
@@ -230,6 +230,17 @@ describe('録画の一覧・再実行・削除 API', () => {
 			);
 			expect(byTitle.body.items.map((r) => r.id)).toEqual([failed]);
 
+			t.db
+				.update(recordings)
+				.set({ channelName: '朝のチャンネル' })
+				.where(eq(recordings.id, interrupted))
+				.run();
+			const byChannel = await get<RecordingListResponse>(
+				app,
+				`/api/v1/recordings?channel=${encodeURIComponent('朝の')}`,
+			);
+			expect(byChannel.body.items.map((r) => r.id)).toEqual([interrupted]);
+
 			// % は文字として扱う（すべてに一致させない）
 			const literal = await get<RecordingListResponse>(
 				app,
@@ -306,6 +317,30 @@ describe('録画の一覧・再実行・削除 API', () => {
 				files: [{ id: file.id, fileName: 'live.mp4', directory: 'partial', fileSize: 42 }],
 			});
 			expect(JSON.stringify(res.body)).not.toContain(root);
+		});
+
+		it('アプリの外で消されたファイルは missing と表示し、戻れば available に戻す', async () => {
+			const app = setup();
+			const id = insertRecording(1);
+			const file = insertFile(id, { name: 'moved.mp4' });
+			renameSync(file.filePath, `${file.filePath}.bak`);
+			const missing = await get<RecordingDetailResponse>(app, `/api/v1/recordings/${id}`);
+			expect(missing.body.files[0]?.availabilityStatus).toBe('missing');
+			// 履歴は消さない
+			expect(t.db.select().from(recordings).where(eq(recordings.id, id)).get()).toBeDefined();
+
+			renameSync(`${file.filePath}.bak`, file.filePath);
+			const back = await get<RecordingDetailResponse>(app, `/api/v1/recordings/${id}`);
+			expect(back.body.files[0]?.availabilityStatus).toBe('available');
+		});
+
+		it('録画中の録画のファイルは確かめない', async () => {
+			const app = setup();
+			const id = insertRecording(1, { status: 'recording' });
+			const file = insertFile(id, { name: 'live.part' });
+			renameSync(file.filePath, `${file.filePath}.tmp`);
+			const res = await get<RecordingDetailResponse>(app, `/api/v1/recordings/${id}`);
+			expect(res.body.files[0]?.availabilityStatus).toBe('available');
 		});
 
 		it('存在しない録画には 404 を返す', async () => {

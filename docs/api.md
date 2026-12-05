@@ -205,7 +205,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
   - セッションでのみ使えます（API トークンでは使えません）。
 - `GET /recordings/:id/files/:fileId/download`：動画ファイルを `Content-Disposition: attachment` で返します（FR-013）。
   - 対象と検証は `video` と同じです（終了した録画の、`recordings/`・`partial/` にある動画だけ。録画中・後処理中の録画は `409`、部分ファイル（`.part`）は `403`）。ブラウザで再生できない形式（mkv など）もダウンロードできます。
-  - Range Request に対応します（途中から再開できます）。ファイル名は `filename*`（UTF-8）で渡します。
+  - Range Request に対応します（途中から再開できます）。`If-Range` が今のファイルの `Last-Modified` と違えば、範囲を無視して全体を `200` で返します（`video` も同じ）。ファイル名は `filename*`（UTF-8）で渡します。
   - セッションでのみ使えます（API トークンでは使えません）。
 - `DELETE /recordings/:id`：録画履歴を削除し、`204` を返します。動画ファイルは削除しません。
   - 削除していないファイルが残っている録画には `409`（`RECORDING_HAS_FILES`、`details.fileIds`）を返します。ファイルの行を消すと、そのファイルを API（ファイルID）から管理できなくなるためです。先にファイルを削除します。

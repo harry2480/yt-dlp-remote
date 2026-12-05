@@ -318,6 +318,44 @@ describe('録画ファイルの再生 API（Range Request）', () => {
 			}
 		});
 
+		it('API トークン・未ログインでは使えない（セッションだけ）', async () => {
+			const id = insertRecording();
+			const file = insertFile(id);
+			const { token } = createApiToken(t.db, {
+				name: 'test',
+				scopes: ['recordings:read'],
+				expiresInDays: 30,
+			});
+			const withToken = await setup().request(downloadUrl(id, file.id), {
+				headers: { Authorization: `Bearer ${token}` },
+			});
+			expect(withToken.status).toBe(403);
+			expect((await setup().request(downloadUrl(id, file.id))).status).toBe(401);
+		});
+
+		it('If-Range が今のファイルと違えば、範囲を無視して全体を返す', async () => {
+			const id = insertRecording();
+			const file = insertFile(id);
+			const stale = await setup().request(downloadUrl(id, file.id), {
+				headers: {
+					...authenticatedHeaders(t.db),
+					Range: 'bytes=50-',
+					'If-Range': 'Thu, 01 Jan 1970 00:00:00 GMT',
+				},
+			});
+			expect(stale.status).toBe(200);
+			expect(Buffer.from(await stale.arrayBuffer())).toEqual(CONTENT);
+			const head = await request(downloadUrl(id, file.id), { method: 'HEAD' });
+			const fresh = await setup().request(downloadUrl(id, file.id), {
+				headers: {
+					...authenticatedHeaders(t.db),
+					Range: 'bytes=50-',
+					'If-Range': head.headers.get('Last-Modified') ?? '',
+				},
+			});
+			expect(fresh.status).toBe(206);
+		});
+
 		it('部分ファイル・一時ディレクトリ・保存先の外のファイルは返さない', async () => {
 			const id = insertRecording('failed');
 			const part = insertFile(id, {

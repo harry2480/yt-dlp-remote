@@ -56,7 +56,7 @@ describe('FilePlayback', () => {
 		expect(html).toContain('Mac 上で再生');
 		expect(html).not.toContain('<button');
 		// 再生できない形式もダウンロードはできる
-		expect(html).toContain('ダウンロード');
+		expect(html).toContain('href="/api/v1/recordings/r1/files/f1/download"');
 	});
 
 	it('録画中は何も出さない', () => {

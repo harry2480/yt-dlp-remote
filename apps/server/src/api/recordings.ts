@@ -6,8 +6,14 @@ import {
 import { Hono } from 'hono';
 import type { AppDatabase } from '../database/client';
 import { recordingStatusEvent } from '../events/recording-events';
+import { storageWarningEvent } from '../events/storage-events';
 import type { RequestIdVariables } from '../middleware/request-id';
-import { createImmediateRecording, requestRecordingStop } from '../services/recording-service';
+import {
+	createImmediateRecording,
+	recordStorageShortage,
+	requestRecordingStop,
+} from '../services/recording-service';
+import type { CapacityStatus } from '../storage/capacity';
 import { errorResponse } from './errors';
 
 type RecordingRoutesDeps = {
@@ -18,6 +24,8 @@ type RecordingRoutesDeps = {
 	onRecordingStopRequested?: (id: string) => void;
 	/** 状態の変化を SSE へ流す（§14） */
 	publish?: (event: ServerEvent) => void;
+	/** 録画を受け付ける前に保存先の空き容量を確かめる（§8.5）。省略すると確かめない */
+	checkStorage?: () => CapacityStatus;
 };
 
 /** 録画 API（§11.3）。録画の完了を待たずに 202 を返す（§7.3） */
@@ -39,6 +47,23 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 				'入力内容が正しくありません',
 				parsed.error.issues,
 			);
+		}
+
+		// 空き容量が不足していれば新規録画を受け付けない（§8.5、§11.8）
+		const capacity = deps.checkStorage?.();
+		if (capacity && !capacity.ok) {
+			recordStorageShortage({ db: deps.db }, capacity);
+			c.get('logger')
+				.child({ category: 'storage' })
+				.warn(
+					{ freeBytes: capacity.freeBytes, requiredBytes: capacity.requiredBytes },
+					'保存先の空き容量が不足しているため、録画を受け付けませんでした',
+				);
+			deps.publish?.(storageWarningEvent(capacity));
+			return errorResponse(c, 507, 'STORAGE_FULL', '保存先の空き容量が不足しています', {
+				freeBytes: capacity.freeBytes,
+				requiredBytes: capacity.requiredBytes,
+			});
 		}
 
 		const result = createImmediateRecording({ db: deps.db }, parsed.data);

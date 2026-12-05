@@ -33,6 +33,7 @@ import {
 	placeIntoStorage,
 	temporaryAttemptDirectory,
 } from '../storage/layout';
+import type { StorageMonitor } from '../storage/storage-monitor';
 import { planQueue, type QueuedJob } from './queue-policy';
 
 /**
@@ -70,6 +71,8 @@ type RecordingWorkerOptions = {
 	gracefulStopTimeoutMs?: number;
 	/** プロセス開始時刻の取得（既定は ps）。テストで差し替える */
 	processInspector?: ProcessInspector;
+	/** 保存先の空き容量の監視（§8.4、§8.5）。省略すると容量を確かめない */
+	storage?: Pick<StorageMonitor, 'check' | 'latest'>;
 	/** 状態の変化と進捗を SSE へ流す（§14） */
 	publish?: (event: ServerEvent) => void;
 	/** 進捗を通知する最短の間隔（progress_update_interval、既定 1 秒） */
@@ -343,17 +346,27 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		// 記録せず、再試行を取りやめて直前の障害の理由で確定させる（decideRetry が再試行しない場合と同じ扱い）
 		const stopReason =
 			job.status === 'retrying' ? (previousFailureReason(job) ?? 'unknown') : deadline.reason;
+		return beginStop(
+			job,
+			stopReason,
+			job.status === 'retrying'
+				? '再試行を待つ間に終了条件に達したため、再試行を取りやめます'
+				: '終了条件に達したため録画を停止します',
+		);
+	}
+
+	/**
+	 * 停止理由と stop_requested_at を記録して stopping にし、停止処理（stopJob）で止める。
+	 * 停止理由は停止を始めた時点で確定させ、プロセスの終了の仕方で上書きしない。止めた場合は true
+	 */
+	function beginStop(job: RecordingRow, stopReason: StopReason, message: string): boolean {
+		const { id } = job;
 		const stopped = transition(id, 'stopping', {
 			stopReason,
 			stopRequestedAt: now(),
 		});
 		if (!stopped) return false;
-		logger.info(
-			{ recordingId: id, stopReason, deadlineReason: deadline.reason },
-			job.status === 'retrying'
-				? '再試行を待つ間に終了条件に達したため、再試行を取りやめます'
-				: '終了条件に達したため録画を停止します',
-		);
+		logger.info({ recordingId: id, stopReason }, message);
 		// 再試行の起動を取りやめたジョブ（restart から呼ばれた場合）は、プロセスも待機も無いのでここで確定させる
 		const idleRetry =
 			job.status === 'retrying' &&
@@ -373,10 +386,47 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		return true;
 	}
 
+	/** 実行中・再試行待ちのジョブの ID */
+	function activeJobIds(): Set<string> {
+		return new Set([...running.keys(), ...retryTimers.keys(), ...pendingRetries]);
+	}
+
+	/**
+	 * 空き容量が不足したら、実行中の録画を disk_full で正常に終わらせる（§8.5）。
+	 * 停止処理（SIGINT）を通すので、yt-dlp は書きかけのファイルを閉じてから終わる
+	 */
+	function stopAllForDiskFull(): void {
+		for (const id of activeJobIds()) {
+			try {
+				const job = load(id);
+				if (!job || !ENFORCED_STATUSES.includes(job.status)) continue;
+				beginStop(job, 'disk_full', '保存先の空き容量が不足したため録画を停止します');
+			} catch (error) {
+				logger.error(
+					{ err: error, recordingId: id, errorCode: 'STOP_FAILED' },
+					'容量不足による停止に失敗しました',
+				);
+			}
+		}
+	}
+
+	/** 新しい録画を始めてよいか。容量を確かめられなければ、録画データを守るため始めない */
+	function hasCapacityForNewRecording(): boolean {
+		if (!options.storage) return true;
+		try {
+			return options.storage.check().ok;
+		} catch (error) {
+			logger.error(
+				{ err: error, errorCode: 'STORAGE_CHECK_FAILED' },
+				'保存先の空き容量を確かめられませんでした',
+			);
+			return false;
+		}
+	}
+
 	/** 実行中・再試行待ちのジョブの終了条件を確かめる（取得の周期ごと） */
 	function enforceStopDeadlines(): void {
-		const ids = new Set([...running.keys(), ...retryTimers.keys(), ...pendingRetries]);
-		for (const id of ids) {
+		for (const id of activeJobIds()) {
 			try {
 				stopIfDeadlinePassed(id);
 			} catch (error) {
@@ -391,6 +441,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	function tick(): void {
 		if (shuttingDown) return;
 		enforceStopDeadlines();
+		// 監視の直近の結果で容量不足なら、実行中の録画を止める（storage_check_interval ごとに更新される）
+		if (options.storage?.latest()?.ok === false) stopAllForDiskFull();
 		// 再試行を新しいジョブより先に起動する
 		while (running.size < maxConcurrent && pendingRetries.length > 0) {
 			const id = pendingRetries.shift();
@@ -418,6 +470,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				);
 			}
 		}
+		// 録画を始める前に、その時点の空き容量を確かめる。不足していれば queued のまま待たせる（§8.5）
+		if (plan.launch.length > 0 && !hasCapacityForNewRecording()) return;
 		let skipped = false;
 		for (const id of plan.launch) {
 			if (occupiedSlots() >= maxConcurrent) return;

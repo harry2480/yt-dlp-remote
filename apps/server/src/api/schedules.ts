@@ -30,8 +30,14 @@ type ScheduleRoutesDeps = {
 
 type ScheduleRow = Parameters<typeof toScheduleResponse>[0];
 
+/** GET /schedules の検索条件。status はカンマ区切りで複数指定できる */
 const listQuerySchema = z.object({
-	status: z.enum(SCHEDULE_STATUSES).optional(),
+	status: z
+		.string()
+		.transform((value) => value.split(',').filter((s) => s !== ''))
+		.pipe(z.array(z.enum(SCHEDULE_STATUSES)).max(SCHEDULE_STATUSES.length))
+		.optional(),
+	order: z.enum(['asc', 'desc']).default('asc'),
 	limit: z.coerce.number().int().min(1).max(500).default(100),
 	offset: z.coerce.number().int().min(0).default(0),
 });

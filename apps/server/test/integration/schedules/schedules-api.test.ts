@@ -87,6 +87,17 @@ describe('予約 API', () => {
 		};
 		expect(scheduled.items.map((s) => s.id)).toEqual([sooner.body.id]);
 		expect((await send('GET', '?status=unknown')).status).toBe(400);
+
+		// 複数の状態と、新しい順の並び
+		const desc = (await (await send('GET', '?status=scheduled,cancelled&order=desc')).json()) as {
+			items: ScheduleResponse[];
+		};
+		expect(desc.items.map((s) => s.id)).toEqual([later.body.id, sooner.body.id]);
+		const cancelled = (await (await send('GET', '?status=cancelled')).json()) as {
+			items: ScheduleResponse[];
+		};
+		expect(cancelled.items.map((s) => s.id)).toEqual([later.body.id]);
+		expect((await send('GET', '?order=random')).status).toBe(400);
 	});
 
 	it('詳細を返し、無ければ 404', async () => {

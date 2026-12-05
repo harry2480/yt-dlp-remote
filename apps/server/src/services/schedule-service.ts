@@ -6,7 +6,7 @@ import {
 	type ScheduleStatus,
 	type UpdateScheduleRequest,
 } from '@app/shared';
-import { and, asc, eq, gte, inArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import { type AppDatabase, isActiveVideoConflict } from '../database/client';
 import { events, recordings, schedules } from '../database/schema';
 import { normalizeYouTubeUrl } from '../recording/youtube-url';
@@ -242,13 +242,16 @@ export function createSchedule(
 /** 予約一覧（開始日時の昇順） */
 export function listSchedules(
 	deps: ServiceDeps,
-	query: { status?: ScheduleStatus; limit: number; offset: number },
+	query: { status?: ScheduleStatus[]; order?: 'asc' | 'desc'; limit: number; offset: number },
 ): ScheduleRow[] {
+	const direction = query.order === 'desc' ? desc : asc;
 	return deps.db
 		.select()
 		.from(schedules)
-		.where(query.status ? eq(schedules.status, query.status) : undefined)
-		.orderBy(asc(schedules.scheduledAt), asc(schedules.createdAt))
+		.where(
+			query.status && query.status.length > 0 ? inArray(schedules.status, query.status) : undefined,
+		)
+		.orderBy(direction(schedules.scheduledAt), direction(schedules.createdAt))
 		.limit(query.limit)
 		.offset(query.offset)
 		.all();

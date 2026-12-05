@@ -23,3 +23,6 @@ supabase/.branches/
 
 .vscode/settings.json
 .vercel
+
+# PR用の撮影結果（ローカルのみ）
+tests/e2e/.artifacts/

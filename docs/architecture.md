@@ -1,0 +1,194 @@
+# アーキテクチャ
+
+本書は [要件定義](要件定義.md) の §2（アーキテクチャ）・§3（技術スタック）・§21（プロジェクト構成）を実装レベルに落とし込んだ設計書です。要件と本書が食い違う場合は要件定義を優先し、本書を更新します。
+
+## 1. 全体構成
+
+Mac上でWebアプリ・バックエンド・DB・録画スケジューラーをすべて動かすセルフホスティング構成です。外部クラウドには依存しません。
+
+```
+iPhone / PC (Safari / PWA / Browser)
+        | HTTPS
+Tailscale Serve (HTTPS終端)
+        | localhost:3000
++-----------------------------------------+
+| macOS                                   |
+|  Hono / Node.js (127.0.0.1:3000)        |
+|   ├─ React静的ファイル配信（SPA）        |
+|   ├─ REST API (/api/v1)                 |
+|   ├─ SSE (/api/v1/events)               |
+|   └─ 認証・認可                         |
+|  録画ワーカー・スケジューラー          |
+|  SQLite (WAL)                           |
+|  yt-dlp / FFmpeg / FFprobe              |
+|  Local Storage (~/Movies/...)           |
++-----------------------------------------+
+```
+
+- フロントエンドはViteでビルドし、生成された静的ファイルをHonoが配信します。Vite開発サーバーは本番では使用しません。
+- REST APIとフロントエンドは同一オリジンで提供します。
+- Honoは `127.0.0.1` にのみバインドします。外部公開は Tailscale Serve 経由に限定します。
+
+## 2. 技術スタック
+
+| 分類 | 採用 |
+|---|---|
+| 言語 / ランタイム | TypeScript / Node.js LTS |
+| フロントエンド | React + Vite、Tailwind CSS / shadcn/ui、Lucide、TanStack Query、React Hook Form、Zod |
+| バックエンド | Hono（REST + SSE） |
+| DB | SQLite（better-sqlite3）、ORM・マイグレーションは Drizzle ORM、WALモード |
+| 日時 | date-fns / @date-fns/tz（DB保存はUTC、表示はAsia/Tokyo） |
+| 録画 | yt-dlp、FFmpeg / FFprobe、Node.js `child_process.spawn` |
+| 常駐・電源 | macOS launchd（LaunchAgent）、caffeinate |
+| 秘密情報 | macOS Keychain |
+| ログ | Pino（構造化ログ） |
+| テスト | Vitest（単体・結合）、Playwright（E2E） |
+| Lint / Format | Biome |
+| パッケージ管理 | pnpm（workspace） |
+| CI | GitHub Actions |
+
+Redis、Docker、Kubernetes、外部メッセージキュー、外部DB、Vercel、Supabase、Cloudflare Tunnel は使用しません（要件定義 §2.4・§3）。
+
+## 3. プロジェクト構成
+
+pnpm workspace によるモノレポです（要件定義 §21）。
+
+```
+yt-dlp-remote/
+  apps/
+    web/                  # React + Vite のフロントエンド
+      src/
+        components/  features/  hooks/  routes/  lib/
+      public/
+      vite.config.ts
+    server/               # Hono バックエンド
+      src/
+        api/  auth/  config/  database/  services/
+        scheduler/  workers/  recording/  storage/
+        notifications/  system/  events/  middleware/
+        main.ts
+  packages/
+    shared/               # web と server で共有する型・スキーマ
+      src/
+        schemas/  types/  constants/
+  scripts/
+    setup/  install/  update/  uninstall/  backup/  doctor/
+  deploy/
+    launchd/              # LaunchAgent の plist テンプレート
+  tests/
+    integration/  e2e/  fixtures/
+  docs/
+```
+
+- `apps/web` と `apps/server` は `packages/shared` にのみ依存し、互いを直接 import しません。API の入出力型は `packages/shared` に定義して共有します。
+- `scripts/` のサブディレクトリはセットアップ・更新・バックアップ・診断の処理を分けるための配置です。現時点では中身が未実装です。
+
+### 3.1 バックエンドの責務分割
+
+| ディレクトリ | 責務 |
+|---|---|
+| `api/` | REST・SSEのルート定義、リクエスト検証（Zod） |
+| `auth/` | 単一ユーザー認証、セッション、APIトークン |
+| `config/` | 設定値の読み込み（§19）。Web UIから変更できない項目を管理 |
+| `database/` | SQLite接続、Drizzleスキーマ、マイグレーション、バックアップ |
+| `services/` | 録画・予約のユースケース（状態遷移の判定を含む） |
+| `scheduler/` | 予約の定期確認と録画ジョブ生成（§6） |
+| `workers/` | 録画ジョブの取得と実行、再試行 |
+| `recording/` | yt-dlp / FFmpeg の起動、プロセス管理、進捗解析（§7） |
+| `storage/` | 保存先検証、容量監視、ファイル命名（§8） |
+| `notifications/` | Outbox による非同期通知（§18） |
+| `system/` | 依存ツール確認、電源・スリープ状態（§16） |
+| `events/` | SSE の配信 |
+| `middleware/` | Origin検証、認証、リクエストID、エラー整形 |
+
+録画エンジンは yt-dlp 依存をアダプターに閉じ込めます（要件定義 §20.3）。テスト用の模擬録画エンジンを同じインターフェースで実装します（§24.5）。
+
+## 4. 処理フロー
+
+### 4.1 即時録画（§2.3）
+
+1. 利用者がWebアプリでYouTube URLを入力し、録画開始APIを呼びます。
+2. Honoが認証・入力検証（動画IDの抽出と正規化）・重複確認を行います。
+3. SQLiteに `recordings` を `queued` として登録し、トランザクションを確定します。
+4. APIは `202 Accepted` と録画ジョブIDを返します。HTTP接続は維持しません。
+5. 録画ワーカーがジョブを取得し、`spawn` で yt-dlp を起動します。
+6. 進捗とステータスをSQLiteに反映し、SSEで配信します。
+
+### 4.2 予約録画（§2.3・§6）
+
+1. Webアプリから予約APIを呼びます。
+2. `schedules` にSQLiteで保存し、保存完了後に `201 Created` を返します。DB保存の完了をもって予約成立とします。
+3. スケジューラーが1秒間隔で未実行予約を確認します。
+4. 実行対象の予約からトランザクション内で録画ジョブを生成します。予約IDに対するジョブ生成は一意制約で二重生成を防ぎます。
+5. 以降はスマートフォンとの通信を必要としません。
+
+### 4.3 録画停止（§FR-007）
+
+停止要求をDBに記録し、ジョブを `stopping` にします。録画プロセスへ正常終了を促し、子プロセスの終了を確認します。必要に応じて結合・修復を行い、FFprobeで検証してから結果を保存します。強制終了は `graceful_stop_timeout`（既定30秒）を超えた場合に限ります。
+
+## 5. 状態管理
+
+### 5.1 予約ステータス（§10.1）
+
+`scheduled` → `dispatched`（録画ジョブ生成済み）。他に `cancelled`、`missed`、`failed`。予約の最終的な録画結果は関連する `recordings` から取得します。
+
+### 5.2 録画ステータス（§10.2・§10.3）
+
+基本経路は次のとおりです。
+
+```
+queued → waiting → starting → recording → stopping → processing → completed
+```
+
+一時的な障害は `retrying` を経由して再実行します。復旧不能な障害は `partial` / `failed` / `interrupted` のいずれかに遷移します。その他に `cancelled`、`missed` があります。
+
+不正な遷移は拒否します。遷移の判定はサービス層の純粋な関数に集約し、単体テストで検証します。
+
+### 5.3 停止理由（§10.4）
+
+ステータスとは別に `stop_reason` を保持します。`stream_ended`、`user_requested`、`scheduled_end`、`duration_limit`、`maximum_duration`、`disk_full`、`network_error`、`process_error`、`host_shutdown`、`unknown` があります。利用者が停止し、有効な動画ファイルが生成された場合は `completed` として扱えます。
+
+## 6. プロセス管理（§7.2）
+
+録画ジョブごとに次の情報を管理します。
+
+- PID、プロセスグループID、プロセス開始時刻
+- 録画ジョブID、実行引数、作業ディレクトリ
+- 終了コード、終了シグナル
+
+PIDだけでプロセスの同一性を判断しません。再起動後に既存PIDへ信号を送る前に、プロセス開始時刻を照合します。一致しない場合は無関係なプロセスとして扱い、停止しません。
+
+`starting` 状態と実行識別情報を使い、DB更新とプロセス起動の不整合を復旧時に照合します（§17.2）。厳密なexactly-once実行は保証せず、重複起動の防止と復旧照合を実装します。
+
+## 7. 時刻管理（§6.5）
+
+- DBに保存する時刻はUTCです。
+- UIの表示は Asia/Tokyo です。
+- 実行判定の基準はサーバー時刻です。スマートフォンの端末時刻は使用しません。
+- 録画の経過時間には単調増加時計を使います。
+
+## 8. 同時実行の制御（§FR-008）
+
+- 同時録画の上限は既定3件です（設定で変更可能）。
+- 同一動画IDのアクティブな録画は部分一意制約で禁止します。
+- 上限に達した録画は待機キューに入ります。待機期限を超えた場合は `missed` にします。
+- キューからは予約録画を優先して取り出します。実行中の録画は自動的に中断しません。
+- 配信開始待ちは録画ジョブとは別に、同時監視数（既定5件）で制御します。
+
+## 9. 依存関係のルール
+
+- `apps/web` は `packages/shared` のみに依存します。
+- `apps/server` は `packages/shared` のみに依存します。
+- `recording/` 以外のモジュールは yt-dlp / FFmpeg を直接呼び出しません。
+- 録画エンジンの実装はアダプターとして差し替え可能にします。
+
+これらの依存方向は `dependency-cruiser` などで機械的に検証することを推奨します（導入は未実装）。
+
+## 10. 未決事項
+
+- 画面の状態管理の詳細（TanStack Query のキー設計）
+- 録画エンジンの具体的なインターフェース
+- 採用するSSEライブラリの有無
+- 結合（FFmpeg concat）の互換性判定ロジック
+
+これらは Phase 0（技術検証）の結果を見て決定し、本書に反映します（要件定義 §29.2）。

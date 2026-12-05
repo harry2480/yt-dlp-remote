@@ -1,47 +1,41 @@
 ---
-description: データベースにテーブルを追加・変更する。Prismaスキーマ変更 + マイグレーション + Repository生成
+description: データベースのテーブルを追加・変更する。Drizzle スキーマとマイグレーションを作成する
 ---
 
 # DB テーブル追加・変更スキル
 
-ユーザーが「〇〇テーブルを追加して」「〇〇カラムを追加して」と指示したときに適用する。
+利用者が「〇〇テーブルを追加して」「〇〇カラムを追加して」と指示したときに適用する。スキーマは [要件定義 §9](../../../docs/要件定義.md) に従う。
 
 ## 手順
 
-### 1. Prisma スキーマ変更
+### 1. スキーマ変更
 
-`apps/webapp/prisma/schema.prisma` を編集:
+`apps/server/src/database/schema.ts`（Drizzle）を編集する。
 
-- テーブル名は `@@map("snake_case_plural")` でスネークケース複数形にマッピング
-- カラム名は `@map("snake_case")` でスネークケースにマッピング
-- `id` は `@id @default(cuid())` を使用
-- タイムスタンプは `@db.Timestamptz()` を付与
-- 日時カラムには `@map("snake_case")` を付ける
+- テーブル名・カラム名はスネークケース
+- 時刻は UTC で保存する（`created_at`、`updated_at` を含める）
+- 外部キー制約を付ける
+- 一意制約・部分一意制約で重複を防ぐ（例：同一予約に対する録画ジョブは1件、同一動画IDのアクティブジョブは1件）
+- 状態カラムは要件定義 §10 の値に限定する（CHECK 制約または enum）
 
-### 2. マイグレーション作成
+### 2. マイグレーション
 
-```bash
-pnpm db:migrate
-```
+- マイグレーション前に必ずDBのバックアップを取得する（SQLite のオンラインバックアップ。稼働中のファイルを単純コピーしない。§9.12）
+- `drizzle-kit generate` で SQL を生成し、内容を確認してから `migrate` を実行する
+- 生成済みのマイグレーションファイルは編集しない
 
-マイグレーション名の入力を求められたら、変更内容を簡潔に英語で入力する（例: `add_jokes_table`）。
+### 3. リポジトリ・モデル
 
-### 3. Repository 生成
+- 永続化は `apps/server/src/database/` の関数またはリポジトリに閉じる
+- 状態遷移の判定は `services/` で行い、DB 操作と分ける
 
-- **Interface** (`src/backend/domain/repositories/{name}.repository.ts`)
-  - ドメインモデル型のみ使用
-- **実装** (`src/backend/infrastructure/repositories/prisma-{name}.repository.ts`)
-  - Prisma Client 経由で CRUD
-  - ORM 型 ↔ ドメインモデル変換を担当
+### 4. テスト
 
-### 4. Domain Model 生成
-
-`src/backend/domain/models/{name}.model.ts`:
-- Rich Domain Model（ファクトリメソッド `create()` + `reconstruct()`）
-- バリデーションはモデル自身で行う
+- 一時的な SQLite ファイルで結合テストを行う
+- 一意制約と状態遷移の拒否をテストする
 
 ## ルール
 
-- `prisma db push` は使用禁止（必ず `prisma migrate dev` を使う）
-- Repository interface にORM型を出さない
-- 変更後に `pnpm verify` を実行
+- 本番DBに対して `drizzle-kit push` を使わない（マイグレーションを残す）
+- 録画中はマイグレーションを実行しない
+- 変更後は `pnpm verify` を実行する

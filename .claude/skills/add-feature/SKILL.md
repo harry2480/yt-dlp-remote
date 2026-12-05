@@ -1,65 +1,32 @@
 ---
-description: 新しい機能を追加する。ユーザーが機能の説明をしたとき、DDD4層に従って全レイヤーのファイルを生成する
+description: 新しい機能を追加する。要件定義の該当節を確認し、shared・server・web の各モジュールを揃えて生成する
 ---
 
 # 機能追加スキル
 
-ユーザーが「〇〇な機能を作って」と指示したときに適用する。
-DDD 4層アーキテクチャに従い、以下のファイルを一括生成する。
+利用者が「〇〇な機能を作って」と指示したときに適用する。まず [docs/要件定義.md](../../../docs/要件定義.md) の該当節（§5 機能要件、§11 API、§12 UI）を確認し、要件に合わない場合は実装前に利用者に確認する。
 
 ## 生成するファイル
 
-1. **Domain Model** (`src/backend/domain/models/{name}.model.ts`)
-   - Rich Domain Model として設計（ファクトリメソッド `create()` + `reconstruct()`）
-   - バリデーションはモデル自身で行う
-   - エラーは `Result<T, E>` 型で返す
-
-2. **Repository Interface** (`src/backend/domain/repositories/{name}.repository.ts`)
-   - ドメインモデル型のみ使用（ORM型を出さない）
-
-3. **Gateway Interface**（必要な場合: `src/backend/domain/gateways/{name}.gateway.ts`）
-   - 外部API連携がある場合のみ
-
-4. **UseCase** (`src/backend/application/usecases/{action}-{name}.usecase.ts`)
-   - クラスベース + コンストラクタ DI
-   - `execute()` メソッドで公開
-
-5. **Repository 実装** (`src/backend/infrastructure/repositories/prisma-{name}.repository.ts`)
-   - Prisma 経由。ORM型 ↔ ドメインモデル変換を担当
-
-6. **Gateway 実装**（必要な場合）
-   - 本番: `src/backend/infrastructure/adapters/{provider}-{name}.adapter.ts`
-   - Stub: `src/backend/infrastructure/adapters/stub-{name}.adapter.ts`
-
-7. **Composition** (`src/backend/presentation/composition/{name}.composition.ts`)
-   - DI組み立て。環境変数でStub/本番を切り替え
-
-8. **Loader** (`src/backend/presentation/loaders/{name}.loader.ts`)
-   - データ取得用
-
-9. **Action** (`src/backend/presentation/actions/{name}.action.ts`)
-   - `'use server'` 付き。副作用用
-
-10. **ページ** (`src/app/{path}/page.tsx`)
-    - Server Component。loader を呼んでデータ表示
-
-11. **Unit テスト**
-    - `test/unit/domain/models/{name}.model.test.ts`
-    - `test/unit/application/usecases/{action}-{name}.usecase.test.ts`
-
-## Prisma スキーマ
-
-必要に応じて `prisma/schema.prisma` にモデルを追加し、`pnpm db:migrate` でマイグレーションを作成する。
+1. **共有の型・スキーマ**（`packages/shared/src/schemas/{name}.schema.ts`、`types/`）
+   - API の入出力を Zod スキーマで定義し、型を導出する
+2. **サーバー側**（`apps/server/src/`）
+   - `services/{name}.service.ts`：ユースケース。状態遷移の判定を含む
+   - `database/`：テーブルが必要な場合は [db-table](../db-table/SKILL.md) を参照
+   - `api/{name}.route.ts`：Zod で入力を検証し、service を呼ぶ。認証ミドルウェアを通す
+   - 録画に関わる処理は `recording/`、`workers/`、`scheduler/` に置く
+3. **フロントエンド**（`apps/web/src/`）
+   - `features/{name}/`：画面のコンポーネントと TanStack Query のフック
+   - `routes/`：ルートを追加する（[add-page](../add-page/SKILL.md) を参照）
+4. **テスト**
+   - 単体：`tests/` 配下、または対象パッケージのテストディレクトリ（判定ロジックは必須）
+   - 結合：API と SQLite を通す流れ
+   - E2E：主要な操作フローがある場合のみ（[e2e](../../commands/e2e.md)）
 
 ## ルール
 
-- ファイル命名は kebab-case + レイヤーサフィックス
-- 依存方向: presentation → application → domain ← infrastructure
-- application から infrastructure を直接 import しない
-- presentation/loaders, actions から domain, infrastructure を直接 import しない
-- 関数エクスポートでサービスを実装しない（クラスベース必須）
-- 生成後に `pnpm verify` を実行して全パスすることを確認
-
-## サンプル（参考）
-
-既存の Joke 機能（`joke.model.ts`, `generate-joke.usecase.ts` 等）を参考にする。
+- 依存方向：`apps/web` と `apps/server` は `packages/shared` のみに依存する。互いを直接 import しない。
+- 録画エンジン（yt-dlp / FFmpeg）は `recording/` の外から直接呼ばない。
+- 外部から任意のコマンド・URL・ファイルパスを受け取らない（[security.md](../../../docs/security.md)）。
+- 時刻は DB では UTC、表示は Asia/Tokyo。
+- 変更後は `pnpm verify` を実行する。

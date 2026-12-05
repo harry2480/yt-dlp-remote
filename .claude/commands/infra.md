@@ -1,14 +1,15 @@
 ---
-description: インフラ構成の修正・デプロイを行う
+description: 常駐・運用まわり（LaunchAgent、caffeinate、ログ、バックアップ）の修正を行う
 ---
 
 ## タスク
 
-1. [docs/infra-guide.md](docs/infra-guide.md) を読み、インフラ構成・Terraform・デプロイ手順を把握する
+1. [docs/operations.md](../../docs/operations.md) と [docs/setup.md](../../docs/setup.md) を読み、常駐・電源・保存先・更新手順を把握する。
+2. 変更が LaunchAgent（`deploy/launchd/`）、`scripts/`、DBバックアップに関わる場合は、要件定義 §16、§22、§9.12 を確認する。
+3. 利用者の指示に従って実装する。
 
-2. ユーザーの指示に従って実装を行う
+### 注意
 
-## 関連ドキュメント
-
-- バックエンドの修正も必要な場合は [.claude/commands/backend.md](.claude/commands/backend.md) も参照
-- フロントエンドの修正も必要な場合は [.claude/commands/front.md](.claude/commands/front.md) も参照
+- 録画中の更新・再起動は禁止。実機での確認が必要な変更は、確認手順を報告に含める。
+- root 権限での常駐はしない（§15.9）。
+- 変更後は `pnpm verify` を実行する。

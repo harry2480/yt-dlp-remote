@@ -1,0 +1,159 @@
+# API設計
+
+要件定義 §11 に基づくREST API仕様です。実装前に確定させる項目は末尾の「未決事項」に分けています。
+
+## 1. 共通仕様
+
+- ベースパス：`/api/v1`
+- 形式：JSON
+- 同一オリジン。HTTPS経由（Tailscale Serve）
+- 入力はZodで検証する（スキーマは `packages/shared/src/schemas` に置く）
+- 認証・認可が必要。未認証は `401`
+- 更新系APIは冪等性を考慮する（重複登録防止）
+- 一覧APIはページネーションを持つ
+- 変更系リクエストはOrigin検証を行う（[security.md](security.md) §4）
+- 録画APIは `202`、予約APIは `201` を返す
+
+### 1.1 録画要求と取得完了の区別
+
+`202 Accepted` は録画要求がDBに永続化されたことを意味します。動画取得の成功を意味しません。
+
+`201 Created`（予約）も同様に、DB保存の完了をもって予約成立とします。予約の実行結果は予約取得APIまたはSSEで確認します。
+
+### 1.2 エラー
+
+| HTTP Status | 用途 |
+|---|---|
+| 400 | 入力不正 |
+| 401 | 未認証 |
+| 403 | 権限不足（APIトークンのスコープ不足を含む） |
+| 404 | 対象なし |
+| 409 | 重複・状態競合（例：同一動画IDの録画が既に実行中） |
+| 422 | 実行条件不成立（例：依存ツールが不足、録画受付停止中） |
+| 429 | リクエスト過多（ログイン試行の制限を含む） |
+| 500 | 内部エラー |
+| 503 | サービス利用不可（DB障害時の新規実行停止を含む） |
+| 507 | ストレージ容量不足 |
+
+エラーレスポンスは構造化します（`code`、`message`、`requestId` を含む形式を想定）。詳細な形式は未決事項です。
+
+## 2. 認証API
+
+| Method | Endpoint | 用途 |
+|---|---|---|
+| POST | `/auth/login` | ログイン（セッションCookieを発行） |
+| POST | `/auth/logout` | ログアウト（セッションを失効） |
+| GET | `/auth/session` | セッション確認 |
+| GET | `/auth/tokens` | APIトークン一覧 |
+| POST | `/auth/tokens` | APIトークン発行（平文は発行時のみ返す） |
+| DELETE | `/auth/tokens/:id` | APIトークン失効 |
+
+初回の管理者設定はMac上のローカルセットアップコマンドで行い、APIからは行いません（§15.2）。
+
+## 3. 録画API
+
+| Method | Endpoint | 用途 |
+|---|---|---|
+| GET | `/recordings` | 録画一覧（検索・絞り込み・並び替え） |
+| POST | `/recordings` | 即時録画 |
+| GET | `/recordings/:id` | 録画詳細 |
+| POST | `/recordings/:id/stop` | 録画停止 |
+| POST | `/recordings/:id/retry` | 再実行 |
+| DELETE | `/recordings/:id` | 履歴削除（動画ファイルは削除しない） |
+| DELETE | `/recordings/:id/files/:fileId` | ファイル削除（録画中のファイルは不可） |
+| GET | `/recordings/:id/logs` | 録画ログ |
+| GET | `/recordings/:id/files/:fileId/video` | 動画再生（P2） |
+| GET | `/recordings/:id/files/:fileId/download` | 動画取得（P2） |
+
+録画履歴の削除と動画ファイルの削除は別のAPIです（§FR-011）。
+
+### 3.1 録画開始リクエスト例
+
+```json
+{
+  "url": "https://www.youtube.com/watch?v=VIDEO_ID",
+  "quality": "1080p",
+  "liveFromStart": true,
+  "waitForLive": true,
+  "endCondition": {
+    "type": "stream_end"
+  }
+}
+```
+
+成功時は `202 Accepted` と録画ジョブIDを返します。
+
+### 3.2 停止・再実行
+
+- `POST /recordings/:id/stop`：停止要求を記録し、ジョブを `stopping` にします（§FR-007）。既に終了している録画には `409` を返します（案）。
+- `POST /recordings/:id/retry`：再実行の対象状態は未決です（案：`failed` / `partial` / `interrupted` / `missed`）。手動停止済みのジョブは自動リトライしません（§7.5）。
+
+## 4. 予約API
+
+| Method | Endpoint | 用途 |
+|---|---|---|
+| GET | `/schedules` | 予約一覧（時系列順） |
+| POST | `/schedules` | 予約作成 |
+| GET | `/schedules/:id` | 予約詳細 |
+| PATCH | `/schedules/:id` | 予約変更（未実行の予約のみ） |
+| DELETE | `/schedules/:id` | 予約取消（未実行の予約のみ） |
+| POST | `/schedules/:id/duplicate` | 予約複製 |
+
+実行を開始した予約は変更・取消できません。録画停止で制御します（§FR-010）。
+
+### 4.1 予約リクエスト例
+
+```json
+{
+  "url": "https://www.youtube.com/watch?v=VIDEO_ID",
+  "scheduledAt": "2026-12-20T18:00:00+09:00",
+  "quality": "1080p",
+  "liveFromStart": true,
+  "waitForLive": true,
+  "maxWaitSeconds": 7200,
+  "endCondition": {
+    "type": "stream_end"
+  }
+}
+```
+
+`scheduledAt` はタイムゾーン付きで受け取り、UTCでDBに保存します。
+
+## 5. システムAPI
+
+| Method | Endpoint | 用途 |
+|---|---|---|
+| GET | `/system` | システム情報 |
+| GET | `/health` | ヘルスチェック |
+| GET | `/system/storage` | ストレージ情報 |
+| GET | `/system/dependencies` | 依存ツール情報（バージョン・実行ファイルパス） |
+| GET | `/settings` | 設定取得 |
+| PATCH | `/settings` | 設定変更（Web UIから変更不可の項目は除く） |
+| GET | `/events` | SSE（録画・予約・システムの状態通知） |
+| POST | `/metadata/resolve` | YouTubeメタデータ取得 |
+
+`/metadata/resolve` は利用者が指定した任意URLを取得しません。動画IDを検証し、許可された形式のURLを再構築してから取得します（[security.md](security.md) §6）。
+
+## 6. SSE
+
+`GET /api/v1/events` で接続します。
+
+| イベント | 内容 |
+|---|---|
+| `recording.created` / `started` / `progress` / `stopping` / `completed` / `failed` / `retrying` | 録画の状態変化 |
+| `schedule.created` / `updated` / `cancelled` / `dispatched` | 予約の状態変化 |
+| `system.storage_warning` / `system.status` | 容量警告・システム状態 |
+
+- 進捗通知は最大1秒に1回とします。
+- ハートビートを定期送信します（既定15秒）。
+- 切断時はクライアントが自動再接続し、再接続後にAPIで最新状態を取得します。
+- SSEの切断によって録画を停止しません。
+- イベント履歴を無制限に保持しません。
+
+## 7. 未決事項
+
+- エラーレスポンスの具体的なJSON形式
+- 冪等性キーの仕組み（ヘッダーで受けるか、DBの一意制約のみで扱うか）
+- ページネーションの方式（カーソル方式かオフセット方式か）
+- APIトークンのスコープ一覧
+- APIバージョニングの移行方針（`/api/v2` を併存させるかどうか）

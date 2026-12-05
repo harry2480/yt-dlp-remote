@@ -24,7 +24,7 @@ importers:
         specifier: ^50.33.1
         version: 50.44.0(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)(rollup@4.52.4)(typescript@5.9.3)
 
-  apps/webapp:
+  apps/web:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: ^3.0.58

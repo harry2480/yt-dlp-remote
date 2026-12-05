@@ -1,28 +1,31 @@
 ---
-description: 新しいページを追加する。URL、表示内容、データソースを指定してページを作成する
+description: 新しい画面を追加する。ルート、表示内容、データ取得先を指定して作成する
 ---
 
-# ページ追加スキル
+# 画面追加スキル
 
-ユーザーが「〇〇ページを作って」と指示したときに適用する。
+利用者が「〇〇ページを作って」と指示したときに適用する。画面の要件は [要件定義 §12](../../../docs/要件定義.md) の該当節に従う。
+
+## 前提
+
+- フロントエンドは React + Vite（`apps/web/`）。SPA として Hono が配信する。
+- 主要な画面：ホーム（ダッシュボード）、予約、履歴、録画詳細、新規録画、設定（§12.2）。
+- スマートフォンではボトムナビゲーション、PCではサイドバーを使う。
 
 ## 生成するファイル
 
-1. **ページ** (`src/app/{path}/page.tsx`)
-   - Server Component として作成
-   - loader 経由でデータを取得
-   - `page.tsx` にロジックを書かない
-
-2. **Loader** (`src/backend/presentation/loaders/{name}.loader.ts`)
-   - composition から UseCase を取得してデータを返す
-   - 必要に応じて複数データソースを `Promise.all` で並列取得
-
-3. **必要に応じて UseCase / Repository 等も追加**
-   - 既存の UseCase で対応できる場合は新規作成不要
+1. **画面**（`apps/web/src/features/{name}/{Name}Page.tsx`）
+   - 表示と操作のみ。データ取得はフックに任せる
+2. **データ取得フック**（`apps/web/src/features/{name}/use-{name}.ts`）
+   - TanStack Query を使う。API は `packages/shared` の型で扱う
+   - 接続が切れた場合は「Macに接続できません」と表示し、最終取得日時を出す（§12.9）
+3. **ルート**（`apps/web/src/routes/`）への登録
 
 ## ルール
 
-- デフォルトは Server Component。`'use client'` は必要な場合のみ
-- データ取得は必ず loader 経由（page.tsx で直接 DB アクセスしない）
-- UI は shadcn/ui + Tailwind CSS で構築
-- フォームがある場合は Server Action（`backend/presentation/actions/`）を使用
+- 画面に録画・予約のロジックを書かない。判定はサーバー側で行う。
+- 未送信の予約を「登録済み」として表示しない（§12.9）。
+- 録画中・待機中・失敗を色やラベルで明確に区別する（§12.1）。
+- 不要なアニメーションは入れない。
+- ライト・ダークモードに対応する。
+- 変更後は `pnpm verify` を実行する。

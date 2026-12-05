@@ -1,5 +1,5 @@
 ---
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(npm:*)
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(pnpm:*)
 argument-hint: [追加の指示]
 description: フィーチャーブランチを作成してPRを出す
 ---
@@ -27,9 +27,7 @@ description: フィーチャーブランチを作成してPRを出す
    - 既にフィーチャーブランチにいる場合: 変更内容がブランチ名と合致していればそのまま使用する。合致していない場合はdevelopから新しいブランチを作成して変更を持ち越す
 
 4. **品質チェック**: ソースコード（`.ts`、`.tsx`、`.js`、`.jsx`ファイル）への変更がある場合のみ、プロジェクトルートで以下を実行する。ドキュメントや設定ファイルのみの変更の場合はスキップ可。
-   - `npm run typecheck`
-   - `npm run lint`
-   - `npm test`
+   - `pnpm verify`（lint、型チェック、単体テスト、依存方向の検証）
    - `pnpm knip`（未使用コード検出）
    エラーがあれば修正してから次に進む。
 
@@ -46,6 +44,6 @@ description: フィーチャーブランチを作成してPRを出す
 ## 注意事項
 
 - developやmainへの直接pushは禁止。
-- Prismaのマイグレーションを含む場合は、PRを出す前にユーザーに確認を取る。
+- DBスキーマ（マイグレーション）を含む場合は、PRを出す前にユーザーに確認を取る。マイグレーション前のバックアップ方針（§9.12）も確認する。
 
 - プルリクエストは [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) のテンプレート形式に従って作成してください。

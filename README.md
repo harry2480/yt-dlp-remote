@@ -1,124 +1,73 @@
-# スターターテンプレート
+# YouTube Live Recorder（仮称）
 
-Claude Code や GitHub Copilot などの AI エージェントへの指示だけで高品質なプロダクトを構築できるスターターキットです。
-また、本リポジトリは**プロジェクト横断で利用可能なドキュメントテンプレート**や**AIエージェント向けの共通スキル・コマンド**を集約するハブとしても機能しています。
+外出先のスマートフォンから、Mac上で YouTube ライブ配信の即時録画・予約録画・録画停止・録画管理を行うためのセルフホスティング型システムです。録画エンジンには yt-dlp と FFmpeg を使い、録画データは Mac のローカルストレージに保存します。
 
-## ハーネスエンジニアリングとは
+- 外部クラウド（Vercel、Supabase など）には依存しません。
+- 外部アクセスは Tailscale Serve 経由に限定し、インターネットへ公開しません。
+- 月額維持費は原則0円です。
 
-このスターターキットは、**ハーネスエンジニアリング**の考え方に基づいて設計されています。
+正式名称は未確定で、開発時の仮称を `YouTube Live Recorder` としています。
 
-ハーネスエンジニアリングとは、AIエージェントが正しく力を発揮できるように情報やルールを整えることを指します。`CLAUDE.md` による共通ルールの注入、Skills（スラッシュコマンド）による定型作業の標準化、dependency-cruiser による依存方向の機械的な検証など、**複数のガードレールを多重に敷くことで、AIが書くコードの品質を構造的に担保**します。
+## ドキュメント
 
-これにより、AIエージェントを複数セッション並列で回しても、設計が崩れにくい開発が可能になります。
-
-詳しい背景と実践事例については、以下の記事をご覧ください。
-
-### このスターターキットに組み込まれたガードレール
-
-| ガードレール | 仕組み |
+| 文書 | 内容 |
 |---|---|
-| **設計ルールの注入** | `CLAUDE.md` や `docs/templates/` 配下にアーキテクチャ・命名規約・依存ルールを明文化し、AIにコンテキストを供給 |
-| **共通Skillsとプロンプト** | `.claude/skills/` や `.claude/commands/` にプロジェクト横断の定型作業コマンドを集約し、品質のばらつきを抑制 |
-| **依存方向の機械的検証** | dependency-cruiser で「domain は外部に依存しない」等のルールを CI で自動チェック |
-| **レイヤー別テスト戦略** | domain/application は Unit テスト、infrastructure は Integration テスト。テスト方針もドキュメント化 |
-| **統合CI/CD** | `.github/workflows/` に集約されたワークフローにより、型チェックやlint、テストを一元的に自動化 |
+| [要件定義](docs/要件定義.md) | 機能・非機能要件。プロジェクトの正本 |
+| [アーキテクチャ](docs/architecture.md) | 構成、処理フロー、状態管理、プロジェクト構成 |
+| [API設計](docs/api.md) | REST API と SSE の仕様 |
+| [セットアップ](docs/setup.md) | 導入、Tailscale 設定、更新、アンインストール |
+| [運用ガイド](docs/operations.md) | 常駐、ストレージ、電源、ログ、障害時の動作 |
+| [トラブルシューティング](docs/troubleshooting.md) | 症状別の確認と対処 |
+| [セキュリティ](docs/security.md) | 認証、APIトークン、コマンド実行の安全対策 |
+| [テスト方針](docs/testing.md) | 単体・結合・E2E・実機テストの方針 |
+| [Loop Engineering](docs/loop-engineering.md) | Issue から PR までを反復する運用（任意） |
 
-## テンプレートとドキュメント管理
+## 技術スタック
 
-本リポジトリの `docs/` には、新しいプロジェクトを立ち上げる際や新しい機能を設計する際にそのまま使える汎用テンプレートが用意されています。
-AIに「`docs/` の〇〇を使って新しい機能の要件定義をして」と指示するだけで、ベストプラクティスに基づいた仕様書が生成されます。
-
-**収録テンプレートの例:**
-- アーキテクチャ設計規約
-- フロントエンド規約
-- スタイルガイド
-- 品質チェック・テスト規約
-- 実装計画（プロジェクト設計時のチェックリスト）
-- AIチャット機能要件定義
-- AIエージェント運用ガイド
-
-## 技術スタック (標準構成)
-
-- Next.js 15 (App Router) + Vercel
-- Supabase PostgreSQL + Prisma
-- shadcn/ui + Tailwind CSS
-- vitest + dependency-cruiser
-- Biome (lint/format)
-- AIツール: Vercel AI SDK, Streamdown
-
-## はじめかた
-
-### セットアップ
-
-AIエージェント（Claude Code 等）を開き、`/init-pj` を実行してください。前提ツールのインストールからDB構築まで自動で行います。
-
-## 使い方
-
-AIに自然言語で指示するだけで、テンプレートやルールに沿った機能追加が可能です。
-
-Issueから実装・修復・PRまでを反復するLoop Engineeringを使う場合は、[運用ガイド](docs/loop-engineering.md)に従ってGitHub側のラベルと保護設定を用意してください。Loopは任意で、通常の開発フローにも引き続き利用できます。
-
-**コマンド例:**
-```
-「ユーザー管理機能を作って」
-「お気に入り機能を追加して」
-「/articles ページを作って」
-「○○テーブルにstatusカラムを追加して」
-「このエラーを直して: [エラーメッセージ]」
-```
-
-## 開発コマンド一覧
-
-| コマンド | 内容 |
+| 分類 | 採用 |
 |---|---|
-| `pnpm dev` | 開発サーバー起動 |
-| `pnpm verify` | 品質チェック（lint → typecheck → test → depcruise） |
-| `pnpm test:unit` | Unit テスト実行 |
-| `pnpm lint:fix` | 自動フォーマット・Lint適用 |
-| `pnpm db:migrate` | DBマイグレーション |
-| `pnpm merge [PR]` | PR マージ＋ブランチ削除・リモート追跡ブランチ削除を自動化 |
-| `pnpm knip` | 未使用コード検出 |
-
-### PR マージワークフロー
-
-`pnpm merge` コマンドで PR マージからブランチクリーンアップまでを一括実行できます：
-
-```bash
-# 現在のブランチの PR をマージ
-pnpm merge
-
-# 指定した PR をマージ
-pnpm merge 42
-
-# PR URL でマージ
-pnpm merge https://github.com/owner/repo/pull/42
-```
-
-このコマンドは Claude Code でも Codex などの他のエディタでも使用でき、PR マージ時の手作業を削減できます。
+| 言語・ランタイム | TypeScript / Node.js LTS |
+| フロントエンド | React + Vite、Tailwind CSS / shadcn/ui |
+| バックエンド | Hono（REST + SSE） |
+| DB | SQLite（better-sqlite3）、Drizzle ORM |
+| 録画 | yt-dlp、FFmpeg / FFprobe |
+| 常駐・電源 | launchd（LaunchAgent）、caffeinate |
+| テスト | Vitest、Playwright |
+| Lint | Biome |
+| パッケージ管理 | pnpm（workspace） |
 
 ## プロジェクト構成
 
 ```text
-starter-templete/
-├── .claude/                # プロジェクト横断のAI SkillsとCommands
-├── .github/workflows/      # 統合CI/CDワークフロー（型チェック、ビルド、テスト等）
-├── docs/                   # プロジェクト横断で使えるドキュメント・定義テンプレート
-└── apps/webapp/src/        # メインアプリケーション
-    ├── app/                # ページ（Next.js App Router）
-    ├── backend/            # バックエンド全体
-    │   ├── application/    # ユースケース
-    │   ├── domain/         # ビジネスルール（モデル、インターフェース）
-    │   ├── infrastructure/ # DB・外部API実装
-    │   └── presentation/   # DI組み立て、データ取得、Server Actions
-    ├── frontend/           # フロントエンド・UI全体
-    └── lib/                # 共有ライブラリ
+yt-dlp-remote/
+├── apps/
+│   ├── web/        # React + Vite のフロントエンド
+│   └── server/     # Hono のバックエンド（録画・予約・API）
+├── packages/
+│   └── shared/     # 共有の型・スキーマ・定数
+├── scripts/        # セットアップ・更新・バックアップ・診断
+├── deploy/
+│   └── launchd/    # LaunchAgent のテンプレート
+├── tests/          # 結合・E2E・フィクスチャ
+├── docs/           # 要件定義と設計・運用ドキュメント
+└── scripts/loop-*.sh, scripts/merge-pr.sh   # 開発補助スクリプト
 ```
 
-## サンプル実装について
+詳細は [アーキテクチャ](docs/architecture.md) §3 を参照してください。
 
-初期状態では Claude API を使ったジョーク生成機能がサンプルとして含まれています。
-`ANTHROPIC_API_KEY` を設定すると API 経由で動作し、未設定の場合は Stub（固定値）で動作します。
+## 開発
 
-```bash
-echo 'ANTHROPIC_API_KEY="your-api-key"' >> apps/webapp/.env.local
+```sh
+pnpm install
+pnpm dev               # 開発サーバー起動
+pnpm verify            # lint → typecheck → unit test → depcruise
+pnpm test:unit         # 単体テスト
+pnpm lint:fix          # 自動フォーマット
+pnpm knip              # 未使用コード検出
 ```
+
+現在 `apps/web` には前身のNext.jsアプリが残っており、Vite・Hono への置き換えは未着手です。そのため `pnpm verify` などの一部コマンドは、移行が終わるまで旧構成（Prisma）に依存したままです。
+
+## 状態
+
+要件定義のフェーズ（[要件定義](docs/要件定義.md) §25）のうち、Phase 0（技術検証）から着手します。現時点では設計ドキュメントの整備段階です。

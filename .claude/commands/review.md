@@ -9,21 +9,21 @@ description: 現在の変更に対して設計レビューを行う (project)
 
 ## タスク
 
-以下の手順で現在のブランチの変更内容に対して設計レビューを行ってください：
+現在のブランチの変更に対して設計レビューを行う。
 
-1. **変更内容の把握**: `git diff` で変更されたファイルの差分を取得し、変更内容を把握する。必要に応じて関連ファイルも読み込む。
-
-2. **ガイドラインの参照**: 変更対象に応じて以下のガイドラインを参照する。
-   - `admin/src/server/contexts/` または `webapp/src/server/contexts/` 配下の変更: [docs/backend-architecture-guide.md](docs/backend-architecture-guide.md)
-   - `admin/src/client/` または `admin/src/app/` 配下の変更: [docs/admin-ui-guidelines.md](docs/admin-ui-guidelines.md)
-
-3. **レビュー実施**: 以下の観点でレビューを行う。
-   - **アーキテクチャ**: ガイドラインに沿ったレイヤー構成・責務分離ができているか
-   - **import パス**: `@/` から始まる絶対パスを使用しているか（相対パス禁止）
-   - **型定義**: 適切な型が定義されているか
-   - **命名**: 変数名・関数名・ファイル名が適切か
-
-4. **結果報告**: 以下の形式でレビュー結果を報告する。重大な問題がない場合は「✅ 設計上の問題は見つかりませんでした」と報告する。
+1. **変更内容の把握**：`git diff` で差分を取得し、必要なら関連ファイルも読む。
+2. **参照するドキュメント**：変更対象に応じて次を読む。
+   - 録画・プロセス管理（`apps/server/src/recording/`、`workers/`）：[docs/architecture.md](../../docs/architecture.md) §4〜§6、要件定義 §7
+   - API（`apps/server/src/api/`、`packages/shared/`）：[docs/api.md](../../docs/api.md)
+   - 認証・ファイル・コマンド実行：[docs/security.md](../../docs/security.md)
+   - 運用・保存先・ログ：[docs/operations.md](../../docs/operations.md)
+3. **観点**
+   - 要件定義との整合（状態遷移、停止理由、保存先、時刻の扱い）
+   - 依存方向：`apps/web` と `apps/server` は `packages/shared` のみに依存しているか
+   - セキュリティ：`shell: false`、URL の再構築、`--` の使用、秘密情報のログ出力がないか
+   - 録画の保護：録画中ファイルの削除、部分ファイルの自動削除、上書きがないか
+   - テスト：状態遷移・録画経路に対応するテストがあるか
+4. **結果報告**
 
 ```
 ## レビュー結果
@@ -40,3 +40,5 @@ description: 現在の変更に対して設計レビューを行う (project)
   - 理由: ...
   - 修正案: ...
 ```
+
+重大な問題がなければ「✅ 設計上の問題は見つかりませんでした」と報告する。

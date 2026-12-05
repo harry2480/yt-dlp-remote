@@ -87,9 +87,11 @@ export function useDependencies() {
 	});
 }
 
+export const SETTINGS_KEY = ['settings'] as const;
+
 export function useSettings() {
 	return useQuery({
-		queryKey: ['settings'],
+		queryKey: SETTINGS_KEY,
 		queryFn: () => apiFetch<SettingsResponse>('/settings'),
 	});
 }

@@ -66,6 +66,7 @@
 | `FILE_NOT_FOUND`          | 404  | 録画ファイルが存在しない                             |
 | `FILE_NOT_DELETABLE`      | 409  | 削除できる場所にないファイルを削除しようとした       |
 | `STORAGE_UNAVAILABLE`     | 503  | 保存先が設定されていない                             |
+| `SETTING_NOT_EDITABLE`    | 400  | 画面から変更できない設定を変更しようとした           |
 | `INTERNAL_ERROR`          | 500  | 内部エラー                                           |
 
 ## 2. 認証API
@@ -244,6 +245,24 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 | POST   | `/metadata/resolve`    | YouTubeメタデータ取得                          |
 
 `/metadata/resolve` は利用者が指定した任意URLを取得しません。動画IDを検証し、許可された形式のURLを再構築してから取得します（[security.md](security.md) §6）。
+
+### 5.1 システム API の動作
+
+- `GET /health`：認証なしで応答します（監視・起動確認のため）。DB を読めれば `200` と `{ "status": "ok" }`、読めなければ `503` と `{ "status": "error" }` を返します。構成や内部の情報は含めません。
+- `GET /system`：`version`、`serverTime`（UTC）、`timezone`、`startedAt`、`uptimeSeconds`、`nodeVersion`、`platform`、`activeRecordings`（未終了の録画数）を返します。
+- `GET /system/storage`：保存先ルート（`root`）、`freeBytes`、`minimumFreeBytes`、`requiredBytes`、`workingBytes`、`canStartRecording`、`belowMinimum` を返します。容量を確かめられなければ `503`（`STORAGE_CHECK_FAILED`）です。
+- `GET /system/dependencies`：yt-dlp・FFmpeg・FFprobe の `name`、`path`（絶対パス）、`version`、`status`（`available` / `not_configured` / `unavailable`）を返します。
+  - バージョンはシェルを介さずに調べます。yt-dlp には `--ignore-config` を付けます。利用者の環境変数は引き継ぎません。
+  - 返すのは出力の 1 行目から取り出したバージョンだけです。ビルド構成やエラー出力は返しません。結果は 60 秒間使い回します。
+
+### 5.2 設定 API
+
+- `GET /settings`：`{ settings, readOnly }` を返します。`settings` は §19 の設定名をそのままキーにします。単位は、時間が秒、`log_retention`・`db_backup_retention`・`session_expiration` が日、`db_backup_interval` が時間、`minimum_free_disk` がバイトです。
+- `PATCH /settings`：変更する項目だけを送ります。保存後の `{ settings, readOnly }` を返します。
+  - `server_host`・`server_port` は変更できません。`400`（`SETTING_NOT_EDITABLE`、`details.keys`）を返します（§19）。保存先の許可ルートは設定項目に含めず、API から変更できません（§15.7）。
+  - 未知の項目、範囲外の値、`retry_max_delay` が `retry_initial_delay` より短くなる変更には `400`（`VALIDATION_ERROR`）を返します。
+  - DB には既定値から変えた項目だけを保存し、変更した項目名を `settings.updated` イベントに残します。保存値が壊れていれば既定値を使います。
+  - 変更した設定を動いている録画ワーカーなどへ反映するのは、起動処理の配線（#42）で行います。
 
 ## 6. SSE
 

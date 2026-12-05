@@ -5,3 +5,4 @@ export * from './constants/status';
 export * from './schemas/auth';
 export * from './schemas/recording';
 export * from './schemas/schedule';
+export * from './schemas/settings';

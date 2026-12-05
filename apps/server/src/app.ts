@@ -4,6 +4,8 @@ import { createAuthRoutes } from './api/auth';
 import { createEventRoutes } from './api/events';
 import { createRecordingRoutes } from './api/recordings';
 import { createScheduleRoutes } from './api/schedules';
+import { createSettingsRoutes } from './api/settings';
+import { createHealthRoutes, createSystemRoutes } from './api/system';
 import { createLoginRateLimiter, type LoginRateLimiter } from './auth/login-rate-limiter';
 import type { AppDatabase } from './database/client';
 import { createEventBus, type EventBus } from './events/event-bus';
@@ -12,7 +14,9 @@ import { errorHandler } from './middleware/error-handler';
 import { originCheckMiddleware } from './middleware/origin-check';
 import { type RequestIdVariables, requestIdMiddleware } from './middleware/request-id';
 import { requireSessionMiddleware } from './middleware/require-session';
+import type { ReadOnlySettings } from './services/settings-service';
 import type { StorageMonitor } from './storage/storage-monitor';
+import type { DependencyChecker } from './system/dependencies';
 
 type AppDeps = {
 	db: AppDatabase;
@@ -30,6 +34,13 @@ type AppDeps = {
 	storage?: Pick<StorageMonitor, 'current'>;
 	/** 録画データの保存先ルート。録画ファイルの削除はこの配下に限る（§15.7） */
 	storageRoot?: string;
+	/** 依存ツール（yt-dlp・FFmpeg・FFprobe）の情報 */
+	dependencies?: DependencyChecker;
+	/** 変更できない設定（server_host・server_port）の実際の値 */
+	readOnlySettings?: Partial<ReadOnlySettings>;
+	/** アプリのバージョンとプロセスの起動時刻（GET /system） */
+	appVersion?: string;
+	startedAt?: Date;
 };
 
 /** セッションなしで使える API（§15.2）。これ以外の API はすべてセッションが必要 */
@@ -37,6 +48,8 @@ const PUBLIC_API_PATHS = new Set([
 	`${API_BASE_PATH}/auth/login`,
 	`${API_BASE_PATH}/auth/logout`,
 	`${API_BASE_PATH}/auth/session`,
+	// 監視・起動確認のため。応答は稼働状態だけ
+	`${API_BASE_PATH}/health`,
 ]);
 
 /** HTTP アプリケーションを組み立てる。サーバーの起動とは分けてテストできるようにする */
@@ -80,6 +93,22 @@ export function createApp(deps: AppDeps) {
 		}),
 	);
 	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db, publish }));
+	app.route(`${API_BASE_PATH}/health`, createHealthRoutes({ db: deps.db }));
+	app.route(
+		`${API_BASE_PATH}/system`,
+		createSystemRoutes({
+			db: deps.db,
+			appVersion: deps.appVersion,
+			startedAt: deps.startedAt,
+			storageRoot: deps.storageRoot,
+			checkStorage: storage ? () => storage.current() : undefined,
+			dependencies: deps.dependencies,
+		}),
+	);
+	app.route(
+		`${API_BASE_PATH}/settings`,
+		createSettingsRoutes({ db: deps.db, readOnly: deps.readOnlySettings }),
+	);
 	app.route(
 		`${API_BASE_PATH}/events`,
 		createEventRoutes({

@@ -56,7 +56,7 @@ describe('即時録画 API と録画ワーカー', () => {
 			db: t.db,
 			engine: createMockEngine(scenario, env),
 			logger,
-			workDirectory: path.join(t.dir, 'temporary'),
+			storageRoot: t.dir,
 			pollIntervalMs: 50,
 			retryPolicy: { initialDelayMs: 10, maxDelayMs: 40, ...retry },
 			...extra,
@@ -165,6 +165,13 @@ describe('即時録画 API と録画ワーカー', () => {
 				.all();
 			expect(files).toHaveLength(1);
 			expect(files[0]).toMatchObject({ fileType: 'video', containerFormat: 'mp4' });
+			// 完成ファイルは recordings/ に命名規則どおりの名前で置く（§8.2、§8.3）
+			expect(path.dirname(files[0]?.filePath ?? '')).toBe(path.join(t.dir, 'recordings'));
+			expect(path.basename(files[0]?.filePath ?? '')).toMatch(
+				new RegExp(`^${VIDEO}_\\d{8}-\\d{6}\\.mp4$`),
+			);
+			expect(existsSync(files[0]?.filePath ?? '')).toBe(true);
+			expect(recording(id)?.outputDirectory).toBe(path.join(t.dir, 'recordings'));
 		});
 
 		it('配信開始待ちのジョブは waiting を経て録画を始める', async () => {
@@ -217,6 +224,9 @@ describe('即時録画 API と録画ワーカー', () => {
 				.where(eq(recordingFiles.recordingId, id))
 				.all();
 			expect(files.map((f) => f.fileType)).toEqual(['partial']);
+			// 部分ファイルは削除せず partial/ へ移す
+			expect(path.dirname(files[0]?.filePath ?? '')).toBe(path.join(t.dir, 'partial'));
+			expect(files[0]?.filePath.endsWith('.mp4.part')).toBe(true);
 			expect(existsSync(files[0]?.filePath ?? '')).toBe(true);
 		});
 
@@ -358,7 +368,7 @@ describe('即時録画 API と録画ワーカー', () => {
 				db: t.db,
 				engine: createSpawnRecordingEngine({ executablePath: path.join(t.dir, 'missing-yt-dlp') }),
 				logger,
-				workDirectory: path.join(t.dir, 'temporary'),
+				storageRoot: t.dir,
 				pollIntervalMs: 50,
 				retryPolicy: { maxAttempts: 3, initialDelayMs: 10, maxDelayMs: 40 },
 			});

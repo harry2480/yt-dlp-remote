@@ -45,6 +45,15 @@ describe('buildYtDlpCommand', () => {
 		}
 	});
 
+	it('配信開始待ちでは yt-dlp の待機機能を使い、URL は最後に置く', () => {
+		const { args } = buildYtDlpCommand({ ...base, waitForLive: true });
+		expect(
+			args.slice(args.indexOf('--wait-for-video'), args.indexOf('--wait-for-video') + 2),
+		).toEqual(['--wait-for-video', '30-120']);
+		expect(args.at(-1)).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+		expect(buildYtDlpCommand(base).args).not.toContain('--wait-for-video');
+	});
+
 	it('配信開始時点からの録画を指定できる', () => {
 		expect(buildYtDlpCommand({ ...base, liveFromStart: true }).args).toContain('--live-from-start');
 		expect(buildYtDlpCommand(base).args).not.toContain('--live-from-start');

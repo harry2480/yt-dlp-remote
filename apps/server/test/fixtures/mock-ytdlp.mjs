@@ -4,6 +4,9 @@
 //   MOCK_YTDLP_SCENARIO: normal | delayed-start | crash | network-error | long | ignore-sigint | silent
 //     silent: 進捗行（[download]）を出さずにファイルを書き、正常終了する
 //     fragments: 断片ファイル（.f137.mp4.part-FragN）を残して異常終了する
+//     never-live: --wait-for-video を受け取ったら配信開始を待ち続ける（止められるまで終わらない）
+//     auth-required: ログインを求められて終了コード 1 で終わる
+//     unmerged: 結合前の形式別のファイル（.f137.mp4 と .f140.m4a）だけを残して正常終了する
 //     flaky: 1 回目の試行だけ動画を書いてからネットワークエラーで終了し、2 回目以降は正常終了する
 //   --progress-template があれば、進捗を [progress] {JSON} の行で出す（なければ [download] N bytes）
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
@@ -71,7 +74,10 @@ function finish(code) {
 	process.exit(code);
 }
 
-if (scenario === 'ignore-sigint') {
+if (scenario === 'never-live' || scenario === 'never-live-flaky') {
+	// 配信が始まらないまま待機し続ける。止められたら何も書かずに終わる
+	process.on('SIGINT', () => process.exit(1));
+} else if (scenario === 'ignore-sigint') {
 	process.on('SIGINT', () => process.stdout.write('[mock] SIGINT を無視します\n'));
 } else {
 	process.on('SIGINT', () => {
@@ -108,6 +114,39 @@ switch (scenario) {
 			'ERROR: Unable to download: HTTP Error 503: Service Unavailable (network)\n',
 		);
 		finish(1);
+		break;
+	case 'unmerged':
+		// 停止などで yt-dlp が結合しなかった形式別のファイル（映像 .f137.mp4 と音声 .f140.m4a）を残す
+		writeFileSync(outputPath.replace(/\.mp4$/, '.f137.mp4'), Buffer.alloc(2048));
+		writeFileSync(outputPath.replace(/\.mp4$/, '.f140.m4a'), Buffer.alloc(1024));
+		process.stdout.write('[download] 100% of 2.00KiB\n');
+		await sleep(50);
+		finish(0);
+		break;
+	case 'never-live-flaky':
+		// 1 回目の試行は待機中にネットワークエラーで終わり、2 回目以降は配信が始まらないまま待ち続ける
+		if (outputPath.includes('/attempt-1/')) {
+			process.stdout.write('[wait] Waiting for the live stream to start\n');
+			await sleep(50);
+			process.stderr.write('ERROR: Unable to download: HTTP Error 503 (network)\n');
+			process.exit(1);
+		}
+		process.stdout.write('[wait] Waiting for the live stream to start\n');
+		setInterval(() => {}, 1_000);
+		break;
+	case 'never-live':
+		if (!args.includes('--wait-for-video')) {
+			process.stderr.write('ERROR: mock: This live event will begin in a few moments\n');
+			process.exit(1);
+		}
+		process.stdout.write('[wait] Waiting for the live stream to start\n');
+		setInterval(() => {}, 1_000);
+		break;
+	case 'auth-required':
+		process.stderr.write(
+			'ERROR: [youtube] mock: Sign in to confirm your age. This video may be inappropriate for some users.\n',
+		);
+		process.exit(1);
 		break;
 	case 'silent':
 		writeFileSync(outputPath, Buffer.alloc(2048));

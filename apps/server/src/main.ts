@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statfsSync } from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,11 +12,12 @@ import { openDatabase } from './database/client';
 import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
-import { categoryLogger, createLogger } from './logging/logger';
+import { type AppLogger, categoryLogger, createLogger } from './logging/logger';
 import { createDiscordClient } from './notifications/discord-client';
 import { createNotifier } from './notifications/notifier';
 import { createKeychainWebhookReader } from './notifications/webhook-secret';
 import { createSpawnRecordingEngine } from './recording/engine';
+import { createMediaPostProcessor, type MediaPostProcessor } from './recording/media-post-process';
 import { createScheduler } from './scheduler/scheduler';
 import { readSettings } from './services/settings-service';
 import { ensureStorageLayout } from './storage/layout';
@@ -26,6 +27,7 @@ import { checkRestartGuard, RESTART_GUARD_LIMITS, recordCleanExit } from './syst
 import { acquireServerLock } from './system/server-lock';
 import { sleepActivity } from './system/sleep-activity';
 import { createSleepPreventer } from './system/sleep-prevention';
+import { createTailscaleChecker, startupGuidance } from './system/tailscale';
 import { createMetadataResolver } from './system/youtube-metadata';
 import { createRecordingWorker, type RecordingWorker } from './workers/recording-worker';
 
@@ -138,6 +140,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storageRoot: config.storageRoot,
 		pollIntervalMs: settings.scheduler_interval * 1_000,
 		maxConcurrent: settings.max_concurrent_recordings,
+		maxConcurrentWaiting: settings.max_concurrent_waiting_jobs,
+		maxLiveWaitMs: settings.max_live_wait * 1_000,
 		missedGraceMs,
 		maxRecordingDurationMs: settings.max_recording_duration * 1_000,
 		retryPolicy: {
@@ -149,6 +153,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storage,
 		publish: eventBus.publish,
 		progressIntervalMs: settings.progress_update_interval * 1_000,
+		postProcessor: createPostProcessor(config.executables, appLogger),
 	});
 	const recordingWorker = worker;
 	let workerStarted = false;
@@ -180,6 +185,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		if (relevant) void sleepPreventer.update();
 	});
 
+	const tailscale = createTailscaleChecker({ port: config.port });
 	const app = createApp({
 		db,
 		logger,
@@ -195,6 +201,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storageRoot: config.storageRoot,
 		dependencies: createDependencyChecker({ paths: config.executables }),
 		powerStatus: () => sleepPreventer.status(),
+		tailscale,
 		readOnlySettings,
 		appVersion: APP_VERSION,
 		startedAt: new Date(),
@@ -229,6 +236,27 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		),
 	);
 	appLogger.info({ host: config.host, port: config.port }, 'サーバーを起動しました');
+	// Tailscale Serve の設定を案内する（§22.3）。設定は変更しない。確認の失敗で起動を止めない
+	void tailscale
+		.check()
+		.then((status) => {
+			const guidance = startupGuidance(status);
+			appLogger[guidance.level](
+				{
+					tailscale: status.state,
+					serve: status.serve,
+					funnel: status.funnel,
+					errorCode: guidance.errorCode,
+				},
+				guidance.message,
+			);
+		})
+		.catch((error: unknown) =>
+			appLogger.warn(
+				{ err: error, errorCode: 'TAILSCALE_CHECK_FAILED' },
+				'Tailscale の状態を確かめられませんでした',
+			),
+		);
 
 	storage.start();
 	recordingWorker.start();
@@ -350,4 +378,27 @@ if (isEntryPoint()) {
 			console.error('サーバーを起動できませんでした', error);
 			process.exit(1);
 		});
+}
+
+/** FFmpeg と FFprobe がそろっていれば、録画後の結合と検証を有効にする（§7.7） */
+function createPostProcessor(
+	executables: { ffmpeg?: string; ffprobe?: string },
+	appLogger: AppLogger,
+): MediaPostProcessor | undefined {
+	const { ffmpeg, ffprobe } = executables;
+	if (!ffmpeg || !ffprobe) {
+		appLogger.warn(
+			{ errorCode: 'FFMPEG_NOT_FOUND' },
+			'FFmpeg または FFprobe が見つからないため、録画後の結合と検証を行いません',
+		);
+		return undefined;
+	}
+	return createMediaPostProcessor({
+		ffmpegPath: ffmpeg,
+		ffprobePath: ffprobe,
+		availableBytes: (directory) => {
+			const stats = statfsSync(directory);
+			return stats.bavail * stats.bsize;
+		},
+	});
 }

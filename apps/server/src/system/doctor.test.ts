@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	checkNode,
-	formatReport,
-	hasCaffeinateFor,
-	parseLaunchctlPrint,
-	serveTargetsPort,
-} from './doctor';
+import { checkNode, formatReport, hasCaffeinateFor, parseLaunchctlPrint } from './doctor';
 
 describe('診断', () => {
 	it('Node.js は LTS（偶数・22 以降）を OK、奇数を注意、古い版を失敗にする', () => {
@@ -14,17 +8,6 @@ describe('診断', () => {
 		expect(checkNode('v25.0.0').status).toBe('warn');
 		expect(checkNode('v20.11.0')).toMatchObject({ status: 'fail', hint: expect.any(String) });
 		expect(checkNode('不明')).toMatchObject({ status: 'fail', hint: expect.any(String) });
-	});
-
-	it('Tailscale Serve の設定から、このポートへの転送を見つける', () => {
-		const output = JSON.stringify({
-			TCP: { '443': { HTTPS: true } },
-			Web: { 'mac.example.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:3000' } } } },
-		});
-		expect(serveTargetsPort(output, 3000)).toBe(true);
-		expect(serveTargetsPort(output, 3001)).toBe(false);
-		expect(serveTargetsPort('{}', 3000)).toBe(false);
-		expect(serveTargetsPort('壊れた出力', 3000)).toBe(false);
 	});
 
 	it('launchctl print からは状態・PID・終了コードだけを読み、環境変数を読まない', () => {

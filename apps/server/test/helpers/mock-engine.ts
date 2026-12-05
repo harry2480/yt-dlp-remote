@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { createSpawnRecordingEngine } from '../../src/recording/engine';
+import { createMediaPostProcessor } from '../../src/recording/media-post-process';
 
 /** 模擬録画エンジン（test/fixtures/mock-ytdlp.mjs）の絶対パス */
 const MOCK_YTDLP_PATH = fileURLToPath(new URL('../fixtures/mock-ytdlp.mjs', import.meta.url));
@@ -13,7 +14,24 @@ export type MockScenario =
 	| 'ignore-sigint'
 	| 'silent'
 	| 'fragments'
-	| 'flaky';
+	| 'flaky'
+	| 'unmerged'
+	| 'never-live'
+	| 'never-live-flaky'
+	| 'auth-required';
+
+/** 模擬の FFmpeg・FFprobe（test/fixtures/mock-ffmpeg.mjs、mock-ffprobe.mjs）を使う録画後の処理 */
+export function createMockPostProcessor(
+	env: Record<string, string> = {},
+	availableBytes = Number.MAX_SAFE_INTEGER,
+) {
+	return createMediaPostProcessor({
+		ffmpegPath: fileURLToPath(new URL('../fixtures/mock-ffmpeg.mjs', import.meta.url)),
+		ffprobePath: fileURLToPath(new URL('../fixtures/mock-ffprobe.mjs', import.meta.url)),
+		availableBytes: () => availableBytes,
+		env,
+	});
+}
 
 export function createMockEngine(scenario: MockScenario, env: Record<string, string> = {}) {
 	return createSpawnRecordingEngine({

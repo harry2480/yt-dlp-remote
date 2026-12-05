@@ -6,13 +6,43 @@
 
 ### 1.1 LaunchAgent
 
-> plist とその登録手順は #52 で用意します。それまでは端末で `pnpm start` を動かします（[setup.md](setup.md) §2.1）。以下は完成時の目標です。
+macOS launchd の LaunchAgent で常駐させます（要件定義 §16.1）。plist の生成と登録の手順は [setup.md](setup.md) §2.2 にあります。
 
-- macOS launchd の LaunchAgent で常駐させます。
-- ユーザーログイン時に自動起動し、異常終了時に再起動します。
-- 再起動ループを抑制します。異常終了のときだけ30秒おいて再起動し、10分間に5回異常終了した場合は起動をやめて理由を記録します（要件定義 §16.1）。
-- ターミナル非依存で、バックグラウンド実行します。
-- LaunchAgent識別子の例：`com.local.youtube-live-recorder`
+- LaunchAgent識別子：`com.local.youtube-live-recorder`
+- plist：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist`（テンプレートは `deploy/launchd/`）
+- ログインした利用者の権限で動きます。root 権限では動かしません（§15.9。スクリプトも root では実行できません）。
+- ターミナル非依存で、バックグラウンドで動きます。
+
+| 動作                         | 方式                                                                                                                                           | 状態                                             |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| ログイン時の自動起動         | `RunAtLoad` = true                                                                                                                             | 【未検証】                                       |
+| 異常終了のときだけ再起動     | `KeepAlive` の `SuccessfulExit` = false。終了コード 0 では再起動しない                                                                         | 【未検証】                                       |
+| 再起動の間隔 30 秒           | `ThrottleInterval` = 30                                                                                                                        | 【未検証】                                       |
+| 10 分間に 5 回で起動をやめる | アプリが起動時に数える（下記）。やめるときは理由をログに残し、終了コード 0 で終わる                                                            | 自動テスト（launchd との組み合わせは【未検証】） |
+| 停止を待つ時間               | `ExitTimeOut` = 60 秒。停止の合図（SIGTERM）の後、録画の正常終了（既定 30 秒）を待ってから強制終了される                                       | 【未検証】                                       |
+| ログ出力                     | アプリのログは §8 のとおり。起動前のエラーなど標準出力・標準エラー出力は `~/Library/Logs/YouTubeLiveRecorder/launchd/stdout.log`・`stderr.log` | 【未検証】                                       |
+
+【未検証】は、plist の内容を自動テストで確かめているものの、実際の launchd での動きを Mac で確かめていないものです（#58）。
+
+#### 再起動ループの抑制（§16.1）
+
+回数は launchd では数えられないため、アプリが数えます（`apps/server/src/system/restart-guard.ts`）。
+
+1. サーバーは起動のたびに、起動日時をアプリケーションデータの `runtime/restart-history.json` に追記します（0600）。
+2. 正常に停止したとき（SIGTERM・SIGINT で止まったとき）は記録を消します。残っている記録は、正常に停止しなかった起動、つまり異常終了の回数です。異常終了した日時は分からないため、その起動の日時で数えます。
+3. 起動時に、直近 10 分間の記録が 5 件あれば起動をやめます。アプリケーションログ（分類 `recovery`）に `RESTART_LOOP_DETECTED` を残し、`launchd/stderr.log` にも理由を書いて、終了コード 0 で終わります。`SuccessfulExit` = false のため、launchd は再起動しません。
+4. 起動をやめたときは記録を消します。原因を直してから起動し直せば（下記）、通常どおり起動します。
+
+- 記録が壊れていれば作り直し（`RESTART_HISTORY_INVALID` を残す）、記録を読み書きできないときは数えずに起動します（常駐を止めない側に倒します）。
+- 端末から `pnpm start` で起動したときも同じように数えます。Ctrl-C で止めれば正常な停止です。
+
+#### 操作
+
+```bash
+launchctl print gui/$(id -u)/com.local.youtube-live-recorder        # 状態（診断コマンドでも確かめられる）
+launchctl kickstart -k gui/$(id -u)/com.local.youtube-live-recorder # 再起動・起動をやめた後の起動し直し
+launchctl bootout gui/$(id -u)/com.local.youtube-live-recorder      # 停止して登録を外す（ログアウトまたは再登録まで起動しない）
+```
 
 ### 1.2 サービスの確認
 
@@ -225,7 +255,7 @@ pnpm --filter server db:backup list     # 一覧（名前・日時・理由）
 
 ### 7.2 復元
 
-1. 録画とファイル処理が無いことを確かめ、サービスを止める（`launchctl bootout` など）。
+1. 録画とファイル処理が無いことを確かめ、サービスを止める（`launchctl bootout gui/$(id -u)/com.local.youtube-live-recorder`。§1.1）。
 2. `pnpm --filter server db:backup list` で、復元するバックアップの名前を選ぶ。
 3. 次を実行する。サーバーが動いていると拒否します。
    - サーバーは起動時に `runtime/server-<PID>.json`（PID とプロセス開始時刻）を書き、停止時に消します。復元コマンドはこれを `ps` の開始時刻と照合し、ヘルスチェックとあわせて判定します。異常終了で残った印は、プロセスが無いか PID が再利用されていれば無視します。

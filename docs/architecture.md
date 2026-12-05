@@ -72,7 +72,7 @@ yt-dlp-remote/
       src/
         schemas/  types/  constants/
   scripts/
-    setup/  install/  update/  uninstall/  backup/  doctor/
+    setup/  install/  update/  uninstall/  backup/  doctor/  lib/
   deploy/
     launchd/              # LaunchAgent の plist テンプレート
   tests/
@@ -81,7 +81,7 @@ yt-dlp-remote/
 ```
 
 - `apps/web` と `apps/server` は `packages/shared` にのみ依存し、互いを直接 import しません。API の入出力型は `packages/shared` に定義して共有します。
-- `scripts/` のサブディレクトリはセットアップ・更新・バックアップ・診断の処理を分けるための配置です。現時点では中身が未実装です。
+- `scripts/` のサブディレクトリはセットアップ・更新・バックアップ・診断の処理を分けるための配置です。`setup/`・`install/`（LaunchAgent の plist の生成）・`uninstall/`・`backup/`・`doctor/` を実装済みで、`update/` は未実装です。共通の処理は `scripts/lib/` に置きます（[setup.md](setup.md) §2）。
 
 ### 3.1 バックエンドの責務分割
 

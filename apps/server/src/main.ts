@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { API_BASE_PATH } from '@app/shared';
 import { createAdaptorServer } from '@hono/node-server';
 import { createApp } from './app';
+import { resolveAppPaths } from './config/paths';
 import { resolveServerConfig } from './config/server-config';
 import { createBackupScheduler, runMigrationsWithBackup } from './database/backup';
 import { openDatabase } from './database/client';
@@ -21,6 +22,7 @@ import { readSettings } from './services/settings-service';
 import { ensureStorageLayout } from './storage/layout';
 import { createStorageMonitor } from './storage/storage-monitor';
 import { createDependencyChecker } from './system/dependencies';
+import { checkRestartGuard, RESTART_GUARD_LIMITS, recordCleanExit } from './system/restart-guard';
 import { acquireServerLock } from './system/server-lock';
 import { sleepActivity } from './system/sleep-activity';
 import { createSleepPreventer } from './system/sleep-prevention';
@@ -263,13 +265,72 @@ function isEntryPoint(): boolean {
 	return entry !== undefined && import.meta.url === pathToFileURL(path.resolve(entry)).href;
 }
 
+/**
+ * 再起動ループの抑制（要件定義 §16.1）。直近 10 分間に 5 回異常終了していれば、理由をログに残して false を返す。
+ * 呼び出し側は終了コード 0 で終わる（launchd の KeepAlive は SuccessfulExit=false のため再起動しない）。
+ * 記録を読み書きできないときは、抑制せずに起動する（常駐を止めない側に倒す）
+ */
+function passRestartGuard(env: NodeJS.ProcessEnv): boolean {
+	let decision: ReturnType<typeof checkRestartGuard>;
+	try {
+		decision = checkRestartGuard(resolveAppPaths(env).runtimeDirectory);
+	} catch (error) {
+		console.error('再起動の記録を読み書きできませんでした。回数を数えずに起動します', error);
+		return true;
+	}
+	if (decision.action === 'start' && !decision.corrupt) return true;
+
+	const logFiles = createLogDestination({
+		directories: resolveLogDirectories(env),
+		retentionDays: null,
+		echo: process.stdout.isTTY ? process.stdout : undefined,
+	});
+	const logger = categoryLogger(createLogger({ destination: logFiles }), 'recovery');
+	if (decision.corrupt) {
+		logger.warn(
+			{ errorCode: 'RESTART_HISTORY_INVALID' },
+			'再起動の記録が読めないため、記録を作り直しました',
+		);
+	}
+	if (decision.action === 'stop') {
+		const message = `直近 ${RESTART_GUARD_LIMITS.windowMinutes} 分間に ${decision.abnormalExits} 回異常終了したため、起動をやめます。原因を確かめてから起動し直してください`;
+		logger.error(
+			{
+				errorCode: 'RESTART_LOOP_DETECTED',
+				abnormalExits: decision.abnormalExits,
+				windowMinutes: RESTART_GUARD_LIMITS.windowMinutes,
+			},
+			message,
+		);
+		// launchd の標準エラー出力（StandardErrorPath）にも残す
+		if (!process.stdout.isTTY) console.error(message);
+	}
+	logFiles.close();
+	return decision.action === 'start';
+}
+
+/** 正常に停止したことを記録する。失敗しても終了コードは変えない */
+function markCleanExit(runtimeDirectory: string): void {
+	try {
+		recordCleanExit(runtimeDirectory);
+	} catch (error) {
+		console.error('正常に停止したことを記録できませんでした', error);
+	}
+}
+
 if (isEntryPoint()) {
+	if (!passRestartGuard(process.env)) {
+		process.exit(0);
+	}
 	startServer()
-		.then(({ stop }) => {
+		.then(({ config, stop }) => {
 			for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 				process.once(signal, () => {
 					stop(signal).then(
-						() => process.exit(0),
+						() => {
+							markCleanExit(config.paths.runtimeDirectory);
+							process.exit(0);
+						},
 						() => process.exit(1),
 					);
 				});

@@ -397,40 +397,46 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 			}
 		}
 		const file = result.file;
-		const range = parseRangeHeader(c.req.header('Range'), file.size);
-		const headers = new Headers({
-			'Accept-Ranges': 'bytes',
-			'Content-Type': file.contentType,
-			'Content-Disposition': contentDisposition(
-				purpose === 'play' ? 'inline' : 'attachment',
-				file.fileName,
-			),
-			'Last-Modified': file.modifiedAt.toUTCString(),
-			'Cache-Control': 'private, no-cache',
-		});
-		if (range.kind === 'unsatisfiable') {
+		// 開いたファイルは、ストリームに渡すまでの間に例外が起きても必ず閉じる
+		try {
+			const range = parseRangeHeader(c.req.header('Range'), file.size);
+			const headers = new Headers({
+				'Accept-Ranges': 'bytes',
+				'Content-Type': file.contentType,
+				'Content-Disposition': contentDisposition(
+					purpose === 'play' ? 'inline' : 'attachment',
+					file.fileName,
+				),
+				'Last-Modified': file.modifiedAt.toUTCString(),
+				'Cache-Control': 'private, no-cache',
+			});
+			if (range.kind === 'unsatisfiable') {
+				closeSync(file.fd);
+				headers.set('Content-Range', `bytes */${file.size}`);
+				return new Response(null, { status: 416, headers });
+			}
+			const { start, end } =
+				range.kind === 'partial' ? range.range : { start: 0, end: file.size - 1 };
+			const length = end - start + 1;
+			headers.set('Content-Length', String(Math.max(0, length)));
+			if (range.kind === 'partial') {
+				headers.set('Content-Range', `bytes ${start}-${end}/${file.size}`);
+			}
+			const status = range.kind === 'partial' ? 206 : 200;
+			// HEAD や空のファイルでは中身を読まないので、ここで閉じる
+			if (c.req.method === 'HEAD' || length <= 0) {
+				closeSync(file.fd);
+				return new Response(null, { status, headers });
+			}
+			const stream = createReadStream('', { fd: file.fd, start, end, autoClose: true });
+			return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+				status,
+				headers,
+			});
+		} catch (error) {
 			closeSync(file.fd);
-			headers.set('Content-Range', `bytes */${file.size}`);
-			return new Response(null, { status: 416, headers });
+			throw error;
 		}
-		const { start, end } =
-			range.kind === 'partial' ? range.range : { start: 0, end: file.size - 1 };
-		const length = end - start + 1;
-		headers.set('Content-Length', String(Math.max(0, length)));
-		if (range.kind === 'partial') {
-			headers.set('Content-Range', `bytes ${start}-${end}/${file.size}`);
-		}
-		const status = range.kind === 'partial' ? 206 : 200;
-		// HEAD や空のファイルでは中身を読まないので、ここで閉じる
-		if (c.req.method === 'HEAD' || length <= 0) {
-			closeSync(file.fd);
-			return new Response(null, { status, headers });
-		}
-		const stream = createReadStream('', { fd: file.fd, start, end, autoClose: true });
-		return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
-			status,
-			headers,
-		});
 	}
 
 	app.get('/:id/files/:fileId/video', (c) => serveFile(c, 'play'));
@@ -441,9 +447,15 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 /** Content-Disposition。日本語などのファイル名は filename* で渡し、filename には ASCII の代替を入れる */
 function contentDisposition(type: 'inline' | 'attachment', fileName: string): string {
 	const fallback = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
-	const encoded = encodeURIComponent(fileName).replace(
-		/['()*]/g,
-		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-	);
+	let encoded: string;
+	try {
+		encoded = encodeURIComponent(fileName).replace(
+			/['()*]/g,
+			(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+		);
+	} catch {
+		// 対になっていないサロゲートを含む名前は符号化できないため、ASCII の代替だけを使う
+		encoded = encodeURIComponent(fallback);
+	}
 	return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }

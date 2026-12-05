@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { RecordingStatus } from '@app/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
+import { createApiToken } from '../../../src/auth/api-token';
 import { recordingFiles, recordings } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
@@ -229,6 +230,40 @@ describe('録画ファイルの再生 API（Range Request）', () => {
 			const res = await request(videoUrl(id, file.id));
 			expect(res.status).toBe(403);
 		}
+	});
+
+	it('空のファイルは中身の無い 200 を返す', async () => {
+		const id = insertRecording();
+		const file = insertFile(id);
+		writeFileSync(file.filePath, Buffer.alloc(0));
+		const res = await request(videoUrl(id, file.id));
+		expect(res.status).toBe(200);
+		expect(res.headers.get('Content-Length')).toBe('0');
+		expect((await res.arrayBuffer()).byteLength).toBe(0);
+	});
+
+	it('保存先の外のファイルへのハードリンクは返さない', async () => {
+		const id = insertRecording();
+		const outside = path.join(t.dir, 'secret.mp4');
+		writeFileSync(outside, CONTENT);
+		const hardlink = path.join(root, 'recordings', 'hardlink.mp4');
+		linkSync(outside, hardlink);
+		const file = insertFile(id, { filePath: hardlink });
+		expect((await request(videoUrl(id, file.id))).status).toBe(403);
+	});
+
+	it('API トークンでは使えない（セッションだけ）', async () => {
+		const id = insertRecording();
+		const file = insertFile(id);
+		const { token } = createApiToken(t.db, {
+			name: 'test',
+			scopes: ['recordings:read'],
+			expiresInDays: 30,
+		});
+		const res = await setup().request(videoUrl(id, file.id), {
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		expect(res.status).toBe(403);
 	});
 
 	it('ログインしていなければ返さない', async () => {

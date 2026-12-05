@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
@@ -16,12 +16,12 @@ import { assertWithinRoot, PathOutsideRootError } from '../storage/safe-path';
 const SERVABLE_DIRECTORIES = ['recordings', 'partial'] as const;
 
 /** 直接配信する（ブラウザで再生できる）コンテナ。リアルタイムのトランスコードはしない */
-const PLAYABLE_CONTAINERS: Record<string, string> = {
-	mp4: 'video/mp4',
-	m4v: 'video/mp4',
-	mov: 'video/quicktime',
-	webm: 'video/webm',
-};
+const PLAYABLE_CONTAINERS = new Map([
+	['mp4', 'video/mp4'],
+	['m4v', 'video/mp4'],
+	['mov', 'video/quicktime'],
+	['webm', 'video/webm'],
+]);
 
 /** 映像のコーデックが分かっているときに、直接配信してよいもの */
 const PLAYABLE_VIDEO_CODECS = new Set([
@@ -39,12 +39,12 @@ const PLAYABLE_VIDEO_CODECS = new Set([
 ]);
 
 /** ダウンロードのときの種類。分からなければ汎用のものにする */
-const DOWNLOAD_CONTENT_TYPES: Record<string, string> = {
+const DOWNLOAD_CONTENT_TYPES = new Map([
 	...PLAYABLE_CONTAINERS,
-	mkv: 'video/x-matroska',
-	ts: 'video/mp2t',
-	flv: 'video/x-flv',
-};
+	['mkv', 'video/x-matroska'],
+	['ts', 'video/mp2t'],
+	['flv', 'video/x-flv'],
+]);
 
 /** ブラウザでそのまま再生できる形式か。コーデックが分からなければコンテナで判断する */
 export function isBrowserPlayable(file: {
@@ -54,7 +54,7 @@ export function isBrowserPlayable(file: {
 }): boolean {
 	if (file.fileType !== 'video') return false;
 	const container = file.containerFormat?.toLowerCase();
-	if (!container || !(container in PLAYABLE_CONTAINERS)) return false;
+	if (!container || !PLAYABLE_CONTAINERS.has(container)) return false;
 	if (file.videoCodec === null) return true;
 	return PLAYABLE_VIDEO_CODECS.has(file.videoCodec.toLowerCase());
 }
@@ -128,21 +128,10 @@ export function openRecordingFile(
 	if (purpose === 'play' && !isBrowserPlayable(file)) return { ok: false, error: 'unsupported' };
 
 	// 許可ディレクトリの中にあるか（シンボリックリンクによる逸脱も含めて）確かめる（§15.7）
-	const allowed = SERVABLE_DIRECTORIES.some((directory) => {
-		try {
-			assertWithinRoot(path.join(deps.storageRoot, directory), file.filePath);
-			return true;
-		} catch (error) {
-			if (
-				error instanceof PathOutsideRootError ||
-				(error as NodeJS.ErrnoException).code === 'ENOENT'
-			) {
-				return false;
-			}
-			throw error;
-		}
-	});
-	if (!allowed) return { ok: false, error: 'not_accessible' };
+	const placement = servablePlacement(deps.storageRoot, file.filePath);
+	if (placement !== 'inside') {
+		return { ok: false, error: placement === 'missing' ? 'missing' : 'not_accessible' };
+	}
 
 	// 確かめた後にシンボリックリンクへ差し替えられても辿らないよう、O_NOFOLLOW で開く
 	let fd: number;
@@ -151,13 +140,27 @@ export function openRecordingFile(
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
 		if (code === 'ENOENT') return { ok: false, error: 'missing' };
-		if (code === 'ELOOP' || code === 'EISDIR') return { ok: false, error: 'not_accessible' };
+		if (code === 'ELOOP' || code === 'EISDIR' || code === 'EACCES' || code === 'EPERM') {
+			return { ok: false, error: 'not_accessible' };
+		}
 		throw error;
 	}
-	const stat = fstatSync(fd);
-	if (!stat.isFile()) {
+	let stat: ReturnType<typeof fstatSync>;
+	try {
+		stat = fstatSync(fd);
+		// 確かめてから開くまでの間に途中のディレクトリを差し替えられていないか、開いたものと照合し直す。
+		// 保存先の外のファイルへのハードリンク（リンクの数が 2 以上）も開かない
+		if (
+			!stat.isFile() ||
+			stat.nlink !== 1 ||
+			!isSameServableFile(deps.storageRoot, file.filePath, stat)
+		) {
+			closeSync(fd);
+			return { ok: false, error: 'not_accessible' };
+		}
+	} catch (error) {
 		closeSync(fd);
-		return { ok: false, error: 'not_accessible' };
+		throw error;
 	}
 	const container = file.containerFormat?.toLowerCase() ?? '';
 	return {
@@ -167,7 +170,45 @@ export function openRecordingFile(
 			size: stat.size,
 			modifiedAt: stat.mtime,
 			fileName: path.basename(file.filePath),
-			contentType: DOWNLOAD_CONTENT_TYPES[container] ?? 'application/octet-stream',
+			contentType: DOWNLOAD_CONTENT_TYPES.get(container) ?? 'application/octet-stream',
 		},
 	};
+}
+
+/** 許可ディレクトリの中にあるか。保存先のディレクトリやファイルが無ければ missing */
+function servablePlacement(
+	storageRoot: string,
+	filePath: string,
+): 'inside' | 'outside' | 'missing' {
+	let missing = false;
+	for (const directory of SERVABLE_DIRECTORIES) {
+		try {
+			assertWithinRoot(path.join(storageRoot, directory), filePath);
+			return 'inside';
+		} catch (error) {
+			if (error instanceof PathOutsideRootError) continue;
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+				missing = true;
+				continue;
+			}
+			throw error;
+		}
+	}
+	return missing ? 'missing' : 'outside';
+}
+
+/** 開いたファイルが、今のパスの実体と同じで、許可ディレクトリの中にあるか */
+function isSameServableFile(
+	storageRoot: string,
+	filePath: string,
+	opened: { dev: number; ino: number },
+): boolean {
+	try {
+		// assertWithinRoot がシンボリックリンクを解決して確かめる。その後で、パスの実体と開いたものを比べる
+		if (servablePlacement(storageRoot, filePath) !== 'inside') return false;
+		const current = statSync(filePath);
+		return current.dev === opened.dev && current.ino === opened.ino;
+	} catch {
+		return false;
+	}
 }

@@ -64,7 +64,17 @@ ytlr_resolve_paths() {
 	else
 		YTLR_RECORDINGS_PATH="$HOME/Movies/YouTubeLiveRecorder"
 	fi
+	# 相対パスで指定された値は、絶対パスにして子プロセス（管理者設定のコマンドや plist の生成）へ渡す。
+	# スクリプトは途中でリポジトリのルートへ移動するため、相対パスのままでは別の場所を指してしまう
+	if [ -n "${YTLR_DATA_DIR:-}" ]; then export YTLR_DATA_DIR="$YTLR_DATA_PATH"; fi
+	if [ -n "${YTLR_LOG_DIR:-}" ]; then export YTLR_LOG_DIR="$YTLR_LOG_PATH"; fi
+	if [ -n "${YTLR_RECORDINGS_DIR:-}" ]; then export YTLR_RECORDINGS_DIR="$YTLR_RECORDINGS_PATH"; fi
+	if [ -n "${YTLR_WEB_DIR:-}" ]; then
+		YTLR_WEB_DIR="$(ytlr_absolute "$YTLR_WEB_DIR")"
+		export YTLR_WEB_DIR
+	fi
 	YTLR_LAUNCH_AGENTS_PATH="$(ytlr_absolute "${YTLR_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}")"
+	if [ -n "${YTLR_LAUNCH_AGENTS_DIR:-}" ]; then export YTLR_LAUNCH_AGENTS_DIR="$YTLR_LAUNCH_AGENTS_PATH"; fi
 	YTLR_PLIST_PATH="$YTLR_LAUNCH_AGENTS_PATH/$YTLR_LABEL.plist"
 	YTLR_LAUNCHCTL_PATH="${YTLR_LAUNCHCTL:-/bin/launchctl}"
 	YTLR_GUI_DOMAIN="gui/$(id -u)"

@@ -93,7 +93,7 @@ if [ "$DELETE_DATA" != "1" ] && [ "$ASSUME_YES" != "1" ]; then
 fi
 
 # 削除してよい場所かを確かめる。正規のパス（「.」「..」・シンボリックリンクを解決したもの）で判定し、
-# ルート、ホーム・リポジトリ・録画データの保存先そのもの、またはそれらを含む場所は削除しない
+# ルート、ホーム・リポジトリ・録画データの保存先そのもの、それらを含む場所、録画データの保存先の中は削除しない
 HOME_CANONICAL="$(ytlr_canonical_dir "$HOME")"
 RECORDINGS_CANONICAL="$(ytlr_canonical_dir "$YTLR_RECORDINGS_PATH")"
 safe_to_delete() {
@@ -106,6 +106,10 @@ safe_to_delete() {
 	for protected in "$HOME_CANONICAL" "$YTLR_REPO_DIR" "$RECORDINGS_CANONICAL"; do
 		if [ -n "$protected" ] && ytlr_path_within "$protected" "$target"; then return 1; fi
 	done
+	# 録画データの保存先の中（partial/ など）も削除しない。部分ファイルは自動で削除しない
+	if [ -n "$RECORDINGS_CANONICAL" ] && ytlr_path_within "$target" "$RECORDINGS_CANONICAL"; then
+		return 1
+	fi
 	return 0
 }
 

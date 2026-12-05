@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -307,6 +308,23 @@ describe('scripts/setup/setup.sh（初期セットアップ）', () => {
 		expect(existsSync(plistFile())).toBe(false);
 	});
 
+	it('相対パスで指定した保存先は、絶対パスにして管理者設定と plist に渡す', () => {
+		// 呼び出し元のディレクトリ（root）からの相対パス。スクリプトは途中でリポジトリへ移動する
+		env.YTLR_DATA_DIR = 'relative-data';
+		const seen = path.join(root, 'admin-env.txt');
+		fakeCommand(
+			'pnpm',
+			`case "$*" in *admin:set-password*) printf '%s' "$YTLR_DATA_DIR" > "${seen}" ;; esac`,
+		);
+		const result = run('scripts/setup/setup.sh');
+		expect(result.status).toBe(0);
+		const expected = path.join(realpathSync(root), 'relative-data');
+		expect(readFileSync(seen, 'utf8')).toBe(expected);
+		expect(plistValue(readFileSync(plistFile(), 'utf8'), 'YTLR_DATA_DIR')).toBe(
+			`<string>${expected}</string>`,
+		);
+	});
+
 	it('DB があれば、管理者パスワードの設定し直しを確かめる（既定はしない）', () => {
 		mkdirSync(path.join(dataDir(), 'database'), { recursive: true });
 		writeFileSync(path.join(dataDir(), 'database', 'app.sqlite'), '');
@@ -379,6 +397,18 @@ describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 		expect(existsSync(path.join(dataDir(), 'database', 'app.sqlite'))).toBe(true);
 		// 重ならないログは削除する
 		expect(existsSync(logDir())).toBe(false);
+	});
+
+	it('録画データの保存先の中（partial/ など）は削除しない', () => {
+		const partial = path.join(recordingsDir(), 'partial');
+		mkdirSync(partial);
+		writeFileSync(path.join(partial, 'part.mp4.part'), 'partial');
+		env.YTLR_LOG_DIR = partial;
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(0);
+		expect(result.stderr).toContain('削除しません');
+		expect(existsSync(path.join(partial, 'part.mp4.part'))).toBe(true);
+		expect(existsSync(dataDir())).toBe(false);
 	});
 
 	it.each([

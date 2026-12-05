@@ -1,3 +1,5 @@
+import { closeSync, createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import {
 	type CreateRecordingResponse,
 	createRecordingRequestSchema,
@@ -11,6 +13,7 @@ import { recordingStatusEvent } from '../events/recording-events';
 import { storageWarningEvent } from '../events/storage-events';
 import type { RequestIdVariables } from '../middleware/request-id';
 import { normalizeYouTubeUrl } from '../recording/youtube-url';
+import { openRecordingFile, parseRangeHeader } from '../services/recording-file-access';
 import {
 	checkRetryable,
 	deleteRecordingFile,
@@ -347,5 +350,112 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		return c.json(result.file);
 	});
 
+	/**
+	 * 録画のファイルを読み出す（再生・ダウンロード）。HTTP Range Request に対応し、シークできるようにする。
+	 * ファイル ID を経由してだけ開く（§15.7）
+	 */
+	function serveFile(c: AppContext, purpose: 'play' | 'download') {
+		const id = c.req.param('id') ?? '';
+		const fileId = c.req.param('fileId') ?? '';
+		if (!deps.storageRoot) {
+			return errorResponse(c, 503, 'STORAGE_UNAVAILABLE', '保存先が設定されていません');
+		}
+		const result = openRecordingFile(
+			{ db: deps.db, storageRoot: deps.storageRoot },
+			id,
+			fileId,
+			purpose,
+		);
+		if (!result.ok) {
+			switch (result.error) {
+				case 'not_found':
+					return errorResponse(c, 404, 'FILE_NOT_FOUND', 'ファイルが見つかりません');
+				case 'missing':
+					return errorResponse(
+						c,
+						404,
+						'FILE_MISSING',
+						'ファイルが見つかりません。Mac 上で移動・削除された可能性があります',
+					);
+				case 'active':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_ACTIVE',
+						'録画中・後処理中の録画のファイルは開けません',
+						{ status: result.status },
+					);
+				case 'not_accessible':
+					return errorResponse(c, 403, 'FILE_NOT_ACCESSIBLE', 'このファイルは開けません');
+				case 'unsupported':
+					return errorResponse(
+						c,
+						415,
+						'UNSUPPORTED_MEDIA',
+						'ブラウザで再生できない形式です。ダウンロードするか、Mac 上で再生してください',
+					);
+			}
+		}
+		const file = result.file;
+		// 開いたファイルは、ストリームに渡すまでの間に例外が起きても必ず閉じる
+		try {
+			const range = parseRangeHeader(c.req.header('Range'), file.size);
+			const headers = new Headers({
+				'Accept-Ranges': 'bytes',
+				'Content-Type': file.contentType,
+				'Content-Disposition': contentDisposition(
+					purpose === 'play' ? 'inline' : 'attachment',
+					file.fileName,
+				),
+				'Last-Modified': file.modifiedAt.toUTCString(),
+				'Cache-Control': 'private, no-cache',
+			});
+			if (range.kind === 'unsatisfiable') {
+				closeSync(file.fd);
+				headers.set('Content-Range', `bytes */${file.size}`);
+				return new Response(null, { status: 416, headers });
+			}
+			const { start, end } =
+				range.kind === 'partial' ? range.range : { start: 0, end: file.size - 1 };
+			const length = end - start + 1;
+			headers.set('Content-Length', String(Math.max(0, length)));
+			if (range.kind === 'partial') {
+				headers.set('Content-Range', `bytes ${start}-${end}/${file.size}`);
+			}
+			const status = range.kind === 'partial' ? 206 : 200;
+			// HEAD や空のファイルでは中身を読まないので、ここで閉じる
+			if (c.req.method === 'HEAD' || length <= 0) {
+				closeSync(file.fd);
+				return new Response(null, { status, headers });
+			}
+			const stream = createReadStream('', { fd: file.fd, start, end, autoClose: true });
+			return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+				status,
+				headers,
+			});
+		} catch (error) {
+			closeSync(file.fd);
+			throw error;
+		}
+	}
+
+	app.get('/:id/files/:fileId/video', (c) => serveFile(c, 'play'));
+
 	return app;
+}
+
+/** Content-Disposition。日本語などのファイル名は filename* で渡し、filename には ASCII の代替を入れる */
+function contentDisposition(type: 'inline' | 'attachment', fileName: string): string {
+	const fallback = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+	let encoded: string;
+	try {
+		encoded = encodeURIComponent(fileName).replace(
+			/['()*]/g,
+			(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+		);
+	} catch {
+		// 対になっていないサロゲートを含む名前は符号化できないため、ASCII の代替だけを使う
+		encoded = encodeURIComponent(fallback);
+	}
+	return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }

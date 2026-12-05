@@ -6,7 +6,7 @@
 
 ### 1.1 LaunchAgent
 
-> plist とその登録手順は #50 で用意します。それまでは端末で `pnpm start` を動かします（[setup.md](setup.md) §2.1）。以下は完成時の目標です。
+> plist とその登録手順は #52 で用意します。それまでは端末で `pnpm start` を動かします（[setup.md](setup.md) §2.1）。以下は完成時の目標です。
 
 - macOS launchd の LaunchAgent で常駐させます。
 - ユーザーログイン時に自動起動し、異常終了時に再起動します。

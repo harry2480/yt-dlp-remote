@@ -24,12 +24,28 @@ function text(value: unknown): string | null {
 	return trimmed === '' ? null : trimmed.slice(0, MAX_TEXT_LENGTH);
 }
 
+/** 本文を上限まで読む。上限を超えたら受信を打ち切って null を返す */
 async function readLimited(res: Response): Promise<string | null> {
 	const declared = Number(res.headers.get('content-length'));
-	if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) return null;
-	const body = await res.arrayBuffer();
-	if (body.byteLength > MAX_RESPONSE_BYTES) return null;
-	return new TextDecoder().decode(body);
+	if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+		await res.body?.cancel();
+		return null;
+	}
+	if (!res.body) return '';
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > MAX_RESPONSE_BYTES) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 export function createMetadataResolver(

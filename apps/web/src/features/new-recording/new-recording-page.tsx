@@ -191,12 +191,12 @@ function NewRecordingFormView({ settings }: { settings: Settings }) {
 	function onSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (mutation.isPending) return;
+		mutation.reset();
 		const request = buildRequest(form, new Date());
 		if (!request.ok) {
 			setValidation(request.message);
 			return;
 		}
-		mutation.reset();
 		mutation.mutate(request);
 	}
 
@@ -333,7 +333,11 @@ function NewRecordingFormView({ settings }: { settings: Settings }) {
 						inputMode="numeric"
 						min={1}
 						max={1440}
-						placeholder={String(Math.round(settings.max_live_wait / 60))}
+						placeholder={
+							settings.max_live_wait >= 60
+								? String(Math.round(settings.max_live_wait / 60))
+								: undefined
+						}
 						value={form.maxWaitMinutes}
 						onChange={(event) => update('maxWaitMinutes', event.target.value)}
 						className={INPUT_CLASS}
@@ -377,8 +381,14 @@ export function NewRecordingPage() {
 					読み込み中…
 				</p>
 			) : (
-				// 設定を読めなければ既定値で入力を始める
-				<NewRecordingFormView settings={settings.data?.settings ?? DEFAULT_SETTINGS} />
+				<>
+					{settings.isError && (
+						<p role="status" className="mb-4 text-muted-foreground text-sm">
+							設定を読めなかったため、入力の初期値に標準の値を使っています。
+						</p>
+					)}
+					<NewRecordingFormView settings={settings.data?.settings ?? DEFAULT_SETTINGS} />
+				</>
 			)}
 		</section>
 	);

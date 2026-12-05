@@ -8,7 +8,8 @@ import { useDebouncedValue } from './use-debounced-value';
  * 情報を取得できなくても、妥当な URL なら登録はできる。
  */
 export function VideoPreview({ url }: { url: string }) {
-	const debounced = useDebouncedValue(url.trim(), 500);
+	const current = url.trim();
+	const debounced = useDebouncedValue(current, 500);
 	const query = useQuery({
 		queryKey: ['metadata', debounced],
 		queryFn: () =>
@@ -18,8 +19,9 @@ export function VideoPreview({ url }: { url: string }) {
 		retry: false,
 	});
 
-	if (debounced === '') return null;
-	if (query.isPending) {
+	if (current === '') return null;
+	// 入力が変わった直後は、前の動画の情報を出さない
+	if (current !== debounced || query.isPending) {
 		return <p className="text-muted-foreground text-sm">動画を確認しています…</p>;
 	}
 	if (query.isError) {

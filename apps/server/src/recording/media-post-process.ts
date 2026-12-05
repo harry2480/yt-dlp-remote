@@ -32,9 +32,14 @@ export type MergeResult =
 	| { status: 'skipped'; reason: string; sourcePaths: string[] };
 
 export type MediaPostProcessor = {
-	probe(filePath: string): Promise<ProbeResult>;
+	/** signal が中断されたら子プロセスを止め、{ ok: false } を返す */
+	probe(filePath: string, signal?: AbortSignal): Promise<ProbeResult>;
 	/** 試行のディレクトリに、結合されずに残った形式別のファイルがあれば結合する */
-	mergeLeftoverFormats(directory: string, videoId: string): Promise<MergeResult>;
+	mergeLeftoverFormats(
+		directory: string,
+		videoId: string,
+		signal?: AbortSignal,
+	): Promise<MergeResult>;
 };
 
 type SpawnFunction = (file: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
@@ -57,8 +62,17 @@ const MERGE_SPACE_FACTOR = 1.1;
 
 /** 形式別のファイル名（yt-dlp が結合前に作る `<動画ID>.f<format_id>.<拡張子>`）。部分ファイルは含まない */
 function formatFilePattern(videoId: string): RegExp {
-	const escaped = videoId.replace(/[-_]/g, (c) => `\\${c}`);
-	return new RegExp(`^${escaped}\\.f\\d+(?:-\\d+)?\\.(?:mp4|m4a|webm|mkv)$`);
+	return new RegExp(`^${escapeVideoId(videoId)}\\.f\\d+(?:-\\d+)?\\.(?:mp4|m4a|webm|mkv)$`);
+}
+
+/** 結合済みのファイル名（出力テンプレート `<動画ID>.<拡張子>` どおり） */
+function mergedFilePattern(videoId: string): RegExp {
+	return new RegExp(`^${escapeVideoId(videoId)}\\.(?:mp4|mkv|m4a|webm)$`);
+}
+
+/** 検証済みの動画 ID（英数字・`-`・`_`）を正規表現に埋め込めるようにする */
+function escapeVideoId(videoId: string): string {
+	return videoId.replace(/[-_]/g, (c) => `\\${c}`);
 }
 
 /** FFprobe の JSON 出力を解析する。読み取れるストリームが 1 つも無ければ失敗とする */
@@ -148,8 +162,13 @@ function run(
 	file: string,
 	args: string[],
 	timeoutMs: number,
+	signal?: AbortSignal,
 ): Promise<RunResult> {
 	return new Promise((resolve) => {
+		if (signal?.aborted) {
+			resolve({ exitCode: null, stdout: '', stderr: '中断しました', timedOut: false });
+			return;
+		}
 		let stdout = '';
 		let stderr = '';
 		let timedOut = false;
@@ -168,6 +187,9 @@ function run(
 			timedOut = true;
 			child.kill('SIGKILL');
 		}, timeoutMs);
+		// サーバーの終了処理では、後処理の子プロセスを止めてから DB を閉じる
+		const abort = () => child.kill('SIGKILL');
+		signal?.addEventListener('abort', abort, { once: true });
 		child.stdout?.on('data', (chunk: Buffer) => {
 			if (stdout.length < OUTPUT_LIMIT) stdout += chunk.toString();
 		});
@@ -176,10 +198,12 @@ function run(
 		});
 		child.once('error', () => {
 			clearTimeout(timer);
+			signal?.removeEventListener('abort', abort);
 			resolve({ exitCode: null, stdout, stderr: '起動できませんでした', timedOut });
 		});
 		child.once('close', (exitCode) => {
 			clearTimeout(timer);
+			signal?.removeEventListener('abort', abort);
 			resolve({ exitCode, stdout, stderr, timedOut });
 		});
 	});
@@ -198,13 +222,14 @@ export function createMediaPostProcessor(options: MediaPostProcessorOptions): Me
 			throw new Error(`${label} の実行ファイルは絶対パスで指定してください`);
 	}
 
-	async function probe(filePath: string): Promise<ProbeResult> {
+	async function probe(filePath: string, signal?: AbortSignal): Promise<ProbeResult> {
 		const result = await run(
 			spawn,
 			env,
 			options.ffprobePath,
 			ffprobeArgs(filePath),
 			probeTimeoutMs,
+			signal,
 		);
 		if (result.timedOut) return { ok: false, reason: 'FFprobe が時間内に終わりませんでした' };
 		if (result.exitCode !== 0)
@@ -212,13 +237,15 @@ export function createMediaPostProcessor(options: MediaPostProcessorOptions): Me
 		return parseProbeOutput(result.stdout);
 	}
 
-	async function mergeLeftoverFormats(directory: string, videoId: string): Promise<MergeResult> {
+	async function mergeLeftoverFormats(
+		directory: string,
+		videoId: string,
+		signal?: AbortSignal,
+	): Promise<MergeResult> {
 		if (!existsSync(directory)) return { status: 'not_needed' };
 		const names = readdirSync(directory);
 		// yt-dlp が結合を終えた（出力テンプレートどおりのファイルがある）なら何もしない
-		const merged = new RegExp(
-			`^${videoId.replace(/[-_]/g, (c) => `\\${c}`)}\\.(?:mp4|mkv|m4a|webm)$`,
-		);
+		const merged = mergedFilePattern(videoId);
 		if (names.some((name) => merged.test(name))) return { status: 'not_needed' };
 		const pattern = formatFilePattern(videoId);
 		const sources = names
@@ -236,7 +263,7 @@ export function createMediaPostProcessor(options: MediaPostProcessorOptions): Me
 		let video: { path: string; codec: string } | undefined;
 		let audio: { path: string; codec: string } | undefined;
 		for (const source of sources) {
-			const probed = await probe(source);
+			const probed = await probe(source, signal);
 			if (!probed.ok) continue;
 			if (!video && probed.videoCodec !== null && probed.audioCodec === null) {
 				video = { path: source, codec: probed.videoCodec };
@@ -259,11 +286,13 @@ export function createMediaPostProcessor(options: MediaPostProcessorOptions): Me
 			options.ffmpegPath,
 			ffmpegMergeArgs(video.path, audio.path, outputPath, container),
 			mergeTimeoutMs,
+			signal,
 		);
 		if (result.timedOut || result.exitCode !== 0 || !existsSync(outputPath)) {
 			// 途中まで書かれた結合結果を完成した動画と取り違えないよう、部分ファイルの名前に変える（削除しない）
-			if (existsSync(outputPath) && !existsSync(`${outputPath}.part`)) {
-				renameSync(outputPath, `${outputPath}.part`);
+			// 結合先は起動前に無かったことを確かめているため、ここにあるのは今回の FFmpeg が書いたもの
+			if (existsSync(outputPath)) {
+				renameSync(outputPath, uniquePartPath(outputPath));
 			}
 			return skip('FFmpeg での結合に失敗したため、元のファイルを残しました');
 		}
@@ -271,4 +300,12 @@ export function createMediaPostProcessor(options: MediaPostProcessorOptions): Me
 	}
 
 	return { probe, mergeLeftoverFormats };
+}
+
+/** 既存のファイルと重ならない部分ファイルの名前（例: <動画ID>.mp4.merge-failed-2.part） */
+function uniquePartPath(outputPath: string): string {
+	for (let n = 1; ; n += 1) {
+		const candidate = `${outputPath}.merge-failed-${n}.part`;
+		if (!existsSync(candidate)) return candidate;
+	}
 }

@@ -167,4 +167,19 @@ describe('createMediaPostProcessor の結合', () => {
 		expect(result.status).toBe('skipped');
 		expect(existsSync(path.join(directory, `${VIDEO}.mp4`))).toBe(false);
 	});
+
+	it('中断されていれば子プロセスを起動せず、結合もしない（終了処理）', async () => {
+		const directory = path.join(t.dir, 'attempt');
+		mkdirSync(directory);
+		writeFileSync(path.join(directory, `${VIDEO}.f137.mp4`), Buffer.alloc(10));
+		writeFileSync(path.join(directory, `${VIDEO}.f140.m4a`), Buffer.alloc(10));
+		const processor = createMockPostProcessor();
+		const aborted = AbortSignal.abort();
+		expect((await processor.probe(path.join(directory, `${VIDEO}.f137.mp4`), aborted)).ok).toBe(
+			false,
+		);
+		const result = await processor.mergeLeftoverFormats(directory, VIDEO, aborted);
+		expect(result.status).toBe('skipped');
+		expect(existsSync(path.join(directory, `${VIDEO}.mp4`))).toBe(false);
+	});
 });

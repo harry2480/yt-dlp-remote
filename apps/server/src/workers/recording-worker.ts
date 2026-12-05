@@ -138,6 +138,10 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const now = options.now ?? (() => new Date());
 	const newId = options.newId ?? randomUUID;
 	const { storageRoot, postProcessor } = options;
+	/** サーバーの終了処理で、録画後の処理（FFmpeg・FFprobe）を止める */
+	const postProcessAbort = new AbortController();
+	/** 録画プロセスを持たない確定（finalizeWithoutProcess）の完了。終了処理で待つ */
+	const detachedFinalizations = new Set<Promise<void>>();
 	ensureStorageLayout(storageRoot);
 
 	const running = new Map<string, Promise<void>>();
@@ -733,18 +737,22 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			.where(eq(recordingFiles.recordingId, id))
 			.all()
 			.some((file) => file.fileType === 'video' && file.attemptId === lastAttempt?.id);
-		finalize(job, 'user_requested', {
+		const finalizing = finalize(job, 'user_requested', {
 			attemptId: lastAttempt?.id ?? '',
 			hasValidFile,
 			recordingStarted: job.startedAt !== null,
 			errorMessage: null,
-		}).catch((error: unknown) => {
-			logger.error(
-				{ err: error, recordingId: id, errorCode: 'FINALIZE_FAILED' },
-				'録画の最終状態を記録できませんでした',
-			);
-			failUnexpectedly(id);
-		});
+		})
+			.catch((error: unknown) => {
+				logger.error(
+					{ err: error, recordingId: id, errorCode: 'FINALIZE_FAILED' },
+					'録画の最終状態を記録できませんでした',
+				);
+				failUnexpectedly(id);
+			})
+			.finally(() => detachedFinalizations.delete(finalizing));
+		// 終了処理（shutdown）が、結合・検証を含む確定の完了を待てるようにする
+		detachedFinalizations.add(finalizing);
 	}
 
 	async function runAttempt(job: RecordingRow): Promise<void> {
@@ -865,8 +873,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			})
 			.where(eq(recordingAttempts.id, attemptId))
 			.run();
-		const merge = await mergeLeftoverFormats(job.id, job.videoId, outputDirectory);
-		const files = registerFiles(job.id, attemptId, outputDirectory, merge.sourcePaths);
+		const files = registerFiles(job.id, attemptId, outputDirectory);
 		jobLogger.info(
 			{ exitCode: exit.exitCode, signal: exit.signal, stopReason },
 			'録画プロセスが終了しました',
@@ -963,11 +970,25 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		},
 	): Promise<void> {
 		const reason = job.stopReason ?? stopReason;
+		// 再試行しないと決まってから結合と検証を行う（再録画を遅らせない。§7.7）。
+		// その間は、遷移できれば processing にする。終わり方（failed など）にかかわらず検証する
+		const beforePostProcess = load(job.id);
+		if (
+			postProcessor &&
+			beforePostProcess &&
+			(result.recordingStarted || result.hasValidFile) &&
+			canTransition(beforePostProcess.status, 'processing')
+		) {
+			transition(job.id, 'processing');
+		}
+		const mergedAttempts = await mergeLeftoverFormats(job.id, job.videoId);
+		await verifyFiles(job.id);
+		const hasValidFile = result.hasValidFile || mergedAttempts.has(result.attemptId);
 		// 進捗行を出さずにファイルを書き終えた場合も、ファイルがあれば録画したとみなす
-		const recordingStarted = result.recordingStarted || result.hasValidFile;
+		const recordingStarted = result.recordingStarted || hasValidFile;
 		const finalStatus = resolveFinalStatus({
 			reason,
-			hasValidFile: result.hasValidFile,
+			hasValidFile,
 			recordingStarted,
 		});
 		const completed = finalStatus === 'completed';
@@ -977,8 +998,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			errorCode: completed ? null : reason.toUpperCase(),
 			errorMessage: completed
 				? null
-				: result.errorMessage ||
-					(result.hasValidFile ? null : '有効な録画ファイルが作成されませんでした'),
+				: result.errorMessage || (hasValidFile ? null : '有効な録画ファイルが作成されませんでした'),
 		};
 		let current = load(job.id);
 		if (!current) return;
@@ -992,14 +1012,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			transition(job.id, 'recording', { startedAt: current.startedAt ?? now() });
 			current = load(job.id);
 		}
-		// ファイルの検証（FFprobe）は processing で行う（§7.7、FR-007 手順6）
 		if (
 			current &&
 			!canTransition(current.status, finalStatus) &&
 			canTransition(current.status, 'processing')
 		) {
 			transition(job.id, 'processing');
-			await verifyFiles(job.id);
 			current = load(job.id);
 		}
 		// 状態を確定する前に、temporary/ のファイルを保存先へ移す
@@ -1123,34 +1141,46 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	}
 
 	/**
-	 * 試行のディレクトリに、yt-dlp が結合しなかった形式別のファイルが残っていれば結合する（§7.7）。
-	 * 結合の元にしたファイルは削除せず、部分ファイルとして登録して partial/ に残す
+	 * 各試行のディレクトリに、yt-dlp が結合しなかった形式別のファイルが残っていれば結合し、登録する（§7.7）。
+	 * 結合の元にしたファイルは削除せず、部分ファイルとして登録して partial/ に残す。
+	 * 結合して動画ができた試行の ID を返す。終了処理が始まっていれば結合しない（元のファイルは残る）
 	 */
-	async function mergeLeftoverFormats(
-		recordingId: string,
-		videoId: string,
-		directory: string,
-	): Promise<{ sourcePaths: string[] }> {
-		if (!postProcessor) return { sourcePaths: [] };
-		try {
-			const result = await postProcessor.mergeLeftoverFormats(directory, videoId);
-			if (result.status === 'not_needed') return { sourcePaths: [] };
-			if (result.status === 'merged') {
-				logger.info({ recordingId }, '形式別のファイルを結合しました');
-			} else {
-				logger.warn(
-					{ recordingId, errorCode: 'MERGE_SKIPPED', reason: result.reason },
-					'形式別のファイルを結合しませんでした',
+	async function mergeLeftoverFormats(recordingId: string, videoId: string): Promise<Set<string>> {
+		const merged = new Set<string>();
+		if (!postProcessor) return merged;
+		const attempts = db
+			.select()
+			.from(recordingAttempts)
+			.where(eq(recordingAttempts.recordingId, recordingId))
+			.all();
+		for (const attempt of attempts) {
+			if (postProcessAbort.signal.aborted) break;
+			const directory = temporaryAttemptDirectory(storageRoot, recordingId, attempt.attemptNumber);
+			try {
+				const result = await postProcessor.mergeLeftoverFormats(
+					directory,
+					videoId,
+					postProcessAbort.signal,
+				);
+				if (result.status === 'not_needed') continue;
+				if (result.status === 'merged') {
+					merged.add(attempt.id);
+					logger.info({ recordingId }, '形式別のファイルを結合しました');
+				} else {
+					logger.warn(
+						{ recordingId, errorCode: 'MERGE_SKIPPED', reason: result.reason },
+						'形式別のファイルを結合しませんでした',
+					);
+				}
+				registerFiles(recordingId, attempt.id, directory, result.sourcePaths);
+			} catch (error) {
+				logger.error(
+					{ err: error, recordingId, errorCode: 'MERGE_FAILED' },
+					'形式別のファイルの結合に失敗しました',
 				);
 			}
-			return { sourcePaths: result.sourcePaths };
-		} catch (error) {
-			logger.error(
-				{ err: error, recordingId, errorCode: 'MERGE_FAILED' },
-				'形式別のファイルの結合に失敗しました',
-			);
-			return { sourcePaths: [] };
 		}
+		return merged;
 	}
 
 	/**
@@ -1167,7 +1197,9 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			.filter((file) => file.fileType === 'video' && file.verificationStatus === 'unverified');
 		for (const file of targets) {
 			try {
-				const result = await postProcessor.probe(file.filePath);
+				const result = await postProcessor.probe(file.filePath, postProcessAbort.signal);
+				// 終了処理で中断した検証は失敗にせず、unverified のまま残す
+				if (postProcessAbort.signal.aborted) return;
 				db.update(recordingFiles)
 					.set(
 						result.ok
@@ -1500,6 +1532,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		activeRecordingIds: () => [...activeJobIds()],
 		async shutdown() {
 			shuttingDown = true;
+			// 結合・検証の子プロセスを止める。中断したファイルは元のまま残し、検証は unverified のままにする
+			postProcessAbort.abort();
 			if (pollTimer) clearInterval(pollTimer);
 			// 復旧の途中で終わらせない（試行とジョブの記録が食い違わないように）
 			await recoveryPromise;
@@ -1527,7 +1561,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			// 照合できずにシグナルを送れなかったプロセスがあっても、終了処理が止まり続けないようにする
 			let giveUp: NodeJS.Timeout | undefined;
 			await Promise.race([
-				Promise.allSettled([...running.values()]),
+				Promise.allSettled([...running.values(), ...detachedFinalizations]),
 				new Promise((resolve) => {
 					giveUp = setTimeout(resolve, gracefulStopTimeoutMs * 2);
 				}),

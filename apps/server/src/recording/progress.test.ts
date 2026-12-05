@@ -12,7 +12,15 @@ const line = (value: object | string) =>
 describe('YTDLP_PROGRESS_TEMPLATE', () => {
 	it('ダウンロードの進捗を目印つきの JSON 1 行で出させる', () => {
 		expect(YTDLP_PROGRESS_TEMPLATE.startsWith('download:[progress] {')).toBe(true);
-		expect(YTDLP_PROGRESS_TEMPLATE).toContain('"downloaded_bytes":%(progress.downloaded_bytes)j');
+		expect(YTDLP_PROGRESS_TEMPLATE).toContain(
+			'"downloaded_bytes":%(progress.downloaded_bytes|null)j',
+		);
+	});
+
+	it('値が無い項目も有効な JSON になるよう、すべての項目に既定値 null を付ける', () => {
+		const fields = YTDLP_PROGRESS_TEMPLATE.match(/%\([^)]*\)j/g) ?? [];
+		expect(fields.length).toBeGreaterThan(0);
+		for (const field of fields) expect(field).toMatch(/\|null\)j$/);
 	});
 
 	it('保存先のパスを含む項目は出させない', () => {
@@ -101,6 +109,16 @@ describe('formatProgress', () => {
 			line({ downloaded_bytes: 512, total_bytes_estimate: 1024, fragment_index: 2 }),
 		);
 		expect(parsed && formatProgress(parsed)).toBe('50.0%（512 B / 約 1.00 KiB） · 断片 2/?');
+	});
+
+	it('推定の総量を超えたら割合を出さず、取得済みのサイズだけを出す', () => {
+		const parsed = parseProgressLine(line({ downloaded_bytes: 2048, total_bytes_estimate: 1024 }));
+		expect(parsed && formatProgress(parsed)).toBe('2.00 KiB');
+	});
+
+	it('1 KiB 未満の速度は整数に丸める', () => {
+		const parsed = parseProgressLine(line({ speed: 123.456 }));
+		expect(parsed && formatProgress(parsed)).toBe('123 B/s');
 	});
 
 	it('総バイト数が無ければ取得済みのサイズだけを出す', () => {

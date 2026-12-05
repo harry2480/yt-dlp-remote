@@ -3,8 +3,9 @@
  * `--progress-template` で、進捗フック（progress）の値だけを JSON の 1 行にして出させ、それを解析する。
  * ファイル名など保存先のパスを含む項目は出させない。解析できない行は null を返し、録画は続ける。
  *
- * 【未検証】実際の yt-dlp で、ライブ配信の録画中にこの形式の行が出ることは実機で確かめていない（#58）。
- * 値の無い項目は yt-dlp が `null` または `"NA"` を出すため、数値でない値はすべて「不明」として扱う。
+ * テンプレートの展開結果は yt-dlp 2026.08.19 の evaluate_outtmpl で有効な JSON になることを確かめた。
+ * 【未検証】実際のライブ配信の録画中にこの形式の行が出ることは実機で確かめていない（#58）。
+ * 念のため、数値でない値はすべて「不明」として扱う。
  */
 
 /** 進捗行の目印。yt-dlp の通常の出力（`[download]` など）と区別する */
@@ -25,7 +26,8 @@ const PROGRESS_FIELDS = [
 
 /** `--progress-template` に渡す値。`download:` はダウンロード中の進捗に使うという指定 */
 export const YTDLP_PROGRESS_TEMPLATE = `download:${PROGRESS_LINE_PREFIX}{${PROGRESS_FIELDS.map(
-	(field) => `"${field}":%(progress.${field})j`,
+	// 値が無いとき yt-dlp は引用符なしの NA を出し JSON が壊れるため、`|null` で既定値を null にする
+	(field) => `"${field}":%(progress.${field}|null)j`,
 ).join(',')}}`;
 
 const STATUSES = ['downloading', 'finished', 'error'] as const;
@@ -89,7 +91,7 @@ export function formatBytes(bytes: number): string {
 		value /= 1024;
 		unit += 1;
 	}
-	return unit === 0 ? `${value} B` : `${value.toFixed(2)} ${UNITS[unit]}`;
+	return unit === 0 ? `${Math.round(value)} B` : `${value.toFixed(2)} ${UNITS[unit]}`;
 }
 
 function formatDuration(seconds: number): string {
@@ -105,7 +107,13 @@ function formatDuration(seconds: number): string {
 export function formatProgress(progress: RecordingProgress): string | null {
 	const parts: string[] = [];
 	const { downloadedBytes, totalBytes } = progress;
-	if (downloadedBytes !== null && totalBytes !== null && totalBytes > 0) {
+	// 推定の総量を超えたときは割合が意味を持たないため、取得済みのサイズだけを出す
+	const overEstimate =
+		progress.totalIsEstimate &&
+		totalBytes !== null &&
+		downloadedBytes !== null &&
+		downloadedBytes > totalBytes;
+	if (downloadedBytes !== null && totalBytes !== null && totalBytes > 0 && !overEstimate) {
 		const percent = Math.min(100, (downloadedBytes / totalBytes) * 100);
 		const approx = progress.totalIsEstimate ? '約 ' : '';
 		parts.push(

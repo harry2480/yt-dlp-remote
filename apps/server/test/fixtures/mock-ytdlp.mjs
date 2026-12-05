@@ -38,7 +38,7 @@ function writeProgress(bytes) {
 			status: 'downloading',
 			downloaded_bytes: bytes,
 			total_bytes: null,
-			total_bytes_estimate: 'NA',
+			total_bytes_estimate: null,
 			speed: 51200,
 			eta: null,
 			elapsed: bytes / 51200,

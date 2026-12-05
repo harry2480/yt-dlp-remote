@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router';
 import { LogoutButton } from '@/features/auth/logout-button';
+import { useServerEvents } from '@/features/events/use-server-events';
 import { cn } from '@/lib/utils';
 import { ConnectionBanner } from './connection-banner';
 import { NAV_ITEMS } from './nav-items';
@@ -9,6 +10,8 @@ import { NAV_ITEMS } from './nav-items';
  * スマートフォンでは画面下のボトムナビ、PC（md 以上）では左のサイドバーを表示する。
  */
 export function AppLayout() {
+	// ログイン後の画面でだけ SSE を購読する
+	useServerEvents();
 	return (
 		<div className="min-h-dvh bg-background text-foreground md:flex">
 			<aside className="hidden w-56 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground md:flex">

@@ -63,3 +63,6 @@ export type ScheduleResponse = {
 	createdAt: string;
 	updatedAt: string;
 };
+
+/** GET /api/v1/schedules の応答 */
+export type ScheduleListResponse = { items: ScheduleResponse[] };

@@ -2,6 +2,7 @@ import {
 	createScheduleRequestSchema,
 	duplicateScheduleRequestSchema,
 	SCHEDULE_STATUSES,
+	type ScheduleListResponse,
 	type ServerEvent,
 	updateScheduleRequestSchema,
 } from '@app/shared';
@@ -105,7 +106,7 @@ export function createScheduleRoutes(deps: ScheduleRoutesDeps) {
 			);
 		}
 		const items = listSchedules({ db: deps.db }, query.data).map(toScheduleResponse);
-		return c.json({ items });
+		return c.json<ScheduleListResponse>({ items });
 	});
 
 	app.post('/', async (c) => {

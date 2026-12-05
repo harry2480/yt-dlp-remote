@@ -1,4 +1,9 @@
-import { ACTIVE_RECORDING_STATUSES } from '@app/shared';
+import {
+	ACTIVE_RECORDING_STATUSES,
+	type DependenciesResponse,
+	type StorageStatusResponse,
+	type SystemInfoResponse,
+} from '@app/shared';
 import { count, inArray, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { AppDatabase } from '../database/client';
@@ -39,7 +44,7 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 				.from(recordings)
 				.where(inArray(recordings.status, [...ACTIVE_RECORDING_STATUSES]))
 				.get()?.value ?? 0;
-		return c.json({
+		return c.json<SystemInfoResponse>({
 			version: deps.appVersion ?? null,
 			serverTime: at.toISOString(),
 			timezone: readSettings({ db: deps.db }).timezone,
@@ -67,7 +72,7 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 				);
 			return errorResponse(c, 503, 'STORAGE_CHECK_FAILED', '保存先の空き容量を確かめられません');
 		}
-		return c.json({
+		return c.json<StorageStatusResponse>({
 			root: deps.storageRoot ?? null,
 			freeBytes: status.freeBytes,
 			minimumFreeBytes: status.minimumFreeBytes,
@@ -80,7 +85,7 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 
 	app.get('/dependencies', async (c) => {
 		const items = deps.dependencies ? await deps.dependencies.check() : [];
-		return c.json({ items });
+		return c.json<DependenciesResponse>({ items });
 	});
 
 	return app;

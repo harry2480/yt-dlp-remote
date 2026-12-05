@@ -1,0 +1,247 @@
+import type { RecordingResponse } from '@app/shared';
+import { CalendarPlus, CircleAlert, Radio } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { PageHeader } from '@/components/layout/page-header';
+import { useRecordingProgress } from '@/features/events/use-server-events';
+import { useConnection } from '@/lib/connection';
+import { formatDateTime } from '@/lib/format';
+import { formatBytes, RECORDING_STATUS_LABELS, SLEEP_PREVENTION_LABELS } from '@/lib/labels';
+import { cn } from '@/lib/utils';
+import {
+	useActiveRecordings,
+	useDependencies,
+	useNextSchedule,
+	useRecentResults,
+	useSettings,
+	useStorageStatus,
+} from './queries';
+
+/** 失敗として目立たせるステータス */
+const FAILED_STATUSES = new Set(['failed', 'interrupted', 'missed']);
+
+function Card({ title, children, alert }: { title: string; children: ReactNode; alert?: boolean }) {
+	return (
+		<div
+			className={cn(
+				'rounded-card border bg-card p-4 text-card-foreground',
+				alert && 'border-destructive/50 bg-destructive/5',
+			)}
+		>
+			<p className="text-muted-foreground text-xs">{title}</p>
+			<div className="mt-1 font-medium">{children}</div>
+		</div>
+	);
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+	return (
+		<section className="mt-6">
+			<h2 className="mb-2 font-bold text-base">{title}</h2>
+			{children}
+		</section>
+	);
+}
+
+function Muted({ children }: { children: ReactNode }) {
+	return <p className="text-muted-foreground text-sm">{children}</p>;
+}
+
+function recordingName(recording: RecordingResponse): string {
+	return recording.title ?? recording.videoId;
+}
+
+function ConnectionCard() {
+	const { reachable, lastReachedAt } = useConnection();
+	return (
+		<Card title="Mac" alert={!reachable}>
+			{reachable ? '接続中' : '接続できません'}
+			{!reachable && lastReachedAt && (
+				<p className="font-normal text-muted-foreground text-xs">
+					最終取得 {formatDateTime(lastReachedAt)}
+				</p>
+			)}
+		</Card>
+	);
+}
+
+function StorageCard() {
+	const storage = useStorageStatus();
+	if (!storage.data) {
+		return <Card title="ディスク空き容量">{storage.isError ? '確認できません' : '…'}</Card>;
+	}
+	const { freeBytes, canStartRecording, belowMinimum } = storage.data;
+	return (
+		<Card title="ディスク空き容量" alert={!canStartRecording || belowMinimum}>
+			{formatBytes(freeBytes)}
+			{!canStartRecording && (
+				<p className="font-normal text-destructive text-xs">
+					空き容量が足りず、新しい録画を始められません
+				</p>
+			)}
+		</Card>
+	);
+}
+
+function SleepCard() {
+	const settings = useSettings();
+	const mode = settings.data?.settings.prevent_sleep_on_ac;
+	return (
+		<Card title="スリープ防止（AC 電源時の設定）">
+			{mode ? (SLEEP_PREVENTION_LABELS[mode] ?? mode) : settings.isError ? '確認できません' : '…'}
+		</Card>
+	);
+}
+
+function DependencyCard() {
+	const dependencies = useDependencies();
+	if (!dependencies.data) {
+		return <Card title="依存ツール">{dependencies.isError ? '確認できません' : '…'}</Card>;
+	}
+	const problems = dependencies.data.items.filter((item) => item.status !== 'available');
+	return (
+		<Card title="依存ツール" alert={problems.length > 0}>
+			{problems.length === 0 ? (
+				'正常'
+			) : (
+				<ul className="font-normal text-sm">
+					{problems.map((item) => (
+						<li key={item.name}>
+							{item.name}：{item.status === 'not_configured' ? '見つかりません' : '実行できません'}
+						</li>
+					))}
+				</ul>
+			)}
+		</Card>
+	);
+}
+
+function ActiveRecordings({ items }: { items: RecordingResponse[] }) {
+	const progress = useRecordingProgress();
+	if (items.length === 0) return <Muted>録画中・待機中の録画はありません。</Muted>;
+	return (
+		<ul className="divide-y rounded-card border bg-card">
+			{items.map((recording) => (
+				<li key={recording.id} className="space-y-1 p-3">
+					<div className="flex items-start justify-between gap-2">
+						<p className="min-w-0 break-words font-medium text-sm">{recordingName(recording)}</p>
+						<span className="shrink-0 rounded-pill bg-muted px-2 py-0.5 text-xs">
+							{RECORDING_STATUS_LABELS[recording.status]}
+						</span>
+					</div>
+					{recording.startedAt && (
+						<p className="text-muted-foreground text-xs">
+							開始 {formatDateTime(new Date(recording.startedAt))}
+						</p>
+					)}
+					{progress[recording.id] && (
+						<p className="truncate font-mono text-muted-foreground text-xs">
+							{progress[recording.id]}
+						</p>
+					)}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+function RecentResults() {
+	const results = useRecentResults();
+	if (!results.data)
+		return <Muted>{results.isError ? '取得できませんでした。' : '読み込み中…'}</Muted>;
+	if (results.data.items.length === 0) return <Muted>まだ録画の結果はありません。</Muted>;
+	return (
+		<ul className="divide-y rounded-card border bg-card">
+			{results.data.items.map((recording) => (
+				<li key={recording.id} className="flex items-start justify-between gap-2 p-3">
+					<div className="min-w-0">
+						<p className="break-words text-sm">{recordingName(recording)}</p>
+						<p className="text-muted-foreground text-xs">
+							{recording.finishedAt ? formatDateTime(new Date(recording.finishedAt)) : '-'}
+							{recording.totalFileSize > 0 && ` ・ ${formatBytes(recording.totalFileSize)}`}
+						</p>
+					</div>
+					<span
+						className={cn(
+							'shrink-0 rounded-pill px-2 py-0.5 text-xs',
+							FAILED_STATUSES.has(recording.status)
+								? 'bg-destructive/10 text-destructive'
+								: 'bg-muted',
+						)}
+					>
+						{RECORDING_STATUS_LABELS[recording.status]}
+					</span>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/** ダッシュボード（要件定義 §12.3）。録画の状態は SSE で反映する */
+export function DashboardPage() {
+	const active = useActiveRecordings();
+	const nextSchedule = useNextSchedule();
+	const items = active.data?.items ?? [];
+	const recordingCount = items.filter((item) => item.status === 'recording').length;
+	const waitingCount = items.filter((item) => item.status === 'waiting').length;
+
+	return (
+		<div>
+			<PageHeader title="ホーム" />
+
+			<div className="grid grid-cols-2 gap-2">
+				<Link
+					to="/recordings/new"
+					className="flex items-center justify-center gap-2 rounded-button bg-primary px-4 py-3 font-medium text-primary-foreground text-sm"
+				>
+					<Radio aria-hidden className="size-4" />
+					今すぐ録画
+				</Link>
+				<Link
+					to="/schedules"
+					className="flex items-center justify-center gap-2 rounded-button border bg-background px-4 py-3 font-medium text-sm"
+				>
+					<CalendarPlus aria-hidden className="size-4" />
+					予約する
+				</Link>
+			</div>
+
+			<div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+				<ConnectionCard />
+				<Card title="録画中">{active.data ? `${recordingCount} 件` : '…'}</Card>
+				<Card title="配信開始待ち">{active.data ? `${waitingCount} 件` : '…'}</Card>
+				<Card title="次回の予約">
+					{nextSchedule.data ? (
+						<span className="text-sm">
+							{formatDateTime(new Date(nextSchedule.data.scheduledAt))}
+						</span>
+					) : nextSchedule.isSuccess ? (
+						'なし'
+					) : (
+						'…'
+					)}
+				</Card>
+				<StorageCard />
+				<SleepCard />
+				<DependencyCard />
+			</div>
+
+			<Section title="録画中・待機中">
+				{active.isError && !active.data ? (
+					<p className="flex items-center gap-1 text-destructive text-sm">
+						<CircleAlert aria-hidden className="size-4" />
+						取得できませんでした。
+					</p>
+				) : active.data ? (
+					<ActiveRecordings items={items} />
+				) : (
+					<Muted>読み込み中…</Muted>
+				)}
+			</Section>
+
+			<Section title="直近の録画結果">
+				<RecentResults />
+			</Section>
+		</div>
+	);
+}

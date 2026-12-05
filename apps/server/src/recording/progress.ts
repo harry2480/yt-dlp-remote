@@ -8,7 +8,7 @@
  */
 
 /** 進捗行の目印。yt-dlp の通常の出力（`[download]` など）と区別する */
-export const PROGRESS_LINE_PREFIX = '[progress] ';
+const PROGRESS_LINE_PREFIX = '[progress] ';
 
 /** yt-dlp の進捗フックから取り出す項目 */
 const PROGRESS_FIELDS = [
@@ -30,7 +30,7 @@ export const YTDLP_PROGRESS_TEMPLATE = `download:${PROGRESS_LINE_PREFIX}{${PROGR
 
 const STATUSES = ['downloading', 'finished', 'error'] as const;
 
-export type RecordingProgress = {
+type RecordingProgress = {
 	status: (typeof STATUSES)[number] | null;
 	downloadedBytes: number | null;
 	/** 総バイト数。確定値が無ければ推定値 */

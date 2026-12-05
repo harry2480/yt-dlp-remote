@@ -187,7 +187,10 @@ describe('SSE（GET /api/v1/events）', () => {
 		expect(progress.length).toBeGreaterThanOrEqual(1);
 		for (const message of progress) {
 			expect(JSON.stringify(message.data)).not.toContain(t.dir);
-			expect((message.data as { message: string }).message).toMatch(/^\[download\] \d+ bytes$/);
+			// 模擬エンジンは --progress-template を受け取ると構造化した進捗行を出す（§7.4）
+			expect((message.data as { message: string }).message).toMatch(
+				/^[\d.]+ KiB · [\d.]+ KiB\/s · 断片 \d+\/\?$/,
+			);
 		}
 		await sse.close();
 	});

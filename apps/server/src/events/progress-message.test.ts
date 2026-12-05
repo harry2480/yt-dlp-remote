@@ -25,6 +25,18 @@ describe('toProgressMessage', () => {
 		expect(toProgressMessage(line)).toBeNull();
 	});
 
+	it('構造化した進捗行は、数値だけから文を組み立てる', () => {
+		const line =
+			'[progress] {"status":"downloading","downloaded_bytes":2048,"total_bytes":4096,"speed":null,"filename":"/Users/someone/Movies/a.mp4"}';
+		const message = toProgressMessage(line);
+		expect(message).toBe('50.0%（2.00 KiB / 4.00 KiB）');
+		expect(message).not.toContain('/Users');
+	});
+
+	it('構造化した行が壊れていれば通さない', () => {
+		expect(toProgressMessage('[progress] {"downloaded_bytes":')).toBeNull();
+	});
+
 	it('長い行は切り詰める', () => {
 		const line = `[download] 1% ${'x'.repeat(500)}`;
 		expect(toProgressMessage(line)?.length).toBe(200);

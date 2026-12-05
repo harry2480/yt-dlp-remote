@@ -23,7 +23,7 @@
 		"ai": "^6.0.116",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2",
-		"lucide-react": "^0.474",
+		"lucide-react": "^1.86",
 		"next": "^15",
 		"radix-ui": "^1.6.7",
 		"react": "^19",

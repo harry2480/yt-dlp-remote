@@ -1,0 +1,16 @@
+{
+	"name": "@app/shared",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test:unit": "vitest run"
+	},
+	"devDependencies": {
+		"typescript": "^5.7",
+		"vitest": "^3"
+	}
+}

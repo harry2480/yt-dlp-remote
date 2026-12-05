@@ -53,7 +53,7 @@ export function StatusBadge({ status }: { status: RecordingResponse['status'] })
 	);
 }
 
-function HistoryRow({ recording }: { recording: RecordingResponse }) {
+export function HistoryRow({ recording }: { recording: RecordingResponse }) {
 	const duration = recordingDurationSeconds(recording);
 	const date = recording.startedAt ?? recording.createdAt;
 	return (

@@ -1,10 +1,4 @@
 {
 	"$schema": "https://unpkg.com/knip@5/schema.json",
-	"ignoreDependencies": ["supabase", "vercel"],
-	"workspaces": {
-		"apps/web": {
-			"ignoreDependencies": ["postcss", "postcss-load-config"],
-			"ignore": ["src/frontend/components/ui/**"]
-		}
-	}
+	"ignoreDependencies": ["supabase", "vercel"]
 }

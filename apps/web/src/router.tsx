@@ -4,6 +4,7 @@ import { LoginPage } from '@/features/auth/login-page';
 import { RequireAuth } from '@/features/auth/require-auth';
 import { HistoryPage } from '@/routes/history';
 import { HomePage } from '@/routes/home';
+import { NewRecordingPage } from '@/routes/new-recording';
 import { NotFoundPage } from '@/routes/not-found';
 import { SchedulesPage } from '@/routes/schedules';
 import { SettingsPage } from '@/routes/settings';
@@ -20,6 +21,7 @@ export function createRouter() {
 			),
 			children: [
 				{ index: true, element: <HomePage /> },
+				{ path: 'recordings/new', element: <NewRecordingPage /> },
 				{ path: 'schedules', element: <SchedulesPage /> },
 				{ path: 'history', element: <HistoryPage /> },
 				{ path: 'settings', element: <SettingsPage /> },

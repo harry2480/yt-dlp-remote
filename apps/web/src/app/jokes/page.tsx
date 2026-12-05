@@ -4,6 +4,9 @@ import { jokeListLoader } from '@/backend/presentation/loaders/joke.loader';
 import { JokeForm } from '@/frontend/components/joke-form';
 import { Card, CardContent, CardHeader, CardTitle } from '@/frontend/components/ui/card';
 
+// DB から一覧を読むため、ビルド時にプリレンダーせずリクエスト時に描画する
+export const dynamic = 'force-dynamic';
+
 export default async function JokesPage() {
 	const jokes = await jokeListLoader();
 

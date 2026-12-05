@@ -1,0 +1,58 @@
+import path from 'node:path';
+import type { RecordingQuality } from '@app/shared';
+import { isAudioOnly, toYtDlpFormat } from './quality';
+import { buildCanonicalWatchUrl } from './youtube-url';
+
+/**
+ * yt-dlp の起動コマンドを組み立てる（要件定義 §7.1、§15.5）。
+ * 引数はすべてサーバー側で決めた固定値と検証済みの値から作り、配列で返す。
+ * 利用者の入力を文字列として連結しない。
+ */
+
+export type YtDlpCommandOptions = {
+	/** 設定で固定された yt-dlp の絶対パス */
+	executablePath: string;
+	/** 検証済みの動画 ID */
+	videoId: string;
+	quality: RecordingQuality;
+	liveFromStart: boolean;
+	/** サーバーが生成した出力パスのテンプレート（絶対パス） */
+	outputTemplate: string;
+};
+
+type SpawnCommand = {
+	file: string;
+	args: string[];
+};
+
+/**
+ * 音声以外では、MP4 に格納できる場合は MP4、できない場合は MKV で結合する（§7.7）。
+ * yt-dlp は `/` 区切りの候補を先頭から順に、選択した形式のコーデックと照合して決める。
+ */
+const MERGE_OUTPUT_FORMAT = 'mp4/mkv';
+
+function assertAbsolutePath(value: string, label: string): void {
+	if (!path.isAbsolute(value) || /[\r\n\0]/.test(value)) {
+		throw new Error(`${label}は絶対パスで指定してください`);
+	}
+}
+
+export function buildYtDlpCommand(options: YtDlpCommandOptions): SpawnCommand {
+	assertAbsolutePath(options.executablePath, 'yt-dlp の実行ファイル');
+	assertAbsolutePath(options.outputTemplate, '出力先');
+	const url = buildCanonicalWatchUrl(options.videoId);
+
+	const args = ['--ignore-config', '--no-playlist', '--newline', '--no-overwrites'];
+	if (options.liveFromStart) {
+		args.push('--live-from-start');
+	}
+	args.push('-f', toYtDlpFormat(options.quality));
+	if (!isAudioOnly(options.quality)) {
+		args.push('--merge-output-format', MERGE_OUTPUT_FORMAT);
+	}
+	args.push('-o', options.outputTemplate);
+	// URL の前でオプションの解釈を終わらせる
+	args.push('--', url);
+
+	return { file: options.executablePath, args };
+}

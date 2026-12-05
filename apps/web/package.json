@@ -21,9 +21,13 @@
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {
+		"@app/shared": "workspace:*",
+		"@tanstack/react-query": "^5.108.5",
 		"clsx": "^2.1.1",
+		"lucide-react": "^1.88.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
+		"react-router": "^8.5.3",
 		"tailwind-merge": "^3.7.3"
 	}
 }

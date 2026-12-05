@@ -96,7 +96,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - ログインのたびに、期限切れのセッションと失効済みのセッションを削除します。
 - `/auth/login`・`/auth/logout`・`/auth/session` 以外の API は、有効なセッションが無いと `401`（`UNAUTHENTICATED`）を返します。新しい API を追加したときに認証の付け忘れが起きないよう、`/api/v1/*` 全体を既定で保護しています。
 - 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返し、security ログに記録します（§15.4）。
-- 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。設定の読み込みはサーバー起動処理（#42）で `YTLR_PUBLIC_ORIGIN` から行う予定です。
+- 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `YTLR_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。
 
 ## 3. 録画API
 

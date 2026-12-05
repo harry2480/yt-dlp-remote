@@ -1,8 +1,16 @@
-/** 画面の土台。ルーティングとナビゲーションは #42 で追加する。 */
+import { QueryClientProvider } from '@tanstack/react-query';
+import { useState } from 'react';
+import { RouterProvider } from 'react-router';
+import { createQueryClient } from '@/lib/query-client';
+import { createRouter } from '@/router';
+
+/** 画面の土台。サーバー状態の取得とルーティングを用意する */
 export function App() {
+	const [queryClient] = useState(createQueryClient);
+	const [router] = useState(createRouter);
 	return (
-		<main className="min-h-dvh bg-background p-4 text-foreground">
-			<h1 className="font-bold text-xl">YouTube Live Recorder</h1>
-		</main>
+		<QueryClientProvider client={queryClient}>
+			<RouterProvider router={router} />
+		</QueryClientProvider>
 	);
 }

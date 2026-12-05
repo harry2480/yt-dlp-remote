@@ -5,6 +5,7 @@
 	"scripts": {
 		"dev": "pnpm --filter web dev",
 		"build": "pnpm -r --if-present build",
+		"start": "pnpm --filter server start",
 		"lint": "biome check .",
 		"lint:fix": "biome check --write .",
 		"typecheck": "pnpm -r --if-present typecheck",

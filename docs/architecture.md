@@ -31,21 +31,21 @@ Tailscale Serve (HTTPS終端)
 
 ## 2. 技術スタック
 
-| 分類              | 採用                                                                                 |
-| ----------------- | ------------------------------------------------------------------------------------ |
-| 言語 / ランタイム | TypeScript / Node.js LTS                                                             |
-| フロントエンド    | React + Vite、Tailwind CSS / shadcn/ui、Lucide、TanStack Query、React Hook Form、Zod |
-| バックエンド      | Hono（REST + SSE）                                                                   |
-| DB                | SQLite（better-sqlite3）、ORM・マイグレーションは Drizzle ORM、WALモード             |
-| 日時              | date-fns / @date-fns/tz（DB保存はUTC、表示はAsia/Tokyo）                             |
-| 録画              | yt-dlp、FFmpeg / FFprobe、Node.js `child_process.spawn`                              |
-| 常駐・電源        | macOS launchd（LaunchAgent）、caffeinate                                             |
-| 秘密情報          | macOS Keychain                                                                       |
-| ログ              | Pino（構造化ログ）                                                                   |
-| テスト            | Vitest（単体・結合）、Playwright（E2E）                                              |
-| Lint / Format     | Biome                                                                                |
-| パッケージ管理    | pnpm（workspace）                                                                    |
-| CI                | GitHub Actions                                                                       |
+| 分類              | 採用                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------- |
+| 言語 / ランタイム | TypeScript / Node.js LTS                                                                           |
+| フロントエンド    | React + Vite、React Router、Tailwind CSS / shadcn/ui、Lucide、TanStack Query、React Hook Form、Zod |
+| バックエンド      | Hono（REST + SSE）                                                                                 |
+| DB                | SQLite（better-sqlite3）、ORM・マイグレーションは Drizzle ORM、WALモード                           |
+| 日時              | date-fns / @date-fns/tz（DB保存はUTC、表示はAsia/Tokyo）                                           |
+| 録画              | yt-dlp、FFmpeg / FFprobe、Node.js `child_process.spawn`                                            |
+| 常駐・電源        | macOS launchd（LaunchAgent）、caffeinate                                                           |
+| 秘密情報          | macOS Keychain                                                                                     |
+| ログ              | Pino（構造化ログ）                                                                                 |
+| テスト            | Vitest（単体・結合）、Playwright（E2E）                                                            |
+| Lint / Format     | Biome                                                                                              |
+| パッケージ管理    | pnpm（workspace）                                                                                  |
+| CI                | GitHub Actions                                                                                     |
 
 Redis、Docker、Kubernetes、外部メッセージキュー、外部DB、Vercel、Supabase、Cloudflare Tunnel は使用しません（要件定義 §2.4・§3）。
 

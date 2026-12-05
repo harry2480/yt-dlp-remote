@@ -14,6 +14,7 @@ import { errorHandler } from './middleware/error-handler';
 import { originCheckMiddleware } from './middleware/origin-check';
 import { type RequestIdVariables, requestIdMiddleware } from './middleware/request-id';
 import { requireSessionMiddleware } from './middleware/require-session';
+import { spaStaticMiddleware } from './middleware/spa-static';
 import type { ReadOnlySettings } from './services/settings-service';
 import type { StorageMonitor } from './storage/storage-monitor';
 import type { DependencyChecker } from './system/dependencies';
@@ -41,6 +42,8 @@ type AppDeps = {
 	/** アプリのバージョンとプロセスの起動時刻（GET /system） */
 	appVersion?: string;
 	startedAt?: Date;
+	/** Web UI のビルド結果（apps/web/dist）。省略すると静的ファイルを配信しない */
+	webRoot?: string;
 };
 
 /** セッションなしで使える API（§15.2）。これ以外の API はすべてセッションが必要 */
@@ -117,5 +120,7 @@ export function createApp(deps: AppDeps) {
 			heartbeatIntervalMs: deps.sseHeartbeatIntervalMs,
 		}),
 	);
+	// API に一致しなかった GET を、Web UI の静的ファイルと SPA のルーティングで扱う（§2.2）
+	if (deps.webRoot) app.use('*', spaStaticMiddleware({ root: deps.webRoot }));
 	return app;
 }

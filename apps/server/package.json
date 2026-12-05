@@ -3,6 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"start": "tsx src/main.ts",
 		"typecheck": "tsc --noEmit",
 		"test:unit": "vitest run --project unit",
 		"test:integration": "vitest run --project integration",
@@ -11,6 +12,7 @@
 	},
 	"dependencies": {
 		"@app/shared": "workspace:*",
+		"@hono/node-server": "^2.1.11",
 		"@node-rs/argon2": "^2.2.2",
 		"better-sqlite3": "^13.2.0",
 		"drizzle-orm": "^0.45.4",

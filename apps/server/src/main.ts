@@ -1,9 +1,183 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { API_BASE_PATH } from '@app/shared';
+import { serve } from '@hono/node-server';
+import { createApp } from './app';
+import { resolveServerConfig } from './config/server-config';
+import { openDatabase, runMigrations } from './database/client';
+import { createEventBus } from './events/event-bus';
+import { storageWarningEvent } from './events/storage-events';
+import { categoryLogger, createLogger } from './logging/logger';
+import { createSpawnRecordingEngine } from './recording/engine';
+import { createScheduler } from './scheduler/scheduler';
+import { readSettings } from './services/settings-service';
+import { ensureStorageLayout } from './storage/layout';
+import { createStorageMonitor } from './storage/storage-monitor';
+import { createDependencyChecker } from './system/dependencies';
+import { createRecordingWorker, type RecordingWorker } from './workers/recording-worker';
 
 /**
- * サーバーの起動情報。
- * HTTP サーバー・録画ワーカーの起動と SIGTERM での停止は、Web UI の配信（#42）とあわせて追加する。
+ * サーバーの起動（要件定義 §2.2、§17）。
+ * DB・録画ワーカー・スケジューラー・容量監視・HTTP サーバーを組み立て、SIGTERM / SIGINT で順に止める。
+ * 設定（§19）は起動時に DB から読む。画面で変えた設定は再起動後に反映される。
  */
+
+/** 録画エンジンに渡す、見つからなかった yt-dlp の代わりの値（起動に失敗して録画が failed になる） */
+const MISSING_YTDLP = '/nonexistent/yt-dlp';
+
+const APP_VERSION = '0.1.0';
+
 export function describeServer(): { apiBasePath: string } {
 	return { apiBasePath: API_BASE_PATH };
+}
+
+export async function startServer(env: NodeJS.ProcessEnv = process.env) {
+	const config = resolveServerConfig(env);
+	const logger = createLogger();
+	const appLogger = categoryLogger(logger, 'app');
+
+	mkdirSync(path.dirname(config.paths.databaseFile), { recursive: true, mode: 0o700 });
+	const database = openDatabase(config.paths.databaseFile);
+	runMigrations(database);
+	const { db } = database;
+	ensureStorageLayout(config.storageRoot);
+
+	const readOnlySettings = { server_host: config.host, server_port: config.port };
+	const settings = readSettings({
+		db,
+		readOnly: readOnlySettings,
+		onInvalid: (key) =>
+			appLogger.warn(
+				{ key, errorCode: 'INVALID_SETTING' },
+				'保存された設定値が正しくないため既定値を使います',
+			),
+	});
+
+	const eventBus = createEventBus({
+		onListenerError: (error) =>
+			appLogger.warn(
+				{ err: error, errorCode: 'EVENT_LISTENER_FAILED' },
+				'イベントの配信に失敗しました',
+			),
+	});
+
+	let worker: RecordingWorker | undefined;
+	const storage = createStorageMonitor({
+		root: config.storageRoot,
+		minimumFreeBytes: settings.minimum_free_disk,
+		intervalMs: settings.storage_check_interval * 1_000,
+		activeRecordingIds: () => worker?.activeRecordingIds() ?? [],
+		onChange: (status) => {
+			if (!status.ok) eventBus.publish(storageWarningEvent(status));
+		},
+		onError: (error) =>
+			categoryLogger(logger, 'recording').error(
+				{ err: error, errorCode: 'STORAGE_CHECK_FAILED' },
+				'保存先の空き容量を確かめられませんでした',
+			),
+	});
+
+	const ytDlp = config.executables['yt-dlp'];
+	if (!ytDlp) {
+		appLogger.error(
+			{ errorCode: 'YTDLP_NOT_FOUND' },
+			'yt-dlp が見つかりません。YTLR_YTDLP_PATH で絶対パスを指定してください',
+		);
+	}
+	const missedGraceMs = settings.missed_schedule_grace * 1_000;
+	worker = createRecordingWorker({
+		db,
+		engine: createSpawnRecordingEngine({ executablePath: ytDlp ?? MISSING_YTDLP }),
+		logger,
+		storageRoot: config.storageRoot,
+		pollIntervalMs: settings.scheduler_interval * 1_000,
+		maxConcurrent: settings.max_concurrent_recordings,
+		missedGraceMs,
+		maxRecordingDurationMs: settings.max_recording_duration * 1_000,
+		retryPolicy: {
+			maxAttempts: settings.retry_max_attempts,
+			initialDelayMs: settings.retry_initial_delay * 1_000,
+			maxDelayMs: settings.retry_max_delay * 1_000,
+		},
+		gracefulStopTimeoutMs: settings.graceful_stop_timeout * 1_000,
+		storage,
+		publish: eventBus.publish,
+		progressIntervalMs: settings.progress_update_interval * 1_000,
+	});
+	const recordingWorker = worker;
+	const scheduler = createScheduler({
+		db,
+		logger,
+		intervalMs: settings.scheduler_interval * 1_000,
+		missedGraceMs,
+		onDispatched: () => recordingWorker.tick(),
+		publish: eventBus.publish,
+	});
+
+	const app = createApp({
+		db,
+		logger,
+		onRecordingQueued: () => recordingWorker.tick(),
+		onRecordingStopRequested: (id) => void recordingWorker.requestStop(id),
+		allowedOrigins: config.allowedOrigins,
+		eventBus,
+		sseHeartbeatIntervalMs: settings.sse_heartbeat_interval * 1_000,
+		storage,
+		storageRoot: config.storageRoot,
+		dependencies: createDependencyChecker({ paths: config.executables }),
+		readOnlySettings,
+		appVersion: APP_VERSION,
+		startedAt: new Date(),
+		webRoot: config.webRoot ?? undefined,
+	});
+	if (!config.webRoot) {
+		appLogger.warn('Web UI のビルド結果が見つからないため、API だけを提供します（pnpm build）');
+	}
+
+	storage.start();
+	recordingWorker.start();
+	scheduler.start();
+	const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) =>
+		appLogger.info({ host: config.host, port: info.port }, 'サーバーを起動しました'),
+	);
+
+	let stopping: Promise<void> | undefined;
+	function stop(signal: string): Promise<void> {
+		stopping ??= (async () => {
+			appLogger.info({ signal }, 'サーバーを停止します');
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			scheduler.stop();
+			storage.stop();
+			await recordingWorker.shutdown();
+			database.close();
+			appLogger.info('サーバーを停止しました');
+		})();
+		return stopping;
+	}
+	return { config, stop };
+}
+
+/** 直接実行されたときだけ起動する（テストからの import では起動しない） */
+function isEntryPoint(): boolean {
+	const entry = process.argv[1];
+	return entry !== undefined && import.meta.url === pathToFileURL(path.resolve(entry)).href;
+}
+
+if (isEntryPoint()) {
+	startServer()
+		.then(({ stop }) => {
+			for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+				process.once(signal, () => {
+					stop(signal).then(
+						() => process.exit(0),
+						() => process.exit(1),
+					);
+				});
+			}
+		})
+		.catch((error) => {
+			console.error('サーバーを起動できませんでした', error);
+			process.exit(1);
+		});
 }

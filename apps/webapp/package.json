@@ -20,7 +20,7 @@
 	"dependencies": {
 		"@ai-sdk/anthropic": "^3.0.58",
 		"@prisma/client": "^6",
-		"ai": "^6.0.116",
+		"ai": "^7.0.187",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2",
 		"lucide-react": "^0.474",

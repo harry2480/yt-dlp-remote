@@ -54,8 +54,12 @@ describe('requestIdMiddleware', () => {
 
 	it('不正な形式の X-Request-Id は使わない', async () => {
 		const { app } = createApp();
-		const res = await app.request('/ping', { headers: { [REQUEST_ID_HEADER]: 'bad id;{"x":1}' } });
-		expect(res.headers.get(REQUEST_ID_HEADER)).not.toContain('bad');
+		const invalid = 'bad id;{"x":1}';
+		const res = await app.request('/ping', { headers: { [REQUEST_ID_HEADER]: invalid } });
+		// 生成された ID（UUID）は 16 進数なので、"bad" のような部分文字列では判定しない
+		const requestId = res.headers.get(REQUEST_ID_HEADER);
+		expect(requestId).not.toBe(invalid);
+		expect(requestId).toMatch(/^[0-9a-f-]{36}$/);
 	});
 
 	it('Response を直接返すハンドラーでもリクエスト ID を付ける', async () => {

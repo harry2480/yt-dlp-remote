@@ -246,6 +246,13 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 
 `/metadata/resolve` は利用者が指定した任意URLを取得しません。動画IDを検証し、許可された形式のURLを再構築してから取得します（[security.md](security.md) §6）。
 
+- `POST /metadata/resolve`（`{ "url": "..." }`）：URL から動画 ID を取り出し、`{ videoId, url, metadata }` を返します。`url` は動画 ID から組み立て直した正規の URL です。
+  - 対応していない URL には `400`（`INVALID_YOUTUBE_URL`）を返し、外部へは問い合わせません。
+  - メタデータは、正規の URL を固定の oEmbed エンドポイント（`https://www.youtube.com/oembed`）に問い合わせて取得します。リダイレクトは追わず、5 秒で打ち切り、64 KB を超える応答は捨てます。
+  - `metadata` は `{ title, channelName, thumbnailUrl }` です。サムネイルの URL は応答の値を使わず、動画 ID から `https://i.ytimg.com/vi/<id>/hqdefault.jpg` を組み立てます。
+  - 取得できない場合（非公開・削除済み・通信の失敗）は `metadata: null` の `200` を返します。画面はメタデータの取得失敗だけを理由に登録を止めません（§12.4）。
+  - 取得できた結果は 10 分間（最大 200 件）サーバーのメモリで使い回します。
+
 ### 5.1 システム API の動作
 
 - `GET /health`：認証なしで応答します（監視・起動確認のため）。DB を読めれば `200` と `{ "status": "ok" }`、読めなければ `503` と `{ "status": "error" }` を返します。構成や内部の情報は含めません。

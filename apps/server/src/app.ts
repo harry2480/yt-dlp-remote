@@ -2,6 +2,7 @@ import { API_BASE_PATH } from '@app/shared';
 import { Hono } from 'hono';
 import { createAuthRoutes } from './api/auth';
 import { createEventRoutes } from './api/events';
+import { createMetadataRoutes } from './api/metadata';
 import { createRecordingRoutes } from './api/recordings';
 import { createScheduleRoutes } from './api/schedules';
 import { createSettingsRoutes } from './api/settings';
@@ -18,6 +19,7 @@ import { spaStaticMiddleware } from './middleware/spa-static';
 import type { ReadOnlySettings } from './services/settings-service';
 import type { StorageMonitor } from './storage/storage-monitor';
 import type { DependencyChecker } from './system/dependencies';
+import type { MetadataResolver } from './system/youtube-metadata';
 
 type AppDeps = {
 	db: AppDatabase;
@@ -44,6 +46,8 @@ type AppDeps = {
 	startedAt?: Date;
 	/** Web UI のビルド結果（apps/web/dist）。省略すると静的ファイルを配信しない */
 	webRoot?: string;
+	/** YouTube のメタデータの取得。無ければメタデータを返さない（URL の検証だけをする） */
+	metadata?: MetadataResolver;
 };
 
 /** セッションなしで使える API（§15.2）。これ以外の API はすべてセッションが必要 */
@@ -112,6 +116,7 @@ export function createApp(deps: AppDeps) {
 		`${API_BASE_PATH}/settings`,
 		createSettingsRoutes({ db: deps.db, readOnly: deps.readOnlySettings }),
 	);
+	app.route(`${API_BASE_PATH}/metadata`, createMetadataRoutes({ resolver: deps.metadata }));
 	app.route(
 		`${API_BASE_PATH}/events`,
 		createEventRoutes({

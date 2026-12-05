@@ -16,6 +16,7 @@ import { readSettings } from './services/settings-service';
 import { ensureStorageLayout } from './storage/layout';
 import { createStorageMonitor } from './storage/storage-monitor';
 import { createDependencyChecker } from './system/dependencies';
+import { createMetadataResolver } from './system/youtube-metadata';
 import { createRecordingWorker, type RecordingWorker } from './workers/recording-worker';
 
 /**
@@ -135,6 +136,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		appVersion: APP_VERSION,
 		startedAt: new Date(),
 		webRoot: config.webRoot ?? undefined,
+		metadata: createMetadataResolver(),
 	});
 	if (!config.webRoot) {
 		appLogger.warn('Web UI のビルド結果が見つからないため、API だけを提供します（pnpm build）');

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { resolveServerConfig } from '../config/server-config';
 import { backupDatabase, listBackups, parseBackupName, restoreDatabase } from '../database/backup';
 import { openDatabase } from '../database/client';
+import { serverLockHeld } from '../system/server-lock';
 
 /**
  * DB のバックアップ・一覧・復元（要件定義 §9.12）。Mac 上でのみ実行するローカルコマンド。
@@ -22,7 +23,8 @@ async function serverIsRunning(host: string, port: number): Promise<boolean> {
 		const res = await fetch(`http://${host}:${port}/api/v1/health`, {
 			signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
 		});
-		return res.status === 200 || res.status === 503;
+		// 何かが応答すれば、動いているとみなす
+		return res.status > 0;
 	} catch {
 		return false;
 	}
@@ -79,7 +81,11 @@ async function main(argv: string[]): Promise<number> {
 			process.stderr.write(`バックアップが見つかりません: ${backupFile}\n`);
 			return 1;
 		}
-		if (await serverIsRunning(config.host, config.port)) {
+		// 印（PID と開始時刻の照合）とヘルスチェックの両方で確かめる。応答が遅いだけのサーバーも見逃さない
+		if (
+			(await serverLockHeld(config.paths.runtimeDirectory)) ||
+			(await serverIsRunning(config.host, config.port))
+		) {
 			process.stderr.write(
 				'サーバーが動いています。サーバーを止めてから復元してください（docs/operations.md §7.2）。\n',
 			);
@@ -89,6 +95,11 @@ async function main(argv: string[]): Promise<number> {
 		process.stdout.write(`復元しました: ${result.restoredFrom}\n`);
 		if (result.safetyBackup) {
 			process.stdout.write(`復元前のデータベースのバックアップ: ${result.safetyBackup.file}\n`);
+		}
+		if (result.safetyBackupError) {
+			process.stdout.write(
+				`復元前のデータベースはバックアップできませんでした（${result.safetyBackupError}）。ファイルは退避してあります。\n`,
+			);
 		}
 		for (const file of result.movedAside) {
 			process.stdout.write(`復元前のファイルを退避しました: ${file}\n`);

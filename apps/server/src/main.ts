@@ -17,6 +17,7 @@ import { readSettings } from './services/settings-service';
 import { ensureStorageLayout } from './storage/layout';
 import { createStorageMonitor } from './storage/storage-monitor';
 import { createDependencyChecker } from './system/dependencies';
+import { acquireServerLock } from './system/server-lock';
 import { sleepActivity } from './system/sleep-activity';
 import { createSleepPreventer } from './system/sleep-prevention';
 import { createMetadataResolver } from './system/youtube-metadata';
@@ -42,6 +43,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	const logger = createLogger();
 	const appLogger = categoryLogger(logger, 'app');
 
+	// DB を開く前に印を残し、復元コマンドが動いているサーバーの DB を差し替えないようにする
+	const releaseLock = await acquireServerLock(config.paths.runtimeDirectory);
 	mkdirSync(path.dirname(config.paths.databaseFile), { recursive: true, mode: 0o700 });
 	const database = openDatabase(config.paths.databaseFile);
 	const preMigration = await runMigrationsWithBackup(database, config.paths.backupsDirectory);
@@ -192,6 +195,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		});
 	} catch (error) {
 		database.close();
+		releaseLock();
 		throw error;
 	}
 	server.on('error', (error) =>
@@ -221,6 +225,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			sleepPreventer.stop();
 			await Promise.all([closed, recordingWorker.shutdown(), backups.stop()]);
 			database.close();
+			releaseLock();
 			appLogger.info('サーバーを停止しました');
 		})();
 		return stopping;

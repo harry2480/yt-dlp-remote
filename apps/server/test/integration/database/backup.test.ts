@@ -119,6 +119,28 @@ describe('DB のバックアップと復元', () => {
 		expect(handle.sqlite.pragma('integrity_check', { simple: true })).toBe('ok');
 	});
 
+	it('いまの DB が壊れていても、退避して復元できる', async () => {
+		const backup = await backupDatabase(handle.sqlite, backups, { reason: 'manual' });
+		handle.close();
+		for (const suffix of ['-wal', '-shm']) rmSync(`${databaseFile}${suffix}`, { force: true });
+		writeFileSync(databaseFile, Buffer.alloc(8192, 0x41));
+
+		const result = await restoreDatabase({
+			databaseFile,
+			backupFile: backup.file,
+			backupsDirectory: backups,
+		});
+		expect(result.safetyBackup).toBeNull();
+		expect(result.safetyBackupError).not.toBeNull();
+		expect(() => verifyBackup(databaseFile)).not.toThrow();
+		// 壊れたファイルも消さずに残す
+		expect(readFileSync(result.movedAside[0] ?? '').equals(Buffer.alloc(8192, 0x41))).toBe(true);
+		// 一時ファイルを残さない
+		expect(readdirSync(path.dirname(databaseFile)).filter((name) => name.startsWith('.'))).toEqual(
+			[],
+		);
+	});
+
 	it('壊れたファイルや、このアプリの DB でないファイルからは復元しない', async () => {
 		const broken = path.join(dir, 'broken.sqlite');
 		writeFileSync(broken, 'not a database');
@@ -154,6 +176,20 @@ describe('DB のバックアップと復元', () => {
 		// すべてが期間を過ぎていても、最新の 1 件は残す
 		expect(pruneBackups(backups, 7, new Date(now.getTime() + 30 * DAY))).toHaveLength(1);
 		expect(listBackups(backups)).toHaveLength(1);
+	});
+
+	it('最新が手動のバックアップでも、最新の定期バックアップは残す（定期の間隔を崩さない）', async () => {
+		const now = new Date('2026-12-10T00:00:00Z');
+		await backupDatabase(handle.sqlite, backups, {
+			reason: 'scheduled',
+			now: new Date(now.getTime() - 3 * DAY),
+		});
+		await backupDatabase(handle.sqlite, backups, {
+			reason: 'manual',
+			now: new Date(now.getTime() - 2 * DAY),
+		});
+		expect(pruneBackups(backups, 1, now)).toEqual([]);
+		expect(listBackups(backups).map((backup) => backup.reason)).toEqual(['scheduled', 'manual']);
 	});
 
 	it('定期バックアップは間隔が過ぎたときだけ取り、古いものを消す', async () => {

@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import {
+	chmodSync,
+	existsSync,
+	linkSync,
+	mkdirSync,
+	readdirSync,
+	renameSync,
+	unlinkSync,
+} from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { type DatabaseHandle, hasPendingMigrations, runMigrations } from './client';
@@ -90,15 +98,19 @@ export async function backupDatabase(
 
 /**
  * 保存期間を過ぎたバックアップを消す。消したファイル名を返す。
- * このアプリが作った名前のファイルだけを対象にし、最新の 1 件は期間を過ぎても残す
+ * このアプリが作った名前のファイルだけを対象にする。全体の最新と、最新の定期バックアップは期間を過ぎても残す
+ * （定期バックアップの間隔は最新の定期バックアップから数えるため、それを消すと間隔が崩れる）
  */
 export function pruneBackups(directory: string, retentionDays: number, now = new Date()): string[] {
 	const backups = listBackups(directory);
-	const latest = backups.at(-1);
+	const keep = new Set([
+		backups.at(-1),
+		backups.filter((backup) => backup.reason === 'scheduled').at(-1),
+	]);
 	const cutoff = now.getTime() - retentionDays * 24 * 60 * 60 * 1_000;
 	const removed: string[] = [];
 	for (const backup of backups) {
-		if (backup === latest || backup.createdAt.getTime() >= cutoff) continue;
+		if (keep.has(backup) || backup.createdAt.getTime() >= cutoff) continue;
 		unlinkSync(backup.file);
 		removed.push(backup.name);
 	}
@@ -123,52 +135,75 @@ export function verifyBackup(file: string): void {
 
 /**
  * バックアップから DB を復元する。サーバーを止めてから実行する。
- * いまの DB は消さずに、オンラインバックアップ（pre-restore）を取ったうえで横に退避する
+ * いまの DB は消さない。開ければオンラインバックアップ（pre-restore）を取り、ファイルも横に退避する。
+ * いまの DB が壊れていてバックアップを取れなくても、退避して復元を続ける（復元が一番必要なのはそのときのため）
  */
 export async function restoreDatabase(options: {
 	databaseFile: string;
 	backupFile: string;
 	backupsDirectory: string;
 	now?: Date;
-}): Promise<{ restoredFrom: string; safetyBackup: BackupFile | null; movedAside: string[] }> {
+}): Promise<{
+	restoredFrom: string;
+	safetyBackup: BackupFile | null;
+	/** いまの DB のバックアップを取れなかった理由 */
+	safetyBackupError: string | null;
+	movedAside: string[];
+}> {
 	const now = options.now ?? new Date();
 	verifyBackup(options.backupFile);
 
 	let safetyBackup: BackupFile | null = null;
+	let safetyBackupError: string | null = null;
 	if (existsSync(options.databaseFile)) {
-		const current = new Database(options.databaseFile, { fileMustExist: true });
 		try {
-			safetyBackup = await backupDatabase(current, options.backupsDirectory, {
-				reason: 'pre-restore',
-				now,
-			});
-		} finally {
-			current.close();
+			const current = new Database(options.databaseFile, { fileMustExist: true });
+			try {
+				safetyBackup = await backupDatabase(current, options.backupsDirectory, {
+					reason: 'pre-restore',
+					now,
+				});
+			} finally {
+				current.close();
+			}
+		} catch (error) {
+			safetyBackupError = error instanceof Error ? error.message : String(error);
 		}
 	}
 
-	// 復元する内容を DB と同じディレクトリの一時ファイルに書き出してから入れ替える（途中で止まっても元の DB は残る）
+	// 復元する内容を DB と同じディレクトリの一時ファイルに書き出してから入れ替える
 	const directory = path.dirname(options.databaseFile);
 	mkdirSync(directory, { recursive: true, mode: 0o700 });
 	const staged = path.join(directory, `.restore-${timestamp(now)}.sqlite`);
-	const source = new Database(options.backupFile, { readonly: true, fileMustExist: true });
 	try {
-		await source.backup(staged);
-	} finally {
-		source.close();
+		const source = new Database(options.backupFile, { readonly: true, fileMustExist: true });
+		try {
+			await source.backup(staged);
+		} finally {
+			source.close();
+		}
+		chmodSync(staged, 0o600);
+	} catch (error) {
+		if (existsSync(staged)) unlinkSync(staged);
+		throw error;
 	}
-	chmodSync(staged, 0o600);
 
+	// 本体はハードリンクで退避先を作ってから、復元する内容で原子的に置き換える。
+	// どの時点で止まっても DB ファイルが無くなる（空の DB で起動してしまう）ことはない
+	const aside = (suffix: string) => `${options.databaseFile}.replaced-${timestamp(now)}${suffix}`;
 	const movedAside: string[] = [];
-	for (const suffix of ['', '-wal', '-shm']) {
+	if (existsSync(options.databaseFile)) {
+		linkSync(options.databaseFile, aside(''));
+		movedAside.push(aside(''));
+	}
+	for (const suffix of ['-wal', '-shm']) {
 		const file = `${options.databaseFile}${suffix}`;
 		if (!existsSync(file)) continue;
-		const aside = `${options.databaseFile}.replaced-${timestamp(now)}${suffix}`;
-		renameSync(file, aside);
-		movedAside.push(aside);
+		renameSync(file, aside(suffix));
+		movedAside.push(aside(suffix));
 	}
 	renameSync(staged, options.databaseFile);
-	return { restoredFrom: options.backupFile, safetyBackup, movedAside };
+	return { restoredFrom: options.backupFile, safetyBackup, safetyBackupError, movedAside };
 }
 
 /**

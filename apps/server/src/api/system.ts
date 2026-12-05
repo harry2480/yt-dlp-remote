@@ -1,5 +1,5 @@
 import { ACTIVE_RECORDING_STATUSES } from '@app/shared';
-import { count, inArray } from 'drizzle-orm';
+import { count, inArray, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { AppDatabase } from '../database/client';
 import { recordings } from '../database/schema';
@@ -94,7 +94,8 @@ export function createHealthRoutes(deps: { db: AppDatabase }) {
 	const app = new Hono();
 	app.get('/', (c) => {
 		try {
-			deps.db.select({ value: count() }).from(recordings).get();
+			// 認証なしで呼ばれるため、テーブルを走査しない軽い問い合わせで DB を確かめる
+			deps.db.get(sql`select 1`);
 		} catch {
 			return c.json({ status: 'error' }, 503);
 		}

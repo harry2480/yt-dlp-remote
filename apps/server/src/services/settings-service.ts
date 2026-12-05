@@ -6,12 +6,13 @@ import {
 	type Settings,
 	type UpdateSettingsRequest,
 } from '@app/shared';
+import { eq } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { events, settings } from '../database/schema';
 
 /**
  * システム設定の読み書き（要件定義 §19、§9.5）。
- * DB には既定値から変えた項目だけを JSON で保存する。変更できない設定（server_host など）は
+ * DB には既定値と違う項目だけを JSON で保存する（既定値に戻した項目は行を消す）。変更できない設定（server_host など）は
  * DB に保存せず、起動時の実際の値を返す。
  */
 
@@ -83,7 +84,12 @@ export function updateSettings(
 	if (changed.length === 0) return { ok: true, changed };
 	deps.db.transaction((tx) => {
 		for (const key of changed) {
-			const value = JSON.stringify(patch[key as EditableKey]);
+			const next = patch[key as EditableKey];
+			if (next === DEFAULT_SETTINGS[key as EditableKey]) {
+				tx.delete(settings).where(eq(settings.key, key)).run();
+				continue;
+			}
+			const value = JSON.stringify(next);
 			tx.insert(settings)
 				.values({ key, value, updatedAt: now })
 				.onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now } })

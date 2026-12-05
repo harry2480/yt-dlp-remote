@@ -23,19 +23,31 @@ function seconds(min: number, max: number) {
 	return z.number().int().min(min).max(max);
 }
 
-/** IANA のタイムゾーン名か */
-function isTimeZone(value: string): boolean {
+/** IANA のタイムゾーン名を正規の表記（例: asia/tokyo → Asia/Tokyo）にする。名前でなければ null */
+function canonicalTimeZone(value: string): string | null {
+	// +09:00 のようなオフセット表記は、夏時間などを扱えないため受け付けない
+	if (!/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/.test(value)) return null;
 	try {
-		new Intl.DateTimeFormat('en-US', { timeZone: value });
-		return true;
+		return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
 /** Web UI（API）から変更できる設定 */
 const editableSettingsShape = {
-	timezone: z.string().min(1).max(64).refine(isTimeZone, 'タイムゾーン名が正しくありません'),
+	timezone: z
+		.string()
+		.min(1)
+		.max(64)
+		.transform((value, ctx) => {
+			const canonical = canonicalTimeZone(value);
+			if (canonical === null) {
+				ctx.addIssue({ code: 'custom', message: 'タイムゾーン名が正しくありません' });
+				return z.NEVER;
+			}
+			return canonical;
+		}),
 	default_quality: z.enum(RECORDING_QUALITIES),
 	default_live_from_start: z.boolean(),
 	default_wait_for_live: z.boolean(),

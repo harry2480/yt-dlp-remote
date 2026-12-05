@@ -62,7 +62,8 @@ const STDERR_TAIL_LIMIT = 4_000;
  */
 const INHERITED_ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ'] as const;
 
-function inheritedEnv(): Record<string, string> {
+/** 子プロセスへ引き継ぐ環境変数（許可リスト）。秘密情報を含みうる変数は渡さない */
+export function inheritedEnv(): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const key of INHERITED_ENV_KEYS) {
 		const value = process.env[key];

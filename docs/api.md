@@ -259,9 +259,10 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 
 - `GET /settings`：`{ settings, readOnly }` を返します。`settings` は §19 の設定名をそのままキーにします。単位は、時間が秒、`log_retention`・`db_backup_retention`・`session_expiration` が日、`db_backup_interval` が時間、`minimum_free_disk` がバイトです。
 - `PATCH /settings`：変更する項目だけを送ります。保存後の `{ settings, readOnly }` を返します。
+  - `timezone` は IANA のタイムゾーン名を正規の表記（例: `Asia/Tokyo`）にして保存します。`+09:00` のようなオフセット表記は受け付けません。
   - `server_host`・`server_port` は変更できません。`400`（`SETTING_NOT_EDITABLE`、`details.keys`）を返します（§19）。保存先の許可ルートは設定項目に含めず、API から変更できません（§15.7）。
   - 未知の項目、範囲外の値、`retry_max_delay` が `retry_initial_delay` より短くなる変更には `400`（`VALIDATION_ERROR`）を返します。
-  - DB には既定値から変えた項目だけを保存し、変更した項目名を `settings.updated` イベントに残します。保存値が壊れていれば既定値を使います。
+  - DB には既定値と違う項目だけを保存し（既定値に戻した項目は消します）、変更した項目名を `settings.updated` イベントに残します。保存値が壊れていれば既定値を使います。
   - 変更した設定を動いている録画ワーカーなどへ反映するのは、起動処理の配線（#42）で行います。
 
 ## 6. SSE

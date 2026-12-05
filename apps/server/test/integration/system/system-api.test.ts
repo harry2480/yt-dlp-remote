@@ -200,6 +200,21 @@ describe('システム・設定 API', () => {
 			);
 		});
 
+		it('既定値に戻した項目は保存せず、タイムゾーン名は正規の表記にする', async () => {
+			const app = setup();
+			await request(app, 'PATCH', '/api/v1/settings', { retry_max_attempts: 5 });
+			expect(t.db.select().from(settings).all()).toHaveLength(1);
+			await request(app, 'PATCH', '/api/v1/settings', { retry_max_attempts: 3 });
+			expect(t.db.select().from(settings).all()).toHaveLength(0);
+			const res = await request(app, 'PATCH', '/api/v1/settings', { timezone: 'asia/tokyo' });
+			expect(res.status).toBe(200);
+			expect(t.db.select().from(settings).all()).toHaveLength(0);
+			const utc = await request(app, 'PATCH', '/api/v1/settings', { timezone: 'UTC' });
+			expect((utc.body as SettingsResponse).settings.timezone).toBe('UTC');
+			const offset = await request(app, 'PATCH', '/api/v1/settings', { timezone: '+09:00' });
+			expect(offset.status).toBe(400);
+		});
+
 		it('server_host などのネットワーク設定は変更できない', async () => {
 			const app = setup();
 			for (const body of [{ server_host: '0.0.0.0' }, { server_port: 80, timezone: 'UTC' }]) {

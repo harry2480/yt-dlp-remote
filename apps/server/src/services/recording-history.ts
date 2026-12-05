@@ -207,6 +207,19 @@ function refreshAvailability(deps: ServiceDeps, file: FileRow): FileRow {
 	return { ...file, availabilityStatus: next, updatedAt: now };
 }
 
+/**
+ * 保存先ルートが見えているか。外付けの保存先がマウントされていない間は、
+ * ファイルが全部見つからないように見えるため、状態を変えない
+ */
+function storageReachable(storageRoot: string | undefined): boolean {
+	if (!storageRoot) return false;
+	try {
+		return lstatSync(storageRoot, { throwIfNoEntry: false })?.isDirectory() ?? false;
+	} catch {
+		return false;
+	}
+}
+
 /** 録画詳細。ファイルの一覧を含む。終わった録画はファイルが実際にあるかを確かめる */
 export function getRecordingDetail(
 	deps: ServiceDeps & { storageRoot?: string },
@@ -225,7 +238,9 @@ export function getRecordingDetail(
 		.orderBy(asc(recordingFiles.createdAt), asc(recordingFiles.id))
 		.all()
 		.map((file) =>
-			isTerminalStatus(row.recording.status) ? refreshAvailability(deps, file) : file,
+			isTerminalStatus(row.recording.status) && storageReachable(deps.storageRoot)
+				? refreshAvailability(deps, file)
+				: file,
 		);
 	return {
 		...toRecordingResponse(row.recording, row.size),

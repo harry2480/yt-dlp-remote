@@ -334,6 +334,15 @@ describe('録画の一覧・再実行・削除 API', () => {
 			expect(back.body.files[0]?.availabilityStatus).toBe('available');
 		});
 
+		it('保存先が見えない（未マウントなど）間は missing にしない', async () => {
+			const app = setup({ storageRoot: path.join(root, 'unmounted') });
+			const id = insertRecording(1);
+			const file = insertFile(id, { name: 'away.mp4' });
+			renameSync(file.filePath, `${file.filePath}.bak`);
+			const res = await get<RecordingDetailResponse>(app, `/api/v1/recordings/${id}`);
+			expect(res.body.files[0]?.availabilityStatus).toBe('available');
+		});
+
 		it('録画中の録画のファイルは確かめない', async () => {
 			const app = setup();
 			const id = insertRecording(1, { status: 'recording' });

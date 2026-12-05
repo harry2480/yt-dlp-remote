@@ -79,7 +79,12 @@ function FileRow({
 		mutationFn: () => apiSend('DELETE', `/recordings/${recording.id}/files/${file.id}`),
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: RECORDINGS_KEY }),
 	});
-	const deletable = file.availabilityStatus !== 'deleted' && !ACTIVE.has(recording.status);
+	// サーバーが削除を受け付けるのは保存先の recordings/・partial/ のファイルだけ
+	const deletable =
+		file.availabilityStatus !== 'deleted' &&
+		!ACTIVE.has(recording.status) &&
+		(file.directory === 'recordings' || file.directory === 'partial');
+	const missing = file.availabilityStatus === 'missing';
 	return (
 		<li className="space-y-1 p-3 text-sm">
 			<div className="flex items-start justify-between gap-2">
@@ -120,7 +125,7 @@ function FileRow({
 					}}
 					className="rounded-md border border-destructive/40 px-3 py-1.5 text-destructive text-xs disabled:opacity-50"
 				>
-					ファイルを削除
+					{missing ? '記録を削除済みにする' : 'ファイルを削除'}
 				</button>
 			)}
 			{remove.isError && (
@@ -281,7 +286,9 @@ export function RecordingDetailPage() {
 						type="button"
 						disabled={action.isPending}
 						onClick={() => {
-							if (window.confirm('録画を停止しますか？')) action.mutate('stop');
+							if (!window.confirm('録画を停止しますか？')) return;
+							removeHistory.reset();
+							action.mutate('stop');
 						}}
 						className="rounded-md border border-destructive/40 px-3 py-2 text-destructive text-sm disabled:opacity-50"
 					>
@@ -292,7 +299,10 @@ export function RecordingDetailPage() {
 					<button
 						type="button"
 						disabled={action.isPending}
-						onClick={() => action.mutate('retry')}
+						onClick={() => {
+							removeHistory.reset();
+							action.mutate('retry');
+						}}
 						className="rounded-md border px-3 py-2 text-sm disabled:opacity-50"
 					>
 						再試行
@@ -304,7 +314,9 @@ export function RecordingDetailPage() {
 						disabled={removeHistory.isPending || remainingFiles.length > 0}
 						title={remainingFiles.length > 0 ? '先にファイルを削除してください' : undefined}
 						onClick={() => {
-							if (window.confirm('この録画の履歴を削除しますか？')) removeHistory.mutate();
+							if (!window.confirm('この録画の履歴を削除しますか？')) return;
+							action.reset();
+							removeHistory.mutate();
 						}}
 						className="rounded-md border border-destructive/40 px-3 py-2 text-destructive text-sm disabled:opacity-50"
 					>

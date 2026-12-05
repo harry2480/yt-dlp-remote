@@ -1,6 +1,6 @@
 import type { RecordingListResponse, RecordingResponse } from '@app/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
 import { RECORDINGS_KEY } from '@/features/events/event-effects';
@@ -119,6 +119,12 @@ export function HistoryPage() {
 
 	const total = list.data?.total ?? 0;
 	const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+	// 件数が減って今のページが無くなったら、最後のページへ戻す
+	useEffect(() => {
+		if (list.data && filter.page >= pages) {
+			setFilter((previous) => ({ ...previous, page: pages - 1 }));
+		}
+	}, [list.data, filter.page, pages]);
 
 	return (
 		<section>

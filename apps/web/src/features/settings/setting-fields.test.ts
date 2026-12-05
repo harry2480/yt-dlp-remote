@@ -9,6 +9,7 @@ import {
 
 const waitField = numberField('max_live_wait', '最大待機時間', '分', UNIT.MINUTE);
 const diskField = numberField('minimum_free_disk', '最低空き容量', 'GB', UNIT.GB);
+const hoursField = numberField('max_recording_duration', '最大録画時間', '時間', UNIT.HOUR);
 const countField = numberField('max_concurrent_recordings', '同時録画数', '件');
 
 describe('formatSettingNumber', () => {
@@ -50,6 +51,14 @@ describe('commitSettingNumber', () => {
 			message: '最大待機時間は 0〜1440 分の範囲で入力してください。',
 		});
 		expect(commitSettingNumber(countField, '0', 3).kind).toBe('invalid');
+		// 下限 60 秒（約 0.0167 時間）は、入力して通る 0.02 と示す
+		expect(commitSettingNumber(hoursField, '0.01', 86400)).toEqual({
+			kind: 'invalid',
+			message: '最大録画時間は 0.02〜24 時間の範囲で入力してください。',
+		});
+		// 0 でない入力が丸めで 0 秒にならない
+		expect(commitSettingNumber(waitField, '0.001', 7200).kind).toBe('invalid');
+		expect(commitSettingNumber(waitField, '0', 7200)).toEqual({ kind: 'change', value: 0 });
 		expect(commitSettingNumber(countField, '1.5', 3)).toEqual({
 			kind: 'invalid',
 			message: '同時録画数は整数で入力してください。',

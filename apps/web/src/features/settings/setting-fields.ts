@@ -73,12 +73,16 @@ export function commitSettingNumber(
 		return { kind: 'invalid', message: `${field.label}は整数で入力してください。` };
 	}
 	const value = Math.round(display * field.scale);
+	if (value === 0 && display !== 0) {
+		return { kind: 'invalid', message: `${field.label}が小さすぎます。` };
+	}
 	if (value === stored) return { kind: 'unchanged' };
 	if (!editableSettingSchemas[field.key].safeParse(value).success) {
 		const { min, max } = settingRange(field);
 		return {
 			kind: 'invalid',
-			message: `${field.label}は ${formatSettingNumber(min, 1)}〜${formatSettingNumber(max, 1)} ${field.unit}の範囲で入力してください。`,
+			// 小数 2 桁に丸めても範囲の内側に収まるよう、下限は切り上げ・上限は切り捨てる
+			message: `${field.label}は ${Math.ceil(min * 100) / 100}〜${Math.floor(max * 100) / 100} ${field.unit}の範囲で入力してください。`,
 		};
 	}
 	return { kind: 'change', value };

@@ -20,7 +20,7 @@ import {
 	settingRange,
 	UNIT,
 } from './setting-fields';
-import { useUpdateSetting } from './use-update-setting';
+import { usePendingSettings, useUpdateSetting } from './use-update-setting';
 
 type Save = (patch: UpdateSettingsRequest, label: string) => void;
 
@@ -266,25 +266,26 @@ function DependencyInfo() {
 	);
 }
 
-function SettingsForm({ settings }: { settings: Settings }) {
-	const mutation = useUpdateSetting();
-	const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-
-	const save: Save = (patch, label) => {
-		setMessage(null);
-		mutation.mutate(patch, {
-			onSuccess: () => setMessage({ text: `「${label}」を保存しました。`, error: false }),
-			onError: (error) => setMessage({ text: saveErrorMessage(error, label), error: true }),
-		});
-	};
-	const onInvalid = (text: string) => setMessage({ text, error: true });
+function SettingsForm({ saved }: { saved: Settings }) {
+	// 失敗は、続く別の変更の成功で消さないよう、閉じるまで残す
+	const [errors, setErrors] = useState<string[]>([]);
+	const [status, setStatus] = useState<string | null>(null);
+	const addError = (text: string) => setErrors((previous) => [...previous, text]);
+	const save = useUpdateSetting({
+		onSaved: (label) => setStatus(`「${label}」を保存しました。`),
+		onFailed: (error, label) => {
+			setStatus(null);
+			addError(saveErrorMessage(error, label));
+		},
+	});
+	const settings = usePendingSettings(saved);
 	const number = (field: NumberField) => (
 		<NumberSetting
 			key={field.key}
 			field={field}
 			settings={settings}
 			save={save}
-			onInvalid={onInvalid}
+			onInvalid={addError}
 		/>
 	);
 
@@ -293,16 +294,27 @@ function SettingsForm({ settings }: { settings: Settings }) {
 			<Note>
 				録画の既定値は次の録画の入力から使われます。それ以外の項目は、サーバーの再起動後に反映されます。
 			</Note>
-			<div aria-live="polite" className="min-h-5">
-				{message && (
-					<p
-						role={message.error ? 'alert' : 'status'}
-						className={`text-sm ${message.error ? 'text-destructive' : 'text-muted-foreground'}`}
-					>
-						{message.text}
+			<div role="alert" className="space-y-1">
+				{errors.map((text, index) => (
+					// 同じ文が並ぶことがあるため、表示順を key に含める
+					// biome-ignore lint/suspicious/noArrayIndexKey: 追加するだけで並び替えない
+					<p key={`${index}-${text}`} className="text-destructive text-sm">
+						{text}
 					</p>
+				))}
+				{errors.length > 0 && (
+					<button
+						type="button"
+						onClick={() => setErrors([])}
+						className="text-muted-foreground text-xs underline"
+					>
+						メッセージを閉じる
+					</button>
 				)}
 			</div>
+			<p role="status" className="min-h-5 text-muted-foreground text-sm">
+				{status}
+			</p>
 
 			<Card title="録画の既定値">
 				<SelectSetting
@@ -462,16 +474,17 @@ export function SettingsPage() {
 	return (
 		<section>
 			<PageHeader title="設定" />
-			{settings.isPending ? (
-				<p className="text-muted-foreground text-sm" role="status">
-					読み込み中…
-				</p>
+			{settings.data ? (
+				// 取り直しに失敗しても、読み込めている設定は表示し続ける
+				<SettingsForm saved={settings.data.settings} />
 			) : settings.isError ? (
 				<p role="alert" className="text-destructive text-sm">
 					設定を読み込めませんでした。接続を確かめてから、もう一度開いてください。
 				</p>
 			) : (
-				<SettingsForm settings={settings.data.settings} />
+				<p className="text-muted-foreground text-sm" role="status">
+					読み込み中…
+				</p>
 			)}
 			{/* スマートフォンではサイドバーが無いため、設定画面からログアウトする */}
 			<LogoutButton className="mt-6 md:hidden" />

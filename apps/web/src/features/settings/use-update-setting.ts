@@ -1,42 +1,44 @@
-import type { SettingsResponse, UpdateSettingsRequest } from '@app/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { Settings, SettingsResponse, UpdateSettingsRequest } from '@app/shared';
+import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { SETTINGS_KEY } from '@/features/dashboard/queries';
 import { apiSend } from '@/lib/api';
 
-type Context = { previous: SettingsResponse | undefined };
+const UPDATE_SETTING_KEY = ['settings', 'update'] as const;
+
+type SettingChange = { patch: UpdateSettingsRequest; label: string };
 
 /**
  * 設定を 1 項目ずつ PATCH /settings で変更する（api.md §5.2）。
- * 画面には先に新しい値を出し、失敗したら変えた項目だけを元の値に戻す
+ * 変更は順に 1 件ずつ送り（応答の順序が入れ替わらないように）、成功した応答で設定を置き換える。
+ * 送信中の値は usePendingSettings で画面に重ねるため、失敗した変更はそのまま消えて保存値に戻る
  */
-export function useUpdateSetting() {
+export function useUpdateSetting(handlers: {
+	onSaved: (label: string) => void;
+	onFailed: (error: Error, label: string) => void;
+}) {
 	const queryClient = useQueryClient();
-	return useMutation<SettingsResponse, Error, UpdateSettingsRequest, Context>({
-		mutationFn: (patch) => apiSend<SettingsResponse>('PATCH', '/settings', patch),
-		onMutate: async (patch) => {
-			await queryClient.cancelQueries({ queryKey: SETTINGS_KEY });
-			const previous = queryClient.getQueryData<SettingsResponse>(SETTINGS_KEY);
-			if (previous) {
-				queryClient.setQueryData<SettingsResponse>(SETTINGS_KEY, {
-					...previous,
-					settings: { ...previous.settings, ...patch },
-				});
-			}
-			return { previous };
-		},
-		onError: (_error, patch, context) => {
-			const previous = context?.previous;
-			if (!previous) return;
-			// 他の項目の変更（並行して成功したもの）を巻き戻さないよう、この変更の項目だけを戻す
-			const restored = Object.fromEntries(
-				Object.keys(patch).map((key) => [key, previous.settings[key as keyof typeof patch]]),
-			);
-			queryClient.setQueryData<SettingsResponse>(SETTINGS_KEY, (current) =>
-				current ? { ...current, settings: { ...current.settings, ...restored } } : current,
-			);
-		},
-		onSuccess: (data) => {
+	const mutation = useMutation<SettingsResponse, Error, SettingChange>({
+		mutationKey: UPDATE_SETTING_KEY,
+		scope: { id: 'settings' },
+		mutationFn: ({ patch }) => apiSend<SettingsResponse>('PATCH', '/settings', patch),
+		// mutate() に渡すコールバックは最後の呼び出しの分しか呼ばれないため、ここで変更ごとに知らせる
+		onSuccess: (data, { label }) => {
 			queryClient.setQueryData(SETTINGS_KEY, data);
+			handlers.onSaved(label);
 		},
+		onError: (error, { label }) => handlers.onFailed(error, label),
 	});
+	return (patch: UpdateSettingsRequest, label: string) => mutation.mutate({ patch, label });
+}
+
+/** 保存値に、送信中（送信待ちを含む）の変更を古い順に重ねた値 */
+export function usePendingSettings(saved: Settings): Settings {
+	const pending = useMutationState({
+		filters: { mutationKey: UPDATE_SETTING_KEY, status: 'pending' },
+		select: (mutation) => (mutation.state.variables as SettingChange | undefined)?.patch,
+	});
+	return pending.reduce<Settings>(
+		(settings, patch) => (patch ? { ...settings, ...patch } : settings),
+		saved,
+	);
 }

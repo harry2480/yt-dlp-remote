@@ -41,6 +41,7 @@ describe('FilePlayback', () => {
 		);
 		expect(html).toContain('再生');
 		expect(html).not.toContain('再生できません');
+		expect(html).toContain('href="/api/v1/recordings/r1/files/f1/download"');
 	});
 
 	it('再生できない形式は、ダウンロードか Mac 上での再生を案内する', () => {
@@ -54,6 +55,8 @@ describe('FilePlayback', () => {
 		expect(html).toContain('ブラウザで再生できません');
 		expect(html).toContain('Mac 上で再生');
 		expect(html).not.toContain('<button');
+		// 再生できない形式もダウンロードはできる
+		expect(html).toContain('href="/api/v1/recordings/r1/files/f1/download"');
 	});
 
 	it('録画中は何も出さない', () => {

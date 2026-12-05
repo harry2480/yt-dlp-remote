@@ -143,7 +143,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 | DELETE | `/recordings/:id/files/:fileId`          | ファイル削除（録画中のファイルは不可） |
 | GET    | `/recordings/:id/logs`                   | 録画ログ                               |
 | GET    | `/recordings/:id/files/:fileId/video`    | 動画再生（Range 対応）                 |
-| GET    | `/recordings/:id/files/:fileId/download` | 動画取得（P2）                         |
+| GET    | `/recordings/:id/files/:fileId/download` | 動画のダウンロード（Range 対応）       |
 
 録画履歴の削除と動画ファイルの削除は別のAPIです（§FR-011）。
 
@@ -202,6 +202,10 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
   - `Content-Disposition: inline`、`Cache-Control: private, no-cache` を付けます。
   - 終了した録画の、保存先ルートの `recordings/` か `partial/` にある動画（`fileType` が `video`）だけを返します。未終了の録画は `409`（`RECORDING_ACTIVE`）、部分ファイル（`.part`）・一時ディレクトリ・保存先の外・シンボリックリンクは `403`（`FILE_NOT_ACCESSIBLE`）、ブラウザで再生できない形式は `415`（`UNSUPPORTED_MEDIA`。画面ではダウンロードか Mac 上での再生を案内します）、削除済み・別の録画のファイルは `404`（`FILE_NOT_FOUND`）、ファイルがディスクに無ければ `404`（`FILE_MISSING`）を返します。
   - パスはリクエストで受け取らず、DB のファイルIDから引きます。検証の後にシンボリックリンクへ差し替えられても辿らないよう、`O_NOFOLLOW` で開きます（§15.7）。
+  - セッションでのみ使えます（API トークンでは使えません）。
+- `GET /recordings/:id/files/:fileId/download`：動画ファイルを `Content-Disposition: attachment` で返します（FR-013）。
+  - 対象と検証は `video` と同じです（終了した録画の、`recordings/`・`partial/` にある動画だけ。録画中・後処理中の録画は `409`、部分ファイル（`.part`）は `403`）。ブラウザで再生できない形式（mkv など）もダウンロードできます。
+  - Range Request に対応します（途中から再開できます）。`If-Range` が今のファイルの `Last-Modified` と違えば、範囲を無視して全体を `200` で返します（`video` も同じ）。ファイル名は `filename*`（UTF-8）で渡します。
   - セッションでのみ使えます（API トークンでは使えません）。
 - `DELETE /recordings/:id`：録画履歴を削除し、`204` を返します。動画ファイルは削除しません。
   - 削除していないファイルが残っている録画には `409`（`RECORDING_HAS_FILES`、`details.fileIds`）を返します。ファイルの行を消すと、そのファイルを API（ファイルID）から管理できなくなるためです。先にファイルを削除します。

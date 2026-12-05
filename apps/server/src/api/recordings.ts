@@ -399,7 +399,13 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		const file = result.file;
 		// 開いたファイルは、ストリームに渡すまでの間に例外が起きても必ず閉じる
 		try {
-			const range = parseRangeHeader(c.req.header('Range'), file.size);
+			// 再開のときの If-Range が今のファイルの更新日時と違えば、範囲を無視して全体を返す（RFC 9110 §13.1.5）
+			const ifRange = c.req.header('If-Range');
+			const rangeHeader =
+				ifRange === undefined || ifRange === file.modifiedAt.toUTCString()
+					? c.req.header('Range')
+					: undefined;
+			const range = parseRangeHeader(rangeHeader, file.size);
 			const headers = new Headers({
 				'Accept-Ranges': 'bytes',
 				'Content-Type': file.contentType,
@@ -440,6 +446,7 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 	}
 
 	app.get('/:id/files/:fileId/video', (c) => serveFile(c, 'play'));
+	app.get('/:id/files/:fileId/download', (c) => serveFile(c, 'download'));
 
 	return app;
 }

@@ -139,14 +139,26 @@ tailscale serve --bg 3000
 tailscale serve status
 ```
 
+- アプリも、セットアップの案内も、`tailscale serve` を自動では実行しません。利用者が自分で実行します。
+- 手順は `scripts/setup/tailscale-serve-guide.sh` でも表示できます（`YTLR_PORT` のポートで表示します。表示するだけで、コマンドは実行しません）。
+- サーバーは起動後に Tailscale の状態を確かめ、Serve が未設定ならアプリケーションログに上のコマンドを記録します。Funnel が有効なら警告を記録します。
+
 - コマンドの形式は、インストールしたmacOS版Tailscaleの配布形態とバージョンに合わせて確認します。App Store 版の CLI は `/Applications/Tailscale.app/Contents/MacOS/Tailscale` にあります（診断コマンドが探します）。
 - HTTPS証明書の利用に必要なTailnet設定（MagicDNS と HTTPS 証明書）も確認します。
 - Tailscale Funnelは使用しません。
 - Tailscaleのアクセス制御で、許可した端末・利用者のみに限定します。
 
+### 3.1 接続状態の確認
+
+- 診断コマンド（`scripts/doctor/doctor.sh`）：Tailscale の接続、Serve がこのサーバーのポートを公開しているか、Funnel が無効か を表示します。Tailnet 上の名前や IP アドレスは表示しません。
+- ログイン後の画面（ホームの「Tailscale」）：接続状態（接続中・接続していません・不明）、Serve と Funnel の状態、Serve が未設定のときは設定コマンドを表示します（API は `GET /api/v1/system` の `tailscale`。[api.md](api.md) §5.1）。
+- 認証の無いヘルスチェック（`/api/v1/health`）には Tailscale の状態を出しません。
+- tailscale の CLI が見つからない・失敗した場合は「不明」と表示し、サーバーは動き続けます。
+- 状態は `tailscale status --json` と `tailscale serve status --json` の出力から読みます。macOS 版の CLI でこの形式のとおりに出力されるかは確かめていません。【未検証】（#58）
+
 アクセスURLの例：`https://macbook-pro.example.ts.net`（実際のURLはTailnetの設定に依存します）。
 
-### 3.1 iPhone のホーム画面に追加する（PWA）【未検証】
+### 3.2 iPhone のホーム画面に追加する（PWA）【未検証】
 
 1. Safari でアクセス URL を開き、ログインする
 2. 共有メニューの「ホーム画面に追加」を選ぶ
@@ -270,4 +282,4 @@ Tailscale本体や、他のアプリケーションが利用している設定�
 
 未決事項：
 
-- Tailscale Serve のmacOS版での具体的なコマンド（#50・#19 で実機で検証する）
+- Tailscale Serve のmacOS版での具体的なコマンドと、CLI の出力形式（状態の読み取り）（#58 で実機で検証する）

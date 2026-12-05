@@ -20,6 +20,7 @@ import { spaStaticMiddleware } from './middleware/spa-static';
 import type { ReadOnlySettings } from './services/settings-service';
 import type { StorageMonitor } from './storage/storage-monitor';
 import type { DependencyChecker } from './system/dependencies';
+import type { TailscaleChecker } from './system/tailscale';
 import type { MetadataResolver } from './system/youtube-metadata';
 
 type AppDeps = {
@@ -40,6 +41,8 @@ type AppDeps = {
 	storageRoot?: string;
 	/** 依存ツール（yt-dlp・FFmpeg・FFprobe）の情報 */
 	dependencies?: DependencyChecker;
+	/** Tailscale の状態（ログイン後の /system だけに出す） */
+	tailscale?: TailscaleChecker;
 	/** 電源とスリープ防止の状態（GET /system、§16.3） */
 	powerStatus?: () => PowerStatusResponse;
 	/** 変更できない設定（server_host・server_port）の実際の値 */
@@ -123,6 +126,7 @@ export function createApp(deps: AppDeps) {
 			checkStorage: storage ? () => storage.current() : undefined,
 			dependencies: deps.dependencies,
 			powerStatus: deps.powerStatus,
+			tailscale: deps.tailscale,
 		}),
 	);
 	app.route(

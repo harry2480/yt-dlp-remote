@@ -17,6 +17,8 @@
 - Tailscale Serve経由でHTTPSを提供します。
 - Tailnet内で許可された利用者・端末だけがアクセスできるようにします。
 - Tailscaleのアクセス制御（ACL）を設定します。
+- Tailscale Funnel が有効になっていないことを、診断コマンド・ログイン後の画面・起動時のログで確かめられるようにします。アプリは Tailscale の設定を変更しません（`tailscale serve` も自動では実行しません）。
+- Tailscale の状態は認証の無い `/health` に出しません。Tailnet 上の名前はログイン後の `/system` に限って返し、診断結果とログには含めません。tailscale の CLI はシェルを介さず絶対パスで起動し、出力（IP アドレス・認証 URL など）はそのまま返しません。
 
 ### 2.2 アプリケーション認証（単一ユーザー）
 

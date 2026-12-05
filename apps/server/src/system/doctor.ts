@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,13 +5,14 @@ import { DEFAULT_SETTINGS, type Settings } from '@app/shared';
 import type { resolveServerConfig } from '../config/server-config';
 import { type DatabaseHandle, hasPendingMigrations } from '../database/client';
 import { maskString } from '../logging/mask';
-import { inheritedEnv } from '../recording/engine';
 import { readSettings } from '../services/settings-service';
 import { readVolumeStats, type VolumeStats } from '../storage/capacity';
 import { STORAGE_DIRECTORIES } from '../storage/layout';
 import type { DependencyChecker } from './dependencies';
+import { type CommandResult, runCommand } from './run-command';
 import { sleepActivity } from './sleep-activity';
 import { CAFFEINATE_PATH, type PowerSource, shouldPreventSleep } from './sleep-prevention';
+import { inspectTailscale } from './tailscale';
 
 /**
  * ローカル診断（要件定義 §23.4）。障害時に、どこが悪いかを一度で確かめる。
@@ -32,23 +32,8 @@ type CheckResult = {
 	hint?: string;
 };
 
-type CommandResult = { ok: boolean; stdout: string };
-
 /** LaunchAgent の識別子（docs/operations.md §1.1） */
 const LAUNCH_AGENT_LABEL = 'com.local.youtube-live-recorder';
-
-/** Tailscale の CLI の置き場所（App Store 版・Homebrew の Apple Silicon・Intel の順） */
-const TAILSCALE_PATHS = [
-	'/Applications/Tailscale.app/Contents/MacOS/Tailscale',
-	'/opt/homebrew/bin/tailscale',
-	'/usr/local/bin/tailscale',
-];
-
-/**
- * アプリ版の実行ファイルは、端末から起動されたと判断できないと GUI として起動して応答しない。
- * CLI として動かすための環境変数を渡す
- */
-const TAILSCALE_CLI_ENV = { TAILSCALE_BE_CLI: '1' };
 
 const LAUNCHCTL_PATH = '/bin/launchctl';
 const PS_PATH = '/bin/ps';
@@ -287,72 +272,70 @@ function checkDisk(deps: DoctorDeps, settings: Settings | null): CheckResult {
 	return { label, status: 'ok', detail: withMinimum };
 }
 
-/** `tailscale serve status --json` に、このサーバーのポートへ転送する設定があるか */
-export function serveTargetsPort(output: string, port: number): boolean {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(output);
-	} catch {
-		return false;
-	}
-	const targets = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-	const web = (parsed as { Web?: Record<string, { Handlers?: Record<string, unknown> }> }).Web;
-	for (const site of Object.values(web ?? {})) {
-		for (const handler of Object.values(site.Handlers ?? {})) {
-			const proxy = (handler as { Proxy?: unknown }).Proxy;
-			if (typeof proxy !== 'string') continue;
-			// 例: "http://127.0.0.1:3000"・"127.0.0.1:3000"・"3000"
-			const target = proxy.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-			if (targets.has(target) || target === String(port)) return true;
-		}
-	}
-	return false;
-}
-
+/**
+ * Tailscale の接続・Serve・Funnel（§15.1・§22.3）。状態だけを表示し、Tailnet 上の名前や IP アドレスは出さない。
+ * Serve の設定は案内するだけで、自動では実行しない
+ */
 async function checkTailscale(deps: DoctorDeps): Promise<CheckResult[]> {
-	const binary = TAILSCALE_PATHS.find((file) => deps.exists(file));
-	if (!binary) {
+	const label = 'Tailscale';
+	const status = await inspectTailscale({
+		port: deps.config.port,
+		exists: deps.exists,
+		run: deps.run,
+	});
+	if (!status.cliFound) {
 		return [
 			{
-				label: 'Tailscale',
+				label,
 				status: 'fail',
 				detail: '見つかりません',
-				hint: 'Tailscale をインストールしてログインしてください（docs/setup.md）',
+				hint: 'Tailscale をインストールしてログインしてください（docs/setup.md §3）',
 			},
 		];
 	}
-	const status = await deps.run(binary, ['status', '--json'], TAILSCALE_CLI_ENV);
-	let backendState: string | null = null;
-	try {
-		// 出力には IP アドレスや認証 URL も含まれるため、接続状態だけを取り出す
-		const value = (JSON.parse(status.stdout) as { BackendState?: unknown }).BackendState;
-		backendState = typeof value === 'string' && /^[A-Za-z]{1,32}$/.test(value) ? value : null;
-	} catch {
-		backendState = null;
-	}
-	if (backendState !== 'Running') {
+	if (status.state !== 'connected') {
 		return [
 			{
-				label: 'Tailscale',
+				label,
 				status: 'fail',
-				detail: backendState ? `接続していません（${backendState}）` : '状態を読めません',
+				detail:
+					status.state === 'disconnected'
+						? `接続していません（${status.backendState}）`
+						: '状態を読めません',
 				hint: 'Tailscale のアプリでログインし、接続してください',
 			},
 		];
 	}
-	const serve = await deps.run(binary, ['serve', 'status', '--json'], TAILSCALE_CLI_ENV);
 	const port = deps.config.port;
-	return [
-		{ label: 'Tailscale', status: 'ok', detail: '接続中' },
-		serve.ok && serveTargetsPort(serve.stdout, port)
+	const serve: CheckResult =
+		status.serve === 'configured'
 			? { label: 'Tailscale Serve', status: 'ok', detail: `ポート ${port} を公開しています` }
 			: {
 					label: 'Tailscale Serve',
 					status: 'warn',
-					detail: `ポート ${port} を公開する設定が見つかりません`,
-					hint: `iPhone から使うには tailscale serve --bg ${port} を実行してください（docs/setup.md）`,
-				},
-	];
+					detail:
+						status.serve === 'not_configured'
+							? `ポート ${port} を公開する設定が見つかりません`
+							: '設定を読めません',
+					hint: `iPhone から使うには ${status.serveCommand} を実行してください（自動では実行しません。docs/setup.md §3）`,
+				};
+	const funnel: CheckResult =
+		status.funnel === 'off'
+			? { label: 'Tailscale Funnel', status: 'ok', detail: '使っていません' }
+			: status.funnel === 'on'
+				? {
+						label: 'Tailscale Funnel',
+						status: 'fail',
+						detail: '有効です（インターネットに公開されています）',
+						hint: 'Funnel は使いません。tailscale funnel status で確かめ、無効にしてください（docs/setup.md §3）',
+					}
+				: {
+						label: 'Tailscale Funnel',
+						status: 'warn',
+						detail: '確認できません',
+						hint: 'tailscale funnel status で、Funnel が無効であることを確かめてください',
+					};
+	return [{ label, status: 'ok', detail: '接続中' }, serve, funnel];
 }
 
 async function checkWebServer(deps: DoctorDeps): Promise<CheckResult> {
@@ -561,20 +544,7 @@ export function defaultDoctorDeps(
 	return {
 		config,
 		nodeVersion: process.version,
-		run: (file, args, env) =>
-			new Promise((resolve) => {
-				execFile(
-					file,
-					args,
-					{
-						env: { ...inheritedEnv(), LC_ALL: 'C', ...env },
-						timeout: COMMAND_TIMEOUT_MS,
-						shell: false,
-						maxBuffer: 4 * 1024 * 1024,
-					},
-					(error, stdout) => resolve({ ok: !error, stdout: String(stdout) }),
-				);
-			}),
+		run: (file, args, env) => runCommand(file, args, { env, timeoutMs: COMMAND_TIMEOUT_MS }),
 		fetchHealth: async (url) => {
 			try {
 				const res = await fetch(url, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });

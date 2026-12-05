@@ -109,6 +109,7 @@ describe('診断（doctor）', () => {
 							BackendState: 'Running',
 							AuthURL: SECRETS.authUrl,
 							TailscaleIPs: ['100.64.0.1'],
+							Self: { DNSName: 'secret-mac.tailnet-name.ts.net.' },
 						}),
 					};
 				}
@@ -156,6 +157,7 @@ describe('診断（doctor）', () => {
 			['ディスク空き容量', 'ok'],
 			['Tailscale', 'ok'],
 			['Tailscale Serve', 'ok'],
+			['Tailscale Funnel', 'ok'],
 			['Web サーバー', 'ok'],
 			['LaunchAgent', 'ok'],
 			['スリープ防止', 'ok'],
@@ -168,6 +170,8 @@ describe('診断（doctor）', () => {
 			expect(report).not.toContain(secret);
 		}
 		expect(report).not.toContain('100.64.0.1');
+		// Tailnet 上の名前はログイン後の API に限り、診断結果には出さない
+		expect(report).not.toContain('tailnet-name');
 	});
 
 	it('失敗した項目には対処の案内を付ける', async () => {
@@ -236,7 +240,7 @@ describe('診断（doctor）', () => {
 			hint: expect.any(String),
 		});
 		expect(results.find((result) => result.label === 'スリープ防止')?.status).toBe('skip');
-		expect(results).toHaveLength(12);
+		expect(results).toHaveLength(13);
 		// DB を読めなくても、既定の最低空き容量（10 GB）で空き容量を判定する
 		const low = await runDoctor(
 			makeDeps({
@@ -268,6 +272,56 @@ describe('診断（doctor）', () => {
 			status: 'warn',
 			hint: expect.any(String),
 		});
+	});
+
+	it('Serve が未設定ならコマンドを案内し、Funnel が有効なら失敗にする', async () => {
+		const base = makeDeps();
+		const withServe = (stdout: string) =>
+			runDoctor({
+				...base,
+				run: (file, args, env) =>
+					file.endsWith('tailscale') && args[0] === 'serve'
+						? Promise.resolve({ ok: true, stdout })
+						: base.run(file, args, env),
+			});
+		const unset = await withServe('{}');
+		expect(unset.find((result) => result.label === 'Tailscale Serve')).toMatchObject({
+			status: 'warn',
+			hint: expect.stringContaining('tailscale serve --bg 3999'),
+		});
+		expect(unset.find((result) => result.label === 'Tailscale Funnel')?.status).toBe('ok');
+
+		const funnel = await withServe(
+			JSON.stringify({
+				Web: { 'mac.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:3999' } } } },
+				AllowFunnel: { 'mac.ts.net:443': true },
+			}),
+		);
+		expect(funnel.find((result) => result.label === 'Tailscale Funnel')).toMatchObject({
+			status: 'fail',
+			hint: expect.any(String),
+		});
+	});
+
+	it('Tailscale の CLI が無い・失敗しても、ほかの項目の診断を続ける', async () => {
+		const base = makeDeps();
+		const missing = await runDoctor({
+			...base,
+			exists: (file) => !file.endsWith('tailscale') && base.exists(file),
+		});
+		expect(missing.find((result) => result.label === 'Tailscale')).toMatchObject({
+			status: 'fail',
+			detail: '見つかりません',
+		});
+		const failing = await runDoctor({
+			...base,
+			run: (file, args, env) =>
+				file.endsWith('tailscale')
+					? Promise.resolve({ ok: false, stdout: '' })
+					: base.run(file, args, env),
+		});
+		expect(failing.find((result) => result.label === 'Tailscale')?.detail).toBe('状態を読めません');
+		expect(failing.find((result) => result.label === 'Web サーバー')?.status).toBe('ok');
 	});
 
 	it('一つの項目で例外が起きても、ほかの項目の診断を続ける', async () => {

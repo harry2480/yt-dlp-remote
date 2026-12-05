@@ -4,7 +4,13 @@ import path from 'node:path';
 import type { RecordingStatus, StopReason } from '@app/shared';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
-import { events, recordingAttempts, recordingFiles, recordings } from '../database/schema';
+import {
+	events,
+	recordingAttempts,
+	recordingFiles,
+	recordings,
+	schedules,
+} from '../database/schema';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { maskString } from '../logging/mask';
 import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
@@ -23,6 +29,7 @@ import {
 	placeIntoStorage,
 	temporaryAttemptDirectory,
 } from '../storage/layout';
+import { planQueue, type QueuedJob } from './queue-policy';
 
 /**
  * 録画ワーカー（要件定義 §7.3、§7.5、§10.3）。
@@ -47,6 +54,11 @@ type RecordingWorkerOptions = {
 	pollIntervalMs?: number;
 	/** 同時に実行する録画の上限（max_concurrent_recordings、既定 3） */
 	maxConcurrent?: number;
+	/**
+	 * 待機キューで待てる時間（missed_schedule_grace、既定 30 分）。
+	 * 予約由来は予約の開始日時から、即時録画は登録日時から数え、超えたら missed にする（FR-008、§6.4）
+	 */
+	missedGraceMs?: number;
 	retryPolicy?: RetryPolicyOptions;
 	/** SIGINT を送ってから SIGKILL に切り替えるまでの時間（graceful_stop_timeout、既定 30 秒） */
 	gracefulStopTimeoutMs?: number;
@@ -75,6 +87,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const logger = categoryLogger(options.logger, 'recording');
 	const pollIntervalMs = options.pollIntervalMs ?? 1_000;
 	const maxConcurrent = options.maxConcurrent ?? 3;
+	const missedGraceMs = options.missedGraceMs ?? 30 * 60_000;
 	const retryPolicy = options.retryPolicy ?? DEFAULT_RETRY_POLICY;
 	const gracefulStopTimeoutMs = options.gracefulStopTimeoutMs ?? 30_000;
 	const now = options.now ?? (() => new Date());
@@ -145,15 +158,30 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		});
 	}
 
-	/** 最も古い queued ジョブを 1 件取得し、起動準備の状態にする */
-	function claimNext(): RecordingRow | undefined {
+	/** 待機キュー（queued）のジョブを、取得方針の判定に必要な項目とともに読む */
+	function loadQueued(): QueuedJob[] {
+		return db
+			.select({
+				id: recordings.id,
+				scheduleId: recordings.scheduleId,
+				scheduledAt: schedules.scheduledAt,
+				requestedAt: recordings.requestedAt,
+				endType: recordings.endType,
+				endAt: recordings.endAt,
+			})
+			.from(recordings)
+			.leftJoin(schedules, eq(recordings.scheduleId, schedules.id))
+			.where(eq(recordings.status, 'queued'))
+			.all();
+	}
+
+	/** 指定した queued ジョブを取得し、起動準備の状態にする。並行して状態が変わっていれば undefined */
+	function claim(id: string): RecordingRow | undefined {
 		return db.transaction((tx) => {
 			const job = tx
 				.select()
 				.from(recordings)
-				.where(eq(recordings.status, 'queued'))
-				.orderBy(asc(recordings.requestedAt))
-				.limit(1)
+				.where(and(eq(recordings.id, id), eq(recordings.status, 'queued')))
 				.get();
 			if (!job) return undefined;
 			// 配信開始待ちは yt-dlp の待機機能を使うため、待機中も子プロセスとして起動する（§29.4）
@@ -180,6 +208,21 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		});
 	}
 
+	/** 待機期限を過ぎたジョブを missed にする。録画プロセスは起動していないため、ファイルは無い */
+	function expire(id: string, reason: 'end_passed' | 'wait_expired'): void {
+		const expired = transition(id, 'missed', {
+			errorCode: reason === 'end_passed' ? 'END_TIME_PASSED' : 'QUEUE_WAIT_EXPIRED',
+			errorMessage:
+				reason === 'end_passed'
+					? '録画を開始する前に終了時刻を過ぎました'
+					: '同時録画数の上限で待機している間に、待機期限を過ぎました',
+			finishedAt: now(),
+		});
+		if (expired) {
+			logger.warn({ recordingId: id, reason }, '待機期限を過ぎた録画ジョブを missed にしました');
+		}
+	}
+
 	function tick(): void {
 		if (shuttingDown) return;
 		// 再試行を新しいジョブより先に起動する
@@ -187,16 +230,29 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			const id = pendingRetries.shift();
 			if (id) restart(id);
 		}
-		while (running.size < maxConcurrent) {
+		let plan: ReturnType<typeof planQueue>;
+		try {
+			plan = planQueue(loadQueued(), {
+				now: now(),
+				availableSlots: maxConcurrent - running.size,
+				missedGraceMs,
+			});
+			for (const { id, reason } of plan.expired) expire(id, reason);
+		} catch (error) {
+			logger.error({ err: error, errorCode: 'CLAIM_FAILED' }, '録画ジョブの取得に失敗しました');
+			return;
+		}
+		for (const id of plan.launch) {
+			if (running.size >= maxConcurrent) return;
 			let job: RecordingRow | undefined;
 			try {
-				job = claimNext();
+				job = claim(id);
 			} catch (error) {
 				logger.error({ err: error, errorCode: 'CLAIM_FAILED' }, '録画ジョブの取得に失敗しました');
 				return;
 			}
-			if (!job) return;
-			launch(job);
+			// 取消などで状態が変わっていれば飛ばす。空いた枠は次の取得で埋める
+			if (job) launch(job);
 		}
 	}
 

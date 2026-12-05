@@ -8,7 +8,7 @@ import { inheritedEnv } from '../recording/engine';
  */
 
 /** Keychain の項目の識別子 */
-export const WEBHOOK_KEYCHAIN_ITEM = {
+const WEBHOOK_KEYCHAIN_ITEM = {
 	service: 'com.local.youtube-live-recorder',
 	account: 'discord-webhook-url',
 } as const;

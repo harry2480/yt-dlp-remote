@@ -129,9 +129,11 @@ ytlr_step '6. バックエンドの確認'
 "$PNPM" --filter server typecheck
 
 ytlr_step '7. ディレクトリの作成'
+# 設定・DB とログには印を置く（アンインストールで削除してよい場所の判定に使う）。録画データの保存先には置かない
+ytlr_make_private_dir "$YTLR_DATA_PATH" 1
+ytlr_make_private_dir "$YTLR_LOG_PATH" 1
+ytlr_make_private_dir "$YTLR_RECORDINGS_PATH" 0
 for dir in "$YTLR_DATA_PATH" "$YTLR_LOG_PATH" "$YTLR_RECORDINGS_PATH"; do
-	mkdir -p "$dir"
-	chmod 700 "$dir"
 	ytlr_info "  $dir"
 done
 

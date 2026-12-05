@@ -42,11 +42,24 @@ ytlr_absolute() {
 }
 
 # サーバーと同じ規則で置き場所を決める（apps/server/src/config/paths.ts、logging/log-files.ts）
+# このアプリのディレクトリであることを示す印。アンインストールでは、印があるか既定の場所のときだけ削除する
+YTLR_MARKER_FILE='.youtube-live-recorder'
+
 ytlr_resolve_paths() {
 	if [ -z "${HOME:-}" ]; then
 		ytlr_error 'HOME が設定されていません'
 		exit 1
 	fi
+	# $(...) は末尾の改行を取り除くため、改行などを含むパスは別の場所を指してしまう。受け付けない
+	local name
+	for name in HOME YTLR_DATA_DIR YTLR_LOG_DIR YTLR_RECORDINGS_DIR YTLR_WEB_DIR YTLR_LAUNCH_AGENTS_DIR; do
+		case "${!name:-}" in
+		*[[:cntrl:]]*)
+			ytlr_error "$name に改行などの制御文字が含まれています"
+			exit 1
+			;;
+		esac
+	done
 	if [ -n "${YTLR_DATA_DIR:-}" ]; then
 		YTLR_DATA_PATH="$(ytlr_absolute "$YTLR_DATA_DIR")"
 	else
@@ -180,6 +193,30 @@ ytlr_render_template() {
 
 # 実在するディレクトリの正規の絶対パス（シンボリックリンク・「.」・「..」を解決したもの）。
 # ディレクトリでなければ空
+# ディレクトリを作る。新しく作ったときだけ権限を 700 にし、印を置く（既存の共有ディレクトリの権限は変えない）
+#   $1: ディレクトリ  $2: 1 なら印を置く
+ytlr_make_private_dir() {
+	if [ ! -d "$1" ]; then
+		mkdir -p "$1"
+		chmod 700 "$1"
+	fi
+	if [ "${2:-0}" = "1" ] && [ ! -e "$1/$YTLR_MARKER_FILE" ]; then
+		printf 'YouTube Live Recorder のディレクトリです。アンインストールで削除してよい場所の目印にします。\n' >"$1/$YTLR_MARKER_FILE"
+	fi
+}
+
+# plist の EnvironmentVariables から値を読む（XML の文字参照は元に戻す）。無ければ空
+#   $1: plist のパス  $2: 環境変数名
+ytlr_plist_env_value() {
+	awk -v key="<key>$2</key>" '
+		found {
+			if (match($0, /<string>.*<\/string>/)) { print substr($0, RSTART + 8, RLENGTH - 17) }
+			exit
+		}
+		index($0, key) { found = 1 }
+	' "$1" | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g'
+}
+
 ytlr_canonical_dir() {
 	(cd -P -- "$1" 2>/dev/null && pwd -P) || true
 }

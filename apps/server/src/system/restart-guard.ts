@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -88,6 +88,9 @@ function writeHistory(runtimeDirectory: string, history: readonly number[]): voi
 	renameSync(temporary, file);
 }
 
+/** 状態ファイルの大きさの上限 */
+const MAX_HISTORY_BYTES = 64 * 1024;
+
 /**
  * 起動時に呼ぶ。記録を読んで起動するかを決め、決めた結果の記録を保存する。
  * 記録が壊れていれば空として扱い、corrupt を true にする（呼び出し側が警告を残す）
@@ -100,7 +103,9 @@ export function checkRestartGuard(
 	let corrupt = false;
 	let text: string | null = null;
 	try {
-		text = readFileSync(historyFile(runtimeDirectory), 'utf8');
+		// 記録は数十件の時刻だけなので、大きすぎるファイルは読まずに壊れているとみなす
+		if (statSync(historyFile(runtimeDirectory)).size > MAX_HISTORY_BYTES) corrupt = true;
+		else text = readFileSync(historyFile(runtimeDirectory), 'utf8');
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 	}

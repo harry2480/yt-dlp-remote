@@ -114,6 +114,23 @@ describe('再起動ループの抑制（サーバーのプロセス）', () => {
 		expect(() => readdirSync(path.join(root, 'data', 'database'))).toThrow();
 	}, 30_000);
 
+	it('ログを書けなくても、起動をやめる判定は変えない（再起動ループを止める）', async () => {
+		mkdirSync(runtime(), { recursive: true });
+		const now = Date.now();
+		const starts = [1, 2, 3, 4, 5].map((i) => new Date(now - i * 30_000).toISOString());
+		writeFileSync(historyFile(), JSON.stringify({ starts }));
+		// ログの置き場所にファイルを置き、ディレクトリを作れないようにする
+		const blocked = path.join(root, 'blocked-log');
+		writeFileSync(blocked, '');
+		env.YTLR_LOG_DIR = blocked;
+
+		const { exited } = start();
+		const result = await exited;
+		expect(result.code).toBe(0);
+		expect(result.stderr).toContain('起動をやめます');
+		expect(readHistory()).toEqual([]);
+	}, 30_000);
+
 	it('SIGTERM で正常に停止すると記録を消す（異常終了として数えない）', async () => {
 		const { exited } = start();
 		await waitForHealth();

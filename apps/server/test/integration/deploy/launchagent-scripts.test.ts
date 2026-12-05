@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const REPO_DIR = path.resolve(import.meta.dirname, '../../../../..');
 const SERVER_DIR = path.join(REPO_DIR, 'apps', 'server');
 const LABEL = 'com.local.youtube-live-recorder';
+const MARKER = '.youtube-live-recorder';
 const UID = String(os.userInfo().uid);
 const AUTH_SECRET = 'https://login.tailscale.com/a/AUTHSECRET123';
 
@@ -263,6 +264,10 @@ describe('scripts/setup/setup.sh（初期セットアップ）', () => {
 		for (const dir of [dataDir(), logDir(), recordingsDir()]) {
 			expect(statSync(dir).mode & 0o777).toBe(0o700);
 		}
+		// 設定・DB とログには印を置き、録画データの保存先には置かない
+		expect(existsSync(path.join(dataDir(), MARKER))).toBe(true);
+		expect(existsSync(path.join(logDir(), MARKER))).toBe(true);
+		expect(existsSync(path.join(recordingsDir(), MARKER))).toBe(false);
 		// Tailscale の名前から公開オリジンを決めて plist に書く。Tailscale の他の出力は表示しない
 		const xml = readFileSync(plistFile(), 'utf8');
 		expect(xml).toContain('<string>https://mac.example.ts.net</string>');
@@ -344,7 +349,52 @@ describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 		}
 		writeFileSync(path.join(dataDir(), 'database', 'app.sqlite'), 'db');
 		writeFileSync(path.join(recordingsDir(), 'video.mp4'), 'video');
+		// セットアップが置く印
+		writeFileSync(path.join(dataDir(), MARKER), '');
+		writeFileSync(path.join(logDir(), MARKER), '');
 		env.FAKE_LAUNCHCTL_PRINT_STATUS = '0';
+	});
+
+	it('印も無く既定の場所でもないディレクトリは、削除を選んでも削除しない', () => {
+		rmSync(path.join(logDir(), MARKER));
+		writeFileSync(path.join(logDir(), 'other-app.log'), 'other');
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(0);
+		expect(result.stderr).toContain('削除しません');
+		expect(existsSync(path.join(logDir(), 'other-app.log'))).toBe(true);
+		expect(existsSync(dataDir())).toBe(false);
+	});
+
+	it('録画ファイル・部分ファイルを含む場所は削除しない', () => {
+		writeFileSync(path.join(dataDir(), 'stray.mp4.part'), 'partial');
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(0);
+		expect(existsSync(path.join(dataDir(), 'stray.mp4.part'))).toBe(true);
+		expect(existsSync(logDir())).toBe(false);
+	});
+
+	it('保存先の指定がインストール時の plist と違えば、何も削除しない', () => {
+		const installedRecordings = path.join(dataDir(), 'videos & more');
+		mkdirSync(installedRecordings);
+		writeFileSync(
+			plistFile(),
+			`<plist><dict><key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>YTLR_DATA_DIR</key>\n\t\t<string>${dataDir()}</string>\n\t\t<key>YTLR_LOG_DIR</key>\n\t\t<string>${logDir()}</string>\n\t\t<key>YTLR_RECORDINGS_DIR</key>\n\t\t<string>${installedRecordings.replace('&', '&amp;')}</string>\n\t</dict></dict></plist>`,
+		);
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(0);
+		expect(result.stderr).toContain('YTLR_RECORDINGS_DIR がインストール時');
+		expect(result.stderr).not.toContain('YTLR_DATA_DIR がインストール時');
+		expect(existsSync(path.join(dataDir(), 'database', 'app.sqlite'))).toBe(true);
+		expect(existsSync(logDir())).toBe(true);
+		expect(existsSync(plistFile())).toBe(false);
+	});
+
+	it('改行を含む保存先の指定は受け付けない', () => {
+		env.YTLR_DATA_DIR = `${dataDir()}\n`;
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain('制御文字');
+		expect(existsSync(dataDir())).toBe(true);
 	});
 
 	it('LaunchAgent を停止・削除し、設定・DB は既定で残す。録画動画は残す', () => {

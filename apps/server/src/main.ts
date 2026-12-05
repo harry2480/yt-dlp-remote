@@ -280,32 +280,42 @@ function passRestartGuard(env: NodeJS.ProcessEnv): boolean {
 	}
 	if (decision.action === 'start' && !decision.corrupt) return true;
 
-	const logFiles = createLogDestination({
-		directories: resolveLogDirectories(env),
-		retentionDays: null,
-		echo: process.stdout.isTTY ? process.stdout : undefined,
-	});
-	const logger = categoryLogger(createLogger({ destination: logFiles }), 'recovery');
-	if (decision.corrupt) {
-		logger.warn(
-			{ errorCode: 'RESTART_HISTORY_INVALID' },
-			'再起動の記録が読めないため、記録を作り直しました',
-		);
+	const message =
+		decision.action === 'stop'
+			? `直近 ${RESTART_GUARD_LIMITS.windowMinutes} 分間に ${decision.abnormalExits} 回異常終了したため、起動をやめます。原因を確かめてから起動し直してください`
+			: '';
+	// ログを書けない（ディレクトリが無い・権限が無い）ことこそ起動失敗の典型例なので、
+	// ログの作成に失敗しても判定は変えず、標準エラー出力だけに残す
+	try {
+		const logFiles = createLogDestination({
+			directories: resolveLogDirectories(env),
+			retentionDays: null,
+			echo: process.stdout.isTTY ? process.stdout : undefined,
+		});
+		const logger = categoryLogger(createLogger({ destination: logFiles }), 'recovery');
+		if (decision.corrupt) {
+			logger.warn(
+				{ errorCode: 'RESTART_HISTORY_INVALID' },
+				'再起動の記録が読めないため、記録を作り直しました',
+			);
+		}
+		if (decision.action === 'stop') {
+			logger.error(
+				{
+					errorCode: 'RESTART_LOOP_DETECTED',
+					abnormalExits: decision.abnormalExits,
+					windowMinutes: RESTART_GUARD_LIMITS.windowMinutes,
+				},
+				message,
+			);
+		}
+		logFiles.close();
+	} catch (error) {
+		console.error('ログを書けませんでした', error);
+		if (decision.action === 'stop' && process.stdout.isTTY) console.error(message);
 	}
-	if (decision.action === 'stop') {
-		const message = `直近 ${RESTART_GUARD_LIMITS.windowMinutes} 分間に ${decision.abnormalExits} 回異常終了したため、起動をやめます。原因を確かめてから起動し直してください`;
-		logger.error(
-			{
-				errorCode: 'RESTART_LOOP_DETECTED',
-				abnormalExits: decision.abnormalExits,
-				windowMinutes: RESTART_GUARD_LIMITS.windowMinutes,
-			},
-			message,
-		);
-		// launchd の標準エラー出力（StandardErrorPath）にも残す
-		if (!process.stdout.isTTY) console.error(message);
-	}
-	logFiles.close();
+	// launchd の標準エラー出力（StandardErrorPath）にも残す
+	if (decision.action === 'stop' && !process.stdout.isTTY) console.error(message);
 	return decision.action === 'start';
 }
 

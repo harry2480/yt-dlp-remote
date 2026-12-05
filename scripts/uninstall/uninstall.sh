@@ -48,6 +48,26 @@ if [ "$ASSUME_YES" != "1" ] && ! ytlr_confirm '続けますか'; then
 	exit 1
 fi
 
+# plist を消す前に、インストール時の保存先を読む。いまの指定と食い違えば、設定・DB・ログは削除しない
+# （録画データの保存先を取り違えて、その中を削除しないため）
+PATHS_MISMATCH=0
+#   $1: 環境変数名  $2: いまの解決後のパス  $3: いまの指定（無ければ空）
+check_installed_path() {
+	local installed
+	installed="$(ytlr_plist_env_value "$YTLR_PLIST_PATH" "$1")"
+	# plist に無ければ、インストール時は既定の場所（いまも指定が無ければ一致）
+	if [ -z "$installed" ] && [ -z "$3" ]; then return 0; fi
+	if [ "$installed" != "$2" ]; then
+		PATHS_MISMATCH=1
+		ytlr_warn "$1 がインストール時（${installed:-既定の場所}）と違います（いま: ${2}）"
+	fi
+}
+if [ -f "$YTLR_PLIST_PATH" ] && grep -q '<key>EnvironmentVariables</key>' "$YTLR_PLIST_PATH"; then
+	check_installed_path YTLR_DATA_DIR "$YTLR_DATA_PATH" "${YTLR_DATA_DIR:-}"
+	check_installed_path YTLR_LOG_DIR "$YTLR_LOG_PATH" "${YTLR_LOG_DIR:-}"
+	check_installed_path YTLR_RECORDINGS_DIR "$YTLR_RECORDINGS_PATH" "${YTLR_RECORDINGS_DIR:-}"
+fi
+
 ytlr_step '1. LaunchAgent の停止と削除'
 BOOTED_OUT=0
 if "$YTLR_LAUNCHCTL_PATH" print "$YTLR_GUI_DOMAIN/$YTLR_LABEL" >/dev/null 2>&1; then
@@ -92,10 +112,15 @@ if [ "$DELETE_DATA" != "1" ] && [ "$ASSUME_YES" != "1" ]; then
 	fi
 fi
 
-# 削除してよい場所かを確かめる。正規のパス（「.」「..」・シンボリックリンクを解決したもの）で判定し、
-# ルート、ホーム・リポジトリ・録画データの保存先そのもの、それらを含む場所、録画データの保存先の中は削除しない
+# 削除してよい場所かを確かめる。正規のパス（「.」「..」・シンボリックリンクを解決したもの）で判定する。
+# シンボリックリンクはリンク先の中身を削除し、リンク自体は残す。
+# - 許可：既定の場所か、セットアップで印（$YTLR_MARKER_FILE）を置いた場所だけ
+# - 禁止：ルート、ホーム・リポジトリ・録画データの保存先そのもの、それらを含む場所、録画データの保存先の中、
+#   録画ファイル・部分ファイルを含む場所
 HOME_CANONICAL="$(ytlr_canonical_dir "$HOME")"
 RECORDINGS_CANONICAL="$(ytlr_canonical_dir "$YTLR_RECORDINGS_PATH")"
+DEFAULT_DATA_CANONICAL="$(ytlr_canonical_dir "$HOME/Library/Application Support/YouTubeLiveRecorder")"
+DEFAULT_LOG_CANONICAL="$(ytlr_canonical_dir "$HOME/Library/Logs/YouTubeLiveRecorder")"
 safe_to_delete() {
 	local target="$1" protected
 	case "$target" in
@@ -103,6 +128,13 @@ safe_to_delete() {
 	/*) ;;
 	*) return 1 ;;
 	esac
+	if [ ! -f "$target/$YTLR_MARKER_FILE" ] &&
+		[ "$target" != "$DEFAULT_DATA_CANONICAL" ] && [ "$target" != "$DEFAULT_LOG_CANONICAL" ]; then
+		return 1
+	fi
+	if [ -n "$(find "$target" \( -name '*.mp4' -o -name '*.mkv' -o -name '*.m4a' -o -name '*.webm' -o -name '*.part' \) -print -quit 2>/dev/null)" ]; then
+		return 1
+	fi
 	for protected in "$HOME_CANONICAL" "$YTLR_REPO_DIR" "$RECORDINGS_CANONICAL"; do
 		if [ -n "$protected" ] && ytlr_path_within "$protected" "$target"; then return 1; fi
 	done
@@ -113,7 +145,9 @@ safe_to_delete() {
 	return 0
 }
 
-if [ "$DELETE_DATA" = "1" ] && [ "$SERVER_RUNNING" = "1" ]; then
+if [ "$DELETE_DATA" = "1" ] && [ "$PATHS_MISMATCH" = "1" ]; then
+	ytlr_warn 'インストール時と保存先の指定が違うため、設定・DB・ログは削除しませんでした。インストール時と同じ指定で、もう一度実行してください'
+elif [ "$DELETE_DATA" = "1" ] && [ "$SERVER_RUNNING" = "1" ]; then
 	ytlr_warn 'サーバーが動いているため、設定・DB・ログは削除しませんでした。サーバーを止めてから、もう一度実行してください'
 elif [ "$DELETE_DATA" = "1" ]; then
 	for target in "$YTLR_DATA_PATH" "$YTLR_LOG_PATH"; do
@@ -126,7 +160,7 @@ elif [ "$DELETE_DATA" = "1" ]; then
 			rm -rf -- "$canonical"
 			ytlr_info "  削除しました: $target"
 		else
-			ytlr_warn "ホーム・リポジトリ・録画データの保存先を含むか、ディレクトリでないため削除しません: $target"
+			ytlr_warn "このアプリの場所と確かめられない（既定の場所でも印 $YTLR_MARKER_FILE も無い）か、ホーム・リポジトリ・録画データ（保存先・録画ファイル）を含むため削除しません: $target"
 		fi
 	done
 else

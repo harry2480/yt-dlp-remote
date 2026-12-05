@@ -117,8 +117,9 @@ case "$RENDERED" in
 esac
 
 # launchd は StandardOutPath の親ディレクトリを作らないため、先に作る
-mkdir -p "$YTLR_LOG_PATH/launchd" "$YTLR_LAUNCH_AGENTS_PATH"
-chmod 700 "$YTLR_LOG_PATH" "$YTLR_LOG_PATH/launchd"
+ytlr_make_private_dir "$YTLR_LOG_PATH" 1
+ytlr_make_private_dir "$YTLR_LOG_PATH/launchd" 0
+mkdir -p "$YTLR_LAUNCH_AGENTS_PATH"
 
 TEMPORARY="$(mktemp "$YTLR_LAUNCH_AGENTS_PATH/.$YTLR_LABEL.XXXXXX")"
 trap 'rm -f "$TEMPORARY"' EXIT

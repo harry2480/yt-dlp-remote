@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { RecordingStatus, ServerEvent, StopReason } from '@app/shared';
+import { type RecordingStatus, type ServerEvent, STOP_REASONS, type StopReason } from '@app/shared';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import {
@@ -291,6 +291,26 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 	}
 
+	/**
+	 * プロセスが自分で終わったときの停止理由。期限を過ぎてから取得の周期で止める前に、
+	 * 障害やプロセスの終了が起きた場合は、終了条件に達したことを優先する（stop-reason.ts の優先順位）
+	 */
+	function effectiveExitReason(job: RecordingRow, observed: StopReason): StopReason {
+		if (job.stopReason !== null || shuttingDown) return observed;
+		if (!['network_error', 'process_error', 'unknown'].includes(observed)) return observed;
+		const deadline = stopDeadlineOf(job);
+		if (!deadline || deadline.at.getTime() > now().getTime()) return observed;
+		return deadline.reason;
+	}
+
+	/** scheduleRetry が errorCode に残した、再試行のきっかけになった障害の理由 */
+	function previousFailureReason(job: RecordingRow): StopReason | null {
+		const reason = job.errorCode?.toLowerCase();
+		return reason && (STOP_REASONS as readonly string[]).includes(reason)
+			? (reason as StopReason)
+			: null;
+	}
+
 	/** 終了条件・最大録画時間による停止の対象になる状態 */
 	const ENFORCED_STATUSES: readonly RecordingStatus[] = [
 		'waiting',
@@ -319,14 +339,20 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		if (!job || !ENFORCED_STATUSES.includes(job.status)) return false;
 		const deadline = stopDeadlineOf(job);
 		if (!deadline || deadline.at.getTime() > now().getTime()) return false;
+		// 再試行を待っているジョブは、障害で録画が途切れたまま期限を迎えた。終了条件による正常な停止として
+		// 記録せず、再試行を取りやめて直前の障害の理由で確定させる（decideRetry が再試行しない場合と同じ扱い）
+		const stopReason =
+			job.status === 'retrying' ? (previousFailureReason(job) ?? 'unknown') : deadline.reason;
 		const stopped = transition(id, 'stopping', {
-			stopReason: deadline.reason,
+			stopReason,
 			stopRequestedAt: now(),
 		});
 		if (!stopped) return false;
 		logger.info(
-			{ recordingId: id, stopReason: deadline.reason },
-			'終了条件に達したため録画を停止します',
+			{ recordingId: id, stopReason, deadlineReason: deadline.reason },
+			job.status === 'retrying'
+				? '再試行を待つ間に終了条件に達したため、再試行を取りやめます'
+				: '終了条件に達したため録画を停止します',
 		);
 		// 再試行の起動を取りやめたジョブ（restart から呼ばれた場合）は、プロセスも待機も無いのでここで確定させる
 		const idleRetry =
@@ -664,12 +690,14 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 		const latest = load(job.id);
 		if (!latest) return;
+		const exitReason = effectiveExitReason(latest, stopReason);
 
 		if (!shuttingDown && !spawnFailed) {
 			const decision = decideRetry(
 				{
 					retryCount: latest.retryCount,
-					stopReason,
+					stopReason: exitReason,
+					// 利用者の停止と終了条件による停止のどちらでも stop_requested_at を記録している
 					userRequestedStop: latest.stopRequestedAt !== null,
 					// 終了時刻・録画時間指定・最大録画時間のうち最も早い期限を越える再試行はしない
 					deadlineAt: stopDeadlineOf(latest)?.at.getTime(),
@@ -678,12 +706,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				retryPolicy,
 			);
 			if (decision.retry && canTransition(latest.status, 'retrying')) {
-				scheduleRetry(latest, decision.delayMs, stopReason, errorMessage);
+				scheduleRetry(latest, decision.delayMs, exitReason, errorMessage);
 				return;
 			}
 		}
 
-		finalize(latest, stopReason, {
+		finalize(latest, exitReason, {
 			attemptId,
 			hasValidFile: files.some((file) => file.fileType === 'video'),
 			recordingStarted,

@@ -35,6 +35,7 @@ describe('録画の終了条件と最大録画時間', () => {
 			env?: Record<string, string>;
 			maxRecordingDurationMs?: number;
 			retryDelayMs?: number;
+			pollIntervalMs?: number;
 		} = {},
 	) {
 		worker = createRecordingWorker({
@@ -42,7 +43,7 @@ describe('録画の終了条件と最大録画時間', () => {
 			engine: createMockEngine(scenario, options.env),
 			logger,
 			storageRoot: t.dir,
-			pollIntervalMs: 50,
+			pollIntervalMs: options.pollIntervalMs ?? 50,
 			gracefulStopTimeoutMs: 5_000,
 			maxRecordingDurationMs: options.maxRecordingDurationMs,
 			retryPolicy:
@@ -108,7 +109,8 @@ describe('録画の終了条件と最大録画時間', () => {
 
 	it('終了時刻指定（end_at）は、終了時刻に scheduled_end で止める', async () => {
 		setup('long');
-		const id = enqueue({ endType: 'end_at', endAt: new Date(Date.now() + 400) });
+		// 模擬録画エンジンが録画を始めてから終了時刻が来るよう、余裕を持たせる
+		const id = enqueue({ endType: 'end_at', endAt: new Date(Date.now() + 1_500) });
 		const result = await finished(id);
 		expect(result).toMatchObject({ status: 'completed', stopReason: 'scheduled_end' });
 		expect(result?.stopRequestedAt).toBeInstanceOf(Date);
@@ -162,11 +164,14 @@ describe('録画の終了条件と最大録画時間', () => {
 		const result = await finished(id);
 		expect(result?.stopReason).toBe('scheduled_end');
 		expect(result?.startedAt).toBeNull();
+		// 録画が始まらず有効なファイルも無いため、現状は failed で確定する。
+		// 配信開始待ちの期限切れの扱い（missed にするかどうか）は #37 で決める
+		expect(result?.status).toBe('failed');
 	});
 
 	it('再試行の待機が終了時刻を越える場合は、再試行せずに障害の理由で終える', async () => {
-		setup('network-error', { retryDelayMs: 800 });
-		const id = enqueue({ endType: 'end_at', endAt: new Date(Date.now() + 400) });
+		setup('network-error', { retryDelayMs: 10_000 });
+		const id = enqueue({ endType: 'end_at', endAt: new Date(Date.now() + 5_000) });
 		const result = await finished(id);
 		expect(result?.stopReason).toBe('network_error');
 		const attempts = t.db
@@ -175,5 +180,14 @@ describe('録画の終了条件と最大録画時間', () => {
 			.where(eq(recordingAttempts.recordingId, id))
 			.all();
 		expect(attempts).toHaveLength(1);
+	});
+
+	it('期限を過ぎてから取得の周期で止める前にプロセスが障害で終わっても、終了条件の理由で確定する', async () => {
+		// 取得の周期を長くして、周期による停止が間に合わない状況を作る
+		setup('network-error', { maxRecordingDurationMs: 1, pollIntervalMs: 60_000, retryDelayMs: 10 });
+		const id = enqueue({ endType: 'stream_end' });
+		const result = await finished(id);
+		expect(result?.stopReason).toBe('maximum_duration');
+		expect(result?.retryCount).toBe(0);
 	});
 });

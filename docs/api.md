@@ -151,7 +151,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 ### 3.3 一覧・詳細・ログ
 
 - `GET /recordings`：`{ items, total }` を返します。`total` は絞り込み後の総数です。
-  - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）。
+  - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`scheduleId`（予約から作られた録画。予約画面で使う）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）。
   - 並び替え：`sort` は `createdAt`（既定）/ `startedAt` / `finishedAt` / `size`（削除していないファイルの合計サイズ）、`order` は `desc`（既定）/ `asc`。未開始・未終了で日時が無い録画は、向きにかかわらず末尾に置きます。
   - ページネーション：`limit`（既定 100、最大 500）と `offset` のオフセット方式です。
 - `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。

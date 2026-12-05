@@ -15,6 +15,7 @@ import {
 	recordingAttempts,
 	recordingFiles,
 	recordings,
+	schedules,
 } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
@@ -194,6 +195,34 @@ describe('録画の一覧・再実行・削除 API', () => {
 				`/api/v1/recordings?videoId=${videoId(2)}`,
 			);
 			expect(byVideo.body.items.map((r) => r.id)).toEqual([interrupted]);
+
+			// 予約から作られた録画だけを返す
+			const scheduleId = randomUUID();
+			const at = new Date();
+			t.db
+				.insert(schedules)
+				.values({
+					id: scheduleId,
+					videoId: videoId(2),
+					sourceUrl: `https://www.youtube.com/watch?v=${videoId(2)}`,
+					scheduledAt: at,
+					triggerType: 'time',
+					endType: 'stream_end',
+					waitForLive: true,
+					liveFromStart: true,
+					quality: '1080p',
+					notificationEnabled: false,
+					status: 'dispatched',
+					createdAt: at,
+					updatedAt: at,
+				})
+				.run();
+			t.db.update(recordings).set({ scheduleId }).where(eq(recordings.id, interrupted)).run();
+			const bySchedule = await get<RecordingListResponse>(
+				app,
+				`/api/v1/recordings?scheduleId=${scheduleId}`,
+			);
+			expect(bySchedule.body.items.map((r) => r.id)).toEqual([interrupted]);
 
 			const byTitle = await get<RecordingListResponse>(
 				app,

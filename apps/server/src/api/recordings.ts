@@ -54,6 +54,7 @@ const listQuerySchema = z.object({
 		.pipe(z.array(z.enum(RECORDING_STATUSES)).max(RECORDING_STATUSES.length))
 		.optional(),
 	videoId: z.string().regex(VIDEO_ID).optional(),
+	scheduleId: z.string().min(1).max(100).optional(),
 	title: z.string().trim().min(1).max(200).optional(),
 	sort: z.enum(['createdAt', 'startedAt', 'finishedAt', 'size']).default('createdAt'),
 	order: z.enum(['asc', 'desc']).default('desc'),

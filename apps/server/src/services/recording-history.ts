@@ -112,6 +112,7 @@ function toFileResponse(row: FileRow, storageRoot: string | undefined): Recordin
 type ListRecordingsQuery = {
 	status?: RecordingStatus[];
 	videoId?: string;
+	scheduleId?: string;
 	/** タイトルの部分一致 */
 	title?: string;
 	sort: 'createdAt' | 'startedAt' | 'finishedAt' | 'size';
@@ -135,6 +136,7 @@ export function listRecordings(
 		conditions.push(inArray(recordings.status, query.status));
 	}
 	if (query.videoId) conditions.push(eq(recordings.videoId, query.videoId));
+	if (query.scheduleId) conditions.push(eq(recordings.scheduleId, query.scheduleId));
 	if (query.title) {
 		conditions.push(sql`${recordings.title} like ${`%${escapeLike(query.title)}%`} escape '\\'`);
 	}

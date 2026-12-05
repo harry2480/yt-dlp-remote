@@ -151,10 +151,10 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 ### 3.3 一覧・詳細・ログ
 
 - `GET /recordings`：`{ items, total }` を返します。`total` は絞り込み後の総数です。
-  - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`scheduleId`（予約から作られた録画。カンマ区切りで 100 件まで。予約画面で使う）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）。
+  - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`scheduleId`（予約から作られた録画。カンマ区切りで 100 件まで。予約画面で使う）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）、`channel`（チャンネル名の部分一致）。
   - 並び替え：`sort` は `createdAt`（既定）/ `startedAt` / `finishedAt` / `size`（削除していないファイルの合計サイズ）、`order` は `desc`（既定）/ `asc`。未開始・未終了で日時が無い録画は、向きにかかわらず末尾に置きます。
   - ページネーション：`limit`（既定 100、最大 500）と `offset` のオフセット方式です。
-- `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。
+- `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。終わった録画は、ファイルが実際にあるかを確かめ、アプリの外で移動・削除されていれば `availabilityStatus` を `missing` にします（履歴は消しません、§8.6）。戻ってきたファイルは `available` に戻します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。
 - `GET /recordings/:id/logs`：試行ごとの結果（`attempts`）と、録画に関するイベント（`events`、新しいもの 1,000 件までを古い順に）を返します。yt-dlp の出力そのものは保存しておらず、返しません。
 
 ### 3.4 履歴とファイルの削除

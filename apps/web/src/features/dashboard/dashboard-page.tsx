@@ -128,7 +128,12 @@ function ActiveRecordings({ items }: { items: RecordingResponse[] }) {
 			{items.map((recording) => (
 				<li key={recording.id} className="space-y-1 p-3">
 					<div className="flex items-start justify-between gap-2">
-						<p className="min-w-0 break-words font-medium text-sm">{recordingName(recording)}</p>
+						<Link
+							to={`/recordings/${recording.id}`}
+							className="min-w-0 break-words font-medium text-sm hover:underline"
+						>
+							{recordingName(recording)}
+						</Link>
 						<span className="shrink-0 rounded-pill bg-muted px-2 py-0.5 text-xs">
 							{RECORDING_STATUS_LABELS[recording.status]}
 						</span>
@@ -159,7 +164,12 @@ function RecentResults() {
 			{results.data.items.map((recording) => (
 				<li key={recording.id} className="flex items-start justify-between gap-2 p-3">
 					<div className="min-w-0">
-						<p className="break-words text-sm">{recordingName(recording)}</p>
+						<Link
+							to={`/recordings/${recording.id}`}
+							className="block break-words text-sm hover:underline"
+						>
+							{recordingName(recording)}
+						</Link>
 						<p className="text-muted-foreground text-xs">
 							{recording.finishedAt ? formatDateTime(new Date(recording.finishedAt)) : '-'}
 							{recording.totalFileSize > 0 && ` ・ ${formatBytes(recording.totalFileSize)}`}

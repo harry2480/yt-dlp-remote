@@ -6,6 +6,7 @@ import { HistoryPage } from '@/routes/history';
 import { HomePage } from '@/routes/home';
 import { NewRecordingPage } from '@/routes/new-recording';
 import { NotFoundPage } from '@/routes/not-found';
+import { RecordingDetailPage } from '@/routes/recording-detail';
 import { SchedulesPage } from '@/routes/schedules';
 import { SettingsPage } from '@/routes/settings';
 
@@ -22,6 +23,7 @@ export function createRouter() {
 			children: [
 				{ index: true, element: <HomePage /> },
 				{ path: 'recordings/new', element: <NewRecordingPage /> },
+				{ path: 'recordings/:id', element: <RecordingDetailPage /> },
 				{ path: 'schedules', element: <SchedulesPage /> },
 				{ path: 'history', element: <HistoryPage /> },
 				{ path: 'settings', element: <SettingsPage /> },

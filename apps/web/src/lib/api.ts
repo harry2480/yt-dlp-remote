@@ -40,7 +40,11 @@ function isApiErrorBody(body: unknown): body is ApiErrorResponse {
 	);
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** API を呼び、HTTP ステータスと本文を返す（201 と 200 の違いを画面で扱うとき用） */
+export async function apiRequest<T>(
+	path: string,
+	init: RequestInit = {},
+): Promise<{ status: number; data: T }> {
 	const headers = new Headers(init.headers);
 	if (typeof init.body === 'string' && !headers.has('Content-Type')) {
 		headers.set('Content-Type', 'application/json');
@@ -64,7 +68,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 		throw new UnreachableError();
 	}
 	markReachable(res.ok);
-	if (res.status === 204) return undefined as T;
+	if (res.status === 204) return { status: 204, data: undefined as T };
 	if (!res.ok) {
 		const error = isApiErrorBody(body) ? body.error : undefined;
 		throw new ApiError(
@@ -74,7 +78,16 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 			error?.details,
 		);
 	}
-	return body as T;
+	return { status: res.status, data: body as T };
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+	return (await apiRequest<T>(path, init)).data;
+}
+
+/** JSON を送る本文を作る */
+export function jsonBody(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown): RequestInit {
+	return { method, body: body === undefined ? undefined : JSON.stringify(body) };
 }
 
 /** JSON を送る変更系の呼び出し */
@@ -83,10 +96,7 @@ export function apiSend<T>(
 	path: string,
 	body?: unknown,
 ) {
-	return apiFetch<T>(path, {
-		method,
-		body: body === undefined ? undefined : JSON.stringify(body),
-	});
+	return apiFetch<T>(path, jsonBody(method, body));
 }
 
 /** 未認証（セッション切れ）を表すエラーか */

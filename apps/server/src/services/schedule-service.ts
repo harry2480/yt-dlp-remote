@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type {
-	CreateScheduleRequest,
-	ScheduleResponse,
-	ScheduleStatus,
-	UpdateScheduleRequest,
+import {
+	ACTIVE_RECORDING_STATUSES,
+	type CreateScheduleRequest,
+	type ScheduleResponse,
+	type ScheduleStatus,
+	type UpdateScheduleRequest,
 } from '@app/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, or } from 'drizzle-orm';
 import { type AppDatabase, isActiveVideoConflict } from '../database/client';
-import { events, schedules } from '../database/schema';
+import { events, recordings, schedules } from '../database/schema';
 import { normalizeYouTubeUrl } from '../recording/youtube-url';
 
 /**
@@ -26,11 +27,17 @@ type ScheduleRow = typeof schedules.$inferSelect;
 /** 過去の日時を指定した予約を受け付ける許容幅（端末と Mac の時計のずれ、送信の遅れ） */
 const PAST_TOLERANCE_MS = 60 * 1_000;
 
+/**
+ * 実行を始めた（dispatched）予約を、同じ要求の再送の照合対象に含める期間。
+ * 再送が届く前にスケジューラーが実行を始めても、登録済みの予約として返すため
+ */
+const DISPATCHED_REPLAY_WINDOW_MS = 10 * 60 * 1_000;
+
 export type ScheduleError =
 	| { code: 'invalid_url'; detail?: string }
 	| { code: 'scheduled_in_past' }
 	| { code: 'end_before_start' }
-	| { code: 'conflict' }
+	| { code: 'conflict'; scheduleId?: string; recordingId?: string }
 	| { code: 'not_found' }
 	| { code: 'not_editable'; status: ScheduleStatus };
 
@@ -59,9 +66,11 @@ export function toScheduleResponse(row: ScheduleRow): ScheduleResponse {
 function toEndCondition(row: Pick<ScheduleRow, 'endType' | 'endAt' | 'durationSeconds'>) {
 	switch (row.endType) {
 		case 'end_at':
-			return { type: 'end_at' as const, endAt: (row.endAt ?? new Date(0)).toISOString() };
+			if (!row.endAt) throw new Error('終了時刻指定の予約に終了時刻がありません');
+			return { type: 'end_at' as const, endAt: row.endAt.toISOString() };
 		case 'duration':
-			return { type: 'duration' as const, durationSeconds: row.durationSeconds ?? 0 };
+			if (row.durationSeconds === null) throw new Error('録画時間指定の予約に録画時間がありません');
+			return { type: 'duration' as const, durationSeconds: row.durationSeconds };
 		default:
 			return { type: row.endType };
 	}
@@ -122,15 +131,66 @@ function recordEvent(
 }
 
 /**
+ * 同じ要求の再送とみなせる既存の予約を探す。
+ * 未実行の予約と、最近実行を始めた予約のうち、内容がまったく同じものを対象にする。
+ * 複製では複製元そのものを対象から外す（複製元を返すと、複製できなかったことが成功に見えるため）。
+ */
+function findReplayed(
+	deps: ServiceDeps,
+	values: ScheduleValues,
+	now: Date,
+	excludeId?: string,
+): ScheduleRow | undefined {
+	return deps.db
+		.select()
+		.from(schedules)
+		.where(
+			and(
+				eq(schedules.videoId, values.videoId),
+				or(
+					eq(schedules.status, 'scheduled'),
+					and(
+						eq(schedules.status, 'dispatched'),
+						gte(schedules.createdAt, new Date(now.getTime() - DISPATCHED_REPLAY_WINDOW_MS)),
+					),
+				),
+			),
+		)
+		.all()
+		.find((row) => row.id !== excludeId && hasSameContent(row, values));
+}
+
+/** 409 の応答に、重複している予約・録画の ID を含める（クライアントが自分の登録かを確かめられるように） */
+function describeConflict(deps: ServiceDeps, videoId: string): ScheduleError {
+	const schedule = deps.db
+		.select({ id: schedules.id })
+		.from(schedules)
+		.where(and(eq(schedules.videoId, videoId), eq(schedules.status, 'scheduled')))
+		.get();
+	const recording = deps.db
+		.select({ id: recordings.id })
+		.from(recordings)
+		.where(
+			and(eq(recordings.videoId, videoId), inArray(recordings.status, ACTIVE_RECORDING_STATUSES)),
+		)
+		.get();
+	return { code: 'conflict', scheduleId: schedule?.id, recordingId: recording?.id };
+}
+
+/**
  * 予約を保存する。同じ動画の未完了の予約・未終了の録画があれば conflict。
- * ただし内容がまったく同じ未実行の予約がある場合は、同じ要求の再送とみなして既存の予約を返す（冪等性、§9.11）。
+ * 内容がまったく同じ予約が既にある場合は、同じ要求の再送とみなして既存の予約を返す（冪等性、§9.11）。
+ * 再送の判定は入力の検証より先に行う（登録済みの予約が、再送の遅れで過去扱いにならないように）。
  */
 function insertSchedule(
 	deps: ServiceDeps,
 	values: ScheduleValues,
+	options: { excludeReplayId?: string } = {},
 ): Result<{ schedule: ScheduleRow; replayed: boolean }> {
 	const now = (deps.now ?? (() => new Date()))();
 	const newId = deps.newId ?? randomUUID;
+	const replayed = findReplayed(deps, values, now, options.excludeReplayId);
+	if (replayed) return { ok: true, schedule: replayed, replayed: true };
 	const invalid = validateTimes(values, now);
 	if (invalid) return { ok: false, error: invalid };
 
@@ -151,15 +211,7 @@ function insertSchedule(
 		return { ok: true, schedule, replayed: false };
 	} catch (error) {
 		if (!isActiveVideoConflict(error)) throw error;
-		const existing = deps.db
-			.select()
-			.from(schedules)
-			.where(and(eq(schedules.videoId, values.videoId), eq(schedules.status, 'scheduled')))
-			.get();
-		if (existing && hasSameContent(existing, values)) {
-			return { ok: true, schedule: existing, replayed: true };
-		}
-		return { ok: false, error: { code: 'conflict' } };
+		return { ok: false, error: describeConflict(deps, values.videoId) };
 	}
 }
 
@@ -222,8 +274,7 @@ export function updateSchedule(
 		if (current.status !== 'scheduled') {
 			return { ok: false, error: { code: 'not_editable', status: current.status } };
 		}
-		const next: ScheduleRow = {
-			...current,
+		const changes: Partial<ScheduleRow> = {
 			...(patch.scheduledAt !== undefined ? { scheduledAt: new Date(patch.scheduledAt) } : {}),
 			...(patch.quality !== undefined ? { quality: patch.quality } : {}),
 			...(patch.liveFromStart !== undefined ? { liveFromStart: patch.liveFromStart } : {}),
@@ -235,6 +286,7 @@ export function updateSchedule(
 			...(patch.endCondition ? endConditionColumns(patch.endCondition) : {}),
 			updatedAt: now,
 		};
+		const next: ScheduleRow = { ...current, ...changes };
 		// 開始日時を変えない変更では、既に過ぎた開始日時を理由に拒否しない
 		const invalid = validateTimes(
 			next,
@@ -245,14 +297,24 @@ export function updateSchedule(
 		if (invalid) return { ok: false, error: invalid };
 		const changed = tx
 			.update(schedules)
-			.set(next)
+			// 変更する列だけを更新する（status を含めず、重複防止のトリガーを不要に評価しない）
+			.set(changes)
 			.where(and(eq(schedules.id, id), eq(schedules.status, 'scheduled')))
 			.run().changes;
-		if (changed !== 1)
-			return { ok: false, error: { code: 'not_editable', status: current.status } };
+		if (changed !== 1) return notEditable(tx, id);
 		recordEvent(tx, newId, id, 'schedule.updated', { fields: Object.keys(patch) }, now);
 		return { ok: true, schedule: next };
 	});
+}
+
+/** 条件付き更新が空振りした場合に、読み直した状態で変更不可を返す */
+function notEditable(
+	db: Pick<AppDatabase, 'select'>,
+	id: string,
+): { ok: false; error: ScheduleError } {
+	const latest = db.select().from(schedules).where(eq(schedules.id, id)).get();
+	if (!latest) return { ok: false, error: { code: 'not_found' } };
+	return { ok: false, error: { code: 'not_editable', status: latest.status } };
 }
 
 /** 未実行の予約を取り消す。取り消し済みなら同じ結果を返す（冪等） */
@@ -271,14 +333,16 @@ export function cancelSchedule(deps: ServiceDeps, id: string): Result<{ schedule
 			.set({ status: 'cancelled', updatedAt: now })
 			.where(and(eq(schedules.id, id), eq(schedules.status, 'scheduled')))
 			.run().changes;
-		if (changed !== 1)
-			return { ok: false, error: { code: 'not_editable', status: current.status } };
+		if (changed !== 1) return notEditable(tx, id);
 		recordEvent(tx, newId, id, 'schedule.cancelled', {}, now);
 		return { ok: true, schedule: { ...current, status: 'cancelled', updatedAt: now } };
 	});
 }
 
-/** 予約を複製する。開始日時だけを変えられる。状態は scheduled から始まる */
+/**
+ * 予約を複製する。開始日時だけを変えられる。状態は scheduled から始まる。
+ * 終了時刻指定（end_at）の予約は、開始日時を動かした分だけ終了時刻も動かす（録画する長さを保つ）。
+ */
 export function duplicateSchedule(
 	deps: ServiceDeps,
 	id: string,
@@ -293,8 +357,15 @@ export function duplicateSchedule(
 		updatedAt: _updatedAt,
 		...values
 	} = source;
-	return insertSchedule(deps, {
-		...values,
-		...(overrides.scheduledAt ? { scheduledAt: new Date(overrides.scheduledAt) } : {}),
-	});
+	const scheduledAt = overrides.scheduledAt ? new Date(overrides.scheduledAt) : source.scheduledAt;
+	const shiftMs = scheduledAt.getTime() - source.scheduledAt.getTime();
+	return insertSchedule(
+		deps,
+		{
+			...values,
+			scheduledAt,
+			endAt: source.endAt ? new Date(source.endAt.getTime() + shiftMs) : null,
+		},
+		{ excludeReplayId: source.id },
+	);
 }

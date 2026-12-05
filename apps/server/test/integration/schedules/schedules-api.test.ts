@@ -202,6 +202,47 @@ describe('予約 API', () => {
 		expect(t.db.select().from(recordings).all()).toHaveLength(0);
 	});
 
+	it('未実行の予約を本文なしで複製すると、複製元を返さずに 409', async () => {
+		const { body } = await create();
+		const res = await send('POST', `/${body.id}/duplicate`);
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			error: { code: 'RECORDING_CONFLICT', details: { scheduleId: body.id } },
+		});
+		expect(t.db.select().from(schedules).all()).toHaveLength(1);
+	});
+
+	it('終了時刻指定の予約を複製すると、開始日時を動かした分だけ終了時刻も動かす', async () => {
+		const start = future(60);
+		const { body } = await create({
+			scheduledAt: jst(start),
+			endCondition: { type: 'end_at', endAt: jst(new Date(start.getTime() + 90 * 60_000)) },
+		});
+		await send('DELETE', `/${body.id}`);
+		const nextStart = new Date(start.getTime() + 24 * 60 * 60_000);
+		const res = await send('POST', `/${body.id}/duplicate`, { scheduledAt: jst(nextStart) });
+		expect(res.status).toBe(201);
+		expect(((await res.json()) as ScheduleResponse).endCondition).toEqual({
+			type: 'end_at',
+			endAt: new Date(nextStart.getTime() + 90 * 60_000).toISOString(),
+		});
+	});
+
+	it('再送が届く前に実行が始まっていても、登録済みの予約を返す', async () => {
+		const body = { url: URL_INPUT, scheduledAt: jst(future(60)) };
+		const first = (await (await send('POST', '', body)).json()) as ScheduleResponse;
+		t.db.update(schedules).set({ status: 'dispatched' }).where(eq(schedules.id, first.id)).run();
+		const again = await send('POST', '', body);
+		expect(again.status).toBe(200);
+		expect(((await again.json()) as ScheduleResponse).id).toBe(first.id);
+	});
+
+	it('作成時の maxWaitSeconds に null を指定できる', async () => {
+		const { res, body } = await create({ maxWaitSeconds: null });
+		expect(res.status).toBe(201);
+		expect(body.maxWaitSeconds).toBeNull();
+	});
+
 	it('未認証は 401', async () => {
 		const res = await app.request('/api/v1/schedules', { headers: {} });
 		expect(res.status).toBe(401);

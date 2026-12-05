@@ -173,14 +173,17 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - `GET /schedules`：開始日時の昇順で返します。`status`、`limit`（既定 100、最大 500）、`offset` を指定できます。
 - `PATCH /schedules/:id`：`scheduled` の予約だけを変更できます。URL（動画）は変えられません。`dispatched` などの予約には `409`（`SCHEDULE_NOT_EDITABLE`）を返します。
 - `DELETE /schedules/:id`：予約を物理削除せず `cancelled` にし、予約を返します。
-- `POST /schedules/:id/duplicate`：同じ設定で新しい予約を作ります。`scheduledAt` だけを変えられます。
-- 同じ動画の未完了の予約、または未終了の録画があれば `409`（`RECORDING_CONFLICT`）を返します（§9.11）。
+- `POST /schedules/:id/duplicate`：同じ設定で新しい予約を作ります。`scheduledAt` だけを変えられます。終了時刻指定（`end_at`）の予約は、開始日時を動かした分だけ終了時刻も動かします（録画する長さを保つ）。
+- 同じ動画の未完了の予約、または未終了の録画があれば `409`（`RECORDING_CONFLICT`）を返します（§9.11）。`details` に、重複している予約の ID（`scheduleId`）と録画の ID（`recordingId`）を含めます。
 
 ### 4.3 冪等性
 
 冪等性キー（ヘッダー）は使わず、DB の一意制約と状態の条件付き更新で扱います。
 
-- `POST /schedules`・`POST /schedules/:id/duplicate`：同じ動画の未実行の予約が既にあり、内容（開始日時・終了条件・画質などすべて）が同じ場合は、同じ要求の再送とみなします。新しく登録せず、既存の予約を `200` で返します。内容が違う場合は `409` です。
+- `POST /schedules`・`POST /schedules/:id/duplicate`：同じ動画の予約が既にあり、内容（開始日時・終了条件・画質などすべて）が同じ場合は、同じ要求の再送とみなします。新しく登録せず、既存の予約を `200` で返します。内容が違う場合は `409` です。
+  - 照合の対象は、未実行（`scheduled`）の予約と、10 分以内に作られて実行を始めた（`dispatched`）予約です。再送が届く前にスケジューラーが実行を始めても、登録済みの予約を返します。
+  - 再送の照合は入力の検証より先に行います。登録済みの予約は、再送が遅れて届いても過去の日時として拒否しません。
+  - 複製では、複製元の予約そのものは再送とみなしません（複製できなかったことを成功として返さないため）。
 - `PATCH`：同じ内容を再送しても結果は変わりません。
 - `DELETE`：取消済みの予約に再送しても、同じ予約を `200` で返します。
 
@@ -189,6 +192,8 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - 単一ユーザーのアプリでは、同じ動画の予約は 1 件までという一意制約（§9.11）で二重登録を防げる。
 - 冪等性キーを保存するテーブルを増やさずに済む。
 - iPhone で通信が切れて再送した場合も、成功した予約をそのまま受け取れる。
+
+既知の制約：dispatched から 10 分を過ぎた再送や、内容を変えた再送は `409` になります。クライアントは `details` の `scheduleId` で、自分が登録した予約かを確かめられます。
 
 ## 5. システムAPI
 

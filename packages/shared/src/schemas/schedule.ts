@@ -13,7 +13,7 @@ export const createScheduleRequestSchema = z.object({
 	quality: z.enum(RECORDING_QUALITIES).default(DEFAULT_RECORDING_QUALITY),
 	liveFromStart: z.boolean().default(true),
 	waitForLive: z.boolean().default(true),
-	maxWaitSeconds: z.number().int().positive().max(MAX_WAIT_SECONDS).optional(),
+	maxWaitSeconds: z.number().int().positive().max(MAX_WAIT_SECONDS).nullable().optional(),
 	endCondition: endConditionSchema.default({ type: 'stream_end' }),
 	notificationEnabled: z.boolean().default(false),
 });

@@ -53,6 +53,7 @@ function scheduleErrorResponse(c: AppContext, error: ScheduleError) {
 				409,
 				'RECORDING_CONFLICT',
 				'同じ動画の録画または予約が既に登録されています',
+				{ scheduleId: error.scheduleId, recordingId: error.recordingId },
 			);
 		case 'not_found':
 			return errorResponse(c, 404, 'SCHEDULE_NOT_FOUND', '予約が見つかりません');
@@ -159,6 +160,11 @@ export function createScheduleRoutes(deps: ScheduleRoutesDeps) {
 		}
 		const result = duplicateSchedule({ db: deps.db }, c.req.param('id'), parsed.data);
 		if (!result.ok) return scheduleErrorResponse(c, result.error);
+		if (!result.replayed) {
+			c.get('logger')
+				.child({ category: 'scheduler', scheduleId: result.schedule.id })
+				.info({ sourceScheduleId: c.req.param('id') }, '予約を複製しました');
+		}
 		return c.json(toScheduleResponse(result.schedule), result.replayed ? 200 : 201);
 	});
 

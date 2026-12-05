@@ -193,15 +193,22 @@ ytlr_render_template() {
 
 # 実在するディレクトリの正規の絶対パス（シンボリックリンク・「.」・「..」を解決したもの）。
 # ディレクトリでなければ空
-# ディレクトリを作る。新しく作ったときだけ権限を 700 にし、印を置く（既存の共有ディレクトリの権限は変えない）
+# ディレクトリを作る。新しく作ったときだけ権限を 700 にする（既存の共有ディレクトリの権限は変えない）。
+# 印は、新しく作ったか空のディレクトリにだけ置く。既存の共有ディレクトリ（他のアプリのログなど）に印を置くと、
+# アンインストールでその中身ごと削除してしまうため
 #   $1: ディレクトリ  $2: 1 なら印を置く
 ytlr_make_private_dir() {
+	local created=0
 	if [ ! -d "$1" ]; then
 		mkdir -p "$1"
 		chmod 700 "$1"
+		created=1
 	fi
-	if [ "${2:-0}" = "1" ] && [ ! -e "$1/$YTLR_MARKER_FILE" ]; then
+	if [ "${2:-0}" != "1" ] || [ -e "$1/$YTLR_MARKER_FILE" ]; then return 0; fi
+	if [ "$created" = "1" ] || [ -z "$(find "$1" -mindepth 1 -print -quit 2>/dev/null)" ]; then
 		printf 'YouTube Live Recorder のディレクトリです。アンインストールで削除してよい場所の目印にします。\n' >"$1/$YTLR_MARKER_FILE"
+	else
+		ytlr_warn "既存のディレクトリのため、アンインストールでは削除しません: $1"
 	fi
 }
 

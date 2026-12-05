@@ -233,7 +233,7 @@ scripts/uninstall/uninstall.sh --delete-data   # 設定・DB・ログを確認�
 4. 設定・DB（バックアップを含む）・ログを削除するかを確かめる。**既定は残す**。削除を選んでも、次の場合は削除しない
    - サーバーがまだ動いている（LaunchAgent を停止した場合は、止まるまで 70 秒まで待つ）
    - 削除する場所が、ルート・ホーム・リポジトリ・録画データの保存先そのものか、それらを含むか、録画データの保存先の中（`partial/` など）にある（「.」「..」・シンボリックリンクを解決してから判定する）
-   - 削除する場所が、既定の場所（`~/Library/Application Support/YouTubeLiveRecorder`・`~/Library/Logs/YouTubeLiveRecorder`）でも、セットアップが置く印（`.youtube-live-recorder`）のある場所でもない
+   - 削除する場所が、既定の場所（`~/Library/Application Support/YouTubeLiveRecorder`・`~/Library/Logs/YouTubeLiveRecorder`）でも、セットアップが置く印（`.youtube-live-recorder`）のある場所でもない。印は、セットアップが新しく作ったか空のディレクトリにだけ置く（既存の共有ディレクトリは削除しない）
    - 削除する場所に録画ファイル・部分ファイル（`.mp4`・`.mkv`・`.m4a`・`.webm`・`.part`）がある
    - 保存先の指定（`YTLR_DATA_DIR`・`YTLR_LOG_DIR`・`YTLR_RECORDINGS_DIR`）が、インストール時の plist と違う。インストール時と同じ指定で実行し直す
    - シンボリックリンクの場合は、リンク先の中身を削除し、リンク自体は残す

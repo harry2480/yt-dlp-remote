@@ -340,6 +340,18 @@ describe('scripts/setup/setup.sh（初期セットアップ）', () => {
 	});
 });
 
+describe('削除許可の印', () => {
+	it('既存の中身のあるディレクトリには印を置かない', () => {
+		mkdirSync(logDir(), { recursive: true });
+		writeFileSync(path.join(logDir(), 'other-app.log'), 'other');
+		mkdirSync(agentsDir(), { recursive: true });
+		const result = run('scripts/install/install-launchagent.sh');
+		expect(result.status).toBe(0);
+		expect(existsSync(path.join(logDir(), MARKER))).toBe(false);
+		expect(result.stderr).toContain('既存のディレクトリのため');
+	});
+});
+
 describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 	beforeEach(() => {
 		mkdirSync(agentsDir(), { recursive: true });

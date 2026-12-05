@@ -1,7 +1,7 @@
+import { describe, expect, it, vi } from 'vitest';
 import { GenerateJokeUseCase } from '@/backend/application/usecases/generate-joke.usecase';
 import type { AiGateway } from '@/backend/domain/gateways/ai.gateway';
 import type { JokeRepository } from '@/backend/domain/repositories/joke.repository';
-import { describe, expect, it, vi } from 'vitest';
 
 describe('GenerateJokeUseCase', () => {
 	function createMocks() {

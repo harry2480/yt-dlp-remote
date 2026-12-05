@@ -10,31 +10,31 @@
 
 ## ドキュメント
 
-| 文書 | 内容 |
-|---|---|
-| [要件定義](docs/要件定義.md) | 機能・非機能要件。プロジェクトの正本 |
-| [アーキテクチャ](docs/architecture.md) | 構成、処理フロー、状態管理、プロジェクト構成 |
-| [API設計](docs/api.md) | REST API と SSE の仕様 |
-| [セットアップ](docs/setup.md) | 導入、Tailscale 設定、更新、アンインストール |
-| [運用ガイド](docs/operations.md) | 常駐、ストレージ、電源、ログ、障害時の動作 |
-| [トラブルシューティング](docs/troubleshooting.md) | 症状別の確認と対処 |
-| [セキュリティ](docs/security.md) | 認証、APIトークン、コマンド実行の安全対策 |
-| [テスト方針](docs/testing.md) | 単体・結合・E2E・実機テストの方針 |
-| [Loop Engineering](docs/loop-engineering.md) | Issue から PR までを反復する運用（任意） |
+| 文書                                              | 内容                                         |
+| ------------------------------------------------- | -------------------------------------------- |
+| [要件定義](docs/要件定義.md)                      | 機能・非機能要件。プロジェクトの正本         |
+| [アーキテクチャ](docs/architecture.md)            | 構成、処理フロー、状態管理、プロジェクト構成 |
+| [API設計](docs/api.md)                            | REST API と SSE の仕様                       |
+| [セットアップ](docs/setup.md)                     | 導入、Tailscale 設定、更新、アンインストール |
+| [運用ガイド](docs/operations.md)                  | 常駐、ストレージ、電源、ログ、障害時の動作   |
+| [トラブルシューティング](docs/troubleshooting.md) | 症状別の確認と対処                           |
+| [セキュリティ](docs/security.md)                  | 認証、APIトークン、コマンド実行の安全対策    |
+| [テスト方針](docs/testing.md)                     | 単体・結合・E2E・実機テストの方針            |
+| [Loop Engineering](docs/loop-engineering.md)      | Issue から PR までを反復する運用（任意）     |
 
 ## 技術スタック
 
-| 分類 | 採用 |
-|---|---|
-| 言語・ランタイム | TypeScript / Node.js LTS |
-| フロントエンド | React + Vite、Tailwind CSS / shadcn/ui |
-| バックエンド | Hono（REST + SSE） |
-| DB | SQLite（better-sqlite3）、Drizzle ORM |
-| 録画 | yt-dlp、FFmpeg / FFprobe |
-| 常駐・電源 | launchd（LaunchAgent）、caffeinate |
-| テスト | Vitest、Playwright |
-| Lint | Biome |
-| パッケージ管理 | pnpm（workspace） |
+| 分類             | 採用                                   |
+| ---------------- | -------------------------------------- |
+| 言語・ランタイム | TypeScript / Node.js LTS               |
+| フロントエンド   | React + Vite、Tailwind CSS / shadcn/ui |
+| バックエンド     | Hono（REST + SSE）                     |
+| DB               | SQLite（better-sqlite3）、Drizzle ORM  |
+| 録画             | yt-dlp、FFmpeg / FFprobe               |
+| 常駐・電源       | launchd（LaunchAgent）、caffeinate     |
+| テスト           | Vitest、Playwright                     |
+| Lint             | Biome                                  |
+| パッケージ管理   | pnpm（workspace）                      |
 
 ## プロジェクト構成
 

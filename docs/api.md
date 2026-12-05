@@ -22,48 +22,48 @@
 
 ### 1.2 エラー
 
-| HTTP Status | 用途 |
-|---|---|
-| 400 | 入力不正 |
-| 401 | 未認証 |
-| 403 | 権限不足（APIトークンのスコープ不足を含む） |
-| 404 | 対象なし |
-| 409 | 重複・状態競合（例：同一動画IDの録画が既に実行中） |
-| 422 | 実行条件不成立（例：依存ツールが不足、録画受付停止中） |
-| 429 | リクエスト過多（ログイン試行の制限を含む） |
-| 500 | 内部エラー |
-| 503 | サービス利用不可（DB障害時の新規実行停止を含む） |
-| 507 | ストレージ容量不足 |
+| HTTP Status | 用途                                                   |
+| ----------- | ------------------------------------------------------ |
+| 400         | 入力不正                                               |
+| 401         | 未認証                                                 |
+| 403         | 権限不足（APIトークンのスコープ不足を含む）            |
+| 404         | 対象なし                                               |
+| 409         | 重複・状態競合（例：同一動画IDの録画が既に実行中）     |
+| 422         | 実行条件不成立（例：依存ツールが不足、録画受付停止中） |
+| 429         | リクエスト過多（ログイン試行の制限を含む）             |
+| 500         | 内部エラー                                             |
+| 503         | サービス利用不可（DB障害時の新規実行停止を含む）       |
+| 507         | ストレージ容量不足                                     |
 
 エラーレスポンスは構造化します（`code`、`message`、`requestId` を含む形式を想定）。詳細な形式は未決事項です。
 
 ## 2. 認証API
 
-| Method | Endpoint | 用途 |
-|---|---|---|
-| POST | `/auth/login` | ログイン（セッションCookieを発行） |
-| POST | `/auth/logout` | ログアウト（セッションを失効） |
-| GET | `/auth/session` | セッション確認 |
-| GET | `/auth/tokens` | APIトークン一覧 |
-| POST | `/auth/tokens` | APIトークン発行（平文は発行時のみ返す） |
-| DELETE | `/auth/tokens/:id` | APIトークン失効 |
+| Method | Endpoint           | 用途                                    |
+| ------ | ------------------ | --------------------------------------- |
+| POST   | `/auth/login`      | ログイン（セッションCookieを発行）      |
+| POST   | `/auth/logout`     | ログアウト（セッションを失効）          |
+| GET    | `/auth/session`    | セッション確認                          |
+| GET    | `/auth/tokens`     | APIトークン一覧                         |
+| POST   | `/auth/tokens`     | APIトークン発行（平文は発行時のみ返す） |
+| DELETE | `/auth/tokens/:id` | APIトークン失効                         |
 
 初回の管理者設定はMac上のローカルセットアップコマンドで行い、APIからは行いません（§15.2）。
 
 ## 3. 録画API
 
-| Method | Endpoint | 用途 |
-|---|---|---|
-| GET | `/recordings` | 録画一覧（検索・絞り込み・並び替え） |
-| POST | `/recordings` | 即時録画 |
-| GET | `/recordings/:id` | 録画詳細 |
-| POST | `/recordings/:id/stop` | 録画停止 |
-| POST | `/recordings/:id/retry` | 再実行 |
-| DELETE | `/recordings/:id` | 履歴削除（動画ファイルは削除しない） |
-| DELETE | `/recordings/:id/files/:fileId` | ファイル削除（録画中のファイルは不可） |
-| GET | `/recordings/:id/logs` | 録画ログ |
-| GET | `/recordings/:id/files/:fileId/video` | 動画再生（P2） |
-| GET | `/recordings/:id/files/:fileId/download` | 動画取得（P2） |
+| Method | Endpoint                                 | 用途                                   |
+| ------ | ---------------------------------------- | -------------------------------------- |
+| GET    | `/recordings`                            | 録画一覧（検索・絞り込み・並び替え）   |
+| POST   | `/recordings`                            | 即時録画                               |
+| GET    | `/recordings/:id`                        | 録画詳細                               |
+| POST   | `/recordings/:id/stop`                   | 録画停止                               |
+| POST   | `/recordings/:id/retry`                  | 再実行                                 |
+| DELETE | `/recordings/:id`                        | 履歴削除（動画ファイルは削除しない）   |
+| DELETE | `/recordings/:id/files/:fileId`          | ファイル削除（録画中のファイルは不可） |
+| GET    | `/recordings/:id/logs`                   | 録画ログ                               |
+| GET    | `/recordings/:id/files/:fileId/video`    | 動画再生（P2）                         |
+| GET    | `/recordings/:id/files/:fileId/download` | 動画取得（P2）                         |
 
 録画履歴の削除と動画ファイルの削除は別のAPIです（§FR-011）。
 
@@ -71,13 +71,13 @@
 
 ```json
 {
-  "url": "https://www.youtube.com/watch?v=VIDEO_ID",
-  "quality": "1080p",
-  "liveFromStart": true,
-  "waitForLive": true,
-  "endCondition": {
-    "type": "stream_end"
-  }
+	"url": "https://www.youtube.com/watch?v=VIDEO_ID",
+	"quality": "1080p",
+	"liveFromStart": true,
+	"waitForLive": true,
+	"endCondition": {
+		"type": "stream_end"
+	}
 }
 ```
 
@@ -90,14 +90,14 @@
 
 ## 4. 予約API
 
-| Method | Endpoint | 用途 |
-|---|---|---|
-| GET | `/schedules` | 予約一覧（時系列順） |
-| POST | `/schedules` | 予約作成 |
-| GET | `/schedules/:id` | 予約詳細 |
-| PATCH | `/schedules/:id` | 予約変更（未実行の予約のみ） |
-| DELETE | `/schedules/:id` | 予約取消（未実行の予約のみ） |
-| POST | `/schedules/:id/duplicate` | 予約複製 |
+| Method | Endpoint                   | 用途                         |
+| ------ | -------------------------- | ---------------------------- |
+| GET    | `/schedules`               | 予約一覧（時系列順）         |
+| POST   | `/schedules`               | 予約作成                     |
+| GET    | `/schedules/:id`           | 予約詳細                     |
+| PATCH  | `/schedules/:id`           | 予約変更（未実行の予約のみ） |
+| DELETE | `/schedules/:id`           | 予約取消（未実行の予約のみ） |
+| POST   | `/schedules/:id/duplicate` | 予約複製                     |
 
 実行を開始した予約は変更・取消できません。録画停止で制御します（§FR-010）。
 
@@ -105,15 +105,15 @@
 
 ```json
 {
-  "url": "https://www.youtube.com/watch?v=VIDEO_ID",
-  "scheduledAt": "2026-12-20T18:00:00+09:00",
-  "quality": "1080p",
-  "liveFromStart": true,
-  "waitForLive": true,
-  "maxWaitSeconds": 7200,
-  "endCondition": {
-    "type": "stream_end"
-  }
+	"url": "https://www.youtube.com/watch?v=VIDEO_ID",
+	"scheduledAt": "2026-12-20T18:00:00+09:00",
+	"quality": "1080p",
+	"liveFromStart": true,
+	"waitForLive": true,
+	"maxWaitSeconds": 7200,
+	"endCondition": {
+		"type": "stream_end"
+	}
 }
 ```
 
@@ -121,16 +121,16 @@
 
 ## 5. システムAPI
 
-| Method | Endpoint | 用途 |
-|---|---|---|
-| GET | `/system` | システム情報 |
-| GET | `/health` | ヘルスチェック |
-| GET | `/system/storage` | ストレージ情報 |
-| GET | `/system/dependencies` | 依存ツール情報（バージョン・実行ファイルパス） |
-| GET | `/settings` | 設定取得 |
-| PATCH | `/settings` | 設定変更（Web UIから変更不可の項目は除く） |
-| GET | `/events` | SSE（録画・予約・システムの状態通知） |
-| POST | `/metadata/resolve` | YouTubeメタデータ取得 |
+| Method | Endpoint               | 用途                                           |
+| ------ | ---------------------- | ---------------------------------------------- |
+| GET    | `/system`              | システム情報                                   |
+| GET    | `/health`              | ヘルスチェック                                 |
+| GET    | `/system/storage`      | ストレージ情報                                 |
+| GET    | `/system/dependencies` | 依存ツール情報（バージョン・実行ファイルパス） |
+| GET    | `/settings`            | 設定取得                                       |
+| PATCH  | `/settings`            | 設定変更（Web UIから変更不可の項目は除く）     |
+| GET    | `/events`              | SSE（録画・予約・システムの状態通知）          |
+| POST   | `/metadata/resolve`    | YouTubeメタデータ取得                          |
 
 `/metadata/resolve` は利用者が指定した任意URLを取得しません。動画IDを検証し、許可された形式のURLを再構築してから取得します（[security.md](security.md) §6）。
 
@@ -138,11 +138,11 @@
 
 `GET /api/v1/events` で接続します。
 
-| イベント | 内容 |
-|---|---|
-| `recording.created` / `started` / `progress` / `stopping` / `completed` / `failed` / `retrying` | 録画の状態変化 |
-| `schedule.created` / `updated` / `cancelled` / `dispatched` | 予約の状態変化 |
-| `system.storage_warning` / `system.status` | 容量警告・システム状態 |
+| イベント                                                                                        | 内容                   |
+| ----------------------------------------------------------------------------------------------- | ---------------------- |
+| `recording.created` / `started` / `progress` / `stopping` / `completed` / `failed` / `retrying` | 録画の状態変化         |
+| `schedule.created` / `updated` / `cancelled` / `dispatched`                                     | 予約の状態変化         |
+| `system.storage_warning` / `system.status`                                                      | 容量警告・システム状態 |
 
 - 進捗通知は最大1秒に1回とします。
 - ハートビートを定期送信します（既定15秒）。

@@ -1,9 +1,9 @@
 'use client';
 
-import { Button } from '@/frontend/components/ui/button';
-import { Input } from '@/frontend/components/ui/input';
 import { Loader2, Sparkles } from 'lucide-react';
 import { useActionState, useRef } from 'react';
+import { Button } from '@/frontend/components/ui/button';
+import { Input } from '@/frontend/components/ui/input';
 
 type ActionState = { error?: string; success?: boolean };
 

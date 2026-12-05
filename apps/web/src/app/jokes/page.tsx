@@ -1,8 +1,8 @@
+import { MessageSquarePlus } from 'lucide-react';
 import { generateJokeAction } from '@/backend/presentation/actions/joke.action';
 import { jokeListLoader } from '@/backend/presentation/loaders/joke.loader';
 import { JokeForm } from '@/frontend/components/joke-form';
 import { Card, CardContent, CardHeader, CardTitle } from '@/frontend/components/ui/card';
-import { MessageSquarePlus } from 'lucide-react';
 
 export default async function JokesPage() {
 	const jokes = await jokeListLoader();

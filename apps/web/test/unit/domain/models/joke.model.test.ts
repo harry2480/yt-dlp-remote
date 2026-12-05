@@ -1,5 +1,5 @@
-import { Joke } from '@/backend/domain/models/joke.model';
 import { describe, expect, it } from 'vitest';
+import { Joke } from '@/backend/domain/models/joke.model';
 
 describe('Joke.create', () => {
 	it('正常にJokeを生成できる', () => {

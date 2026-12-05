@@ -10,6 +10,33 @@ describe('retryDelayMs', () => {
 });
 
 describe('decideRetry', () => {
+	it('yt-dlp の異常終了もリトライする（§17.5）', () => {
+		expect(
+			decideRetry({ retryCount: 0, stopReason: 'process_error', userRequestedStop: false }),
+		).toEqual({
+			retry: true,
+			delayMs: 10_000,
+		});
+	});
+
+	it('再開時点で終了期限を過ぎるならリトライしない', () => {
+		const base = { retryCount: 1, stopReason: 'network_error', userRequestedStop: false } as const;
+		expect(decideRetry({ ...base, now: 0, deadlineAt: 20_001 })).toEqual({
+			retry: true,
+			delayMs: 20_000,
+		});
+		expect(decideRetry({ ...base, now: 0, deadlineAt: 20_000 })).toEqual({ retry: false });
+		expect(() => decideRetry({ ...base, deadlineAt: 1 })).toThrow();
+	});
+
+	it('不正なリトライ回数は拒否する', () => {
+		for (const retryCount of [Number.NaN, -1, 1.5]) {
+			expect(() =>
+				decideRetry({ retryCount, stopReason: 'network_error', userRequestedStop: false }),
+			).toThrow(RangeError);
+		}
+	});
+
 	it('ネットワーク障害は最大 3 回までリトライする', () => {
 		expect(
 			decideRetry({ retryCount: 0, stopReason: 'network_error', userRequestedStop: false }),
@@ -47,7 +74,6 @@ describe('decideRetry', () => {
 		'duration_limit',
 		'maximum_duration',
 		'disk_full',
-		'process_error',
 		'host_shutdown',
 		'unknown',
 	] as const)('%s はリトライしない', (stopReason) => {

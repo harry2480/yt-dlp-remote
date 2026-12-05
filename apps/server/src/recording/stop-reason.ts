@@ -27,6 +27,10 @@ type StopSignals = {
 };
 
 /**
+ * 停止理由は、停止処理を始めた時点（停止要求の記録、容量不足の検出など）で確定して DB に保存し、
+ * 後から観測した事実で上書きしない。この関数は、理由が未確定のままプロセスが終了した場合に
+ * 観測した事実から理由を決めるために使う。
+ *
  * 停止理由の優先順位。上にあるほど「停止を引き起こした原因」として優先する。
  * 利用者やシステムが意図して止めた理由を、その結果として起きた現象（プロセス終了など）より優先する。
  */
@@ -37,6 +41,7 @@ const PRIORITY: readonly [keyof StopSignals, StopReason][] = [
 	['maximumDurationReached', 'maximum_duration'],
 	['durationLimitReached', 'duration_limit'],
 	['scheduledEndReached', 'scheduled_end'],
+	// 回線断を yt-dlp が配信終了と区別できない場合の扱いは Phase 0（#17）の実機検証で確定する（暫定）
 	['streamEnded', 'stream_ended'],
 	['networkError', 'network_error'],
 	['processError', 'process_error'],
@@ -51,7 +56,11 @@ export function determineStopReason(signals: StopSignals): StopReason {
 	return 'unknown';
 }
 
-/** 意図した終了（正常に録画を終えたとみなせる理由） */
+/**
+ * 意図した終了（正常に録画を終えたとみなせる理由）。
+ * maximum_duration はシステムの安全上限による打ち切りだが、利用者が設定した上限どおりの終了として
+ * 障害（partial）とは区別する。
+ */
 const INTENDED_STOP_REASONS: readonly StopReason[] = [
 	'stream_ended',
 	'user_requested',
@@ -64,18 +73,30 @@ export function isIntendedStop(reason: StopReason): boolean {
 	return INTENDED_STOP_REASONS.includes(reason);
 }
 
+type FinalStatusInput = {
+	reason: StopReason;
+	/** FFprobe で読み取り可能と確認できたファイルがある */
+	hasValidFile: boolean;
+	/** 録画（recording）まで進んだことがある */
+	recordingStarted: boolean;
+};
+
 /**
- * ファイル処理後の最終ステータスを決める。
+ * 停止処理・ファイル処理後の最終ステータスを決める。
  * - 意図した終了で有効なファイルがある → completed（手動停止も含む）
  * - 障害で終わったが有効なファイルがある → partial
+ * - 録画開始前に利用者が止めた → cancelled（録画失敗として扱わない）
  * - 有効なファイルが無い → ホスト終了なら interrupted、それ以外は failed
  */
 export function resolveFinalStatus(
-	reason: StopReason,
-	hasValidFile: boolean,
-): Extract<RecordingStatus, 'completed' | 'partial' | 'failed' | 'interrupted'> {
+	input: FinalStatusInput,
+): Extract<RecordingStatus, 'completed' | 'partial' | 'cancelled' | 'failed' | 'interrupted'> {
+	const { reason, hasValidFile, recordingStarted } = input;
 	if (hasValidFile) {
 		return isIntendedStop(reason) ? 'completed' : 'partial';
+	}
+	if (reason === 'user_requested' && !recordingStarted) {
+		return 'cancelled';
 	}
 	return reason === 'host_shutdown' ? 'interrupted' : 'failed';
 }

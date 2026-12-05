@@ -32,7 +32,7 @@ describe('determineStopReason', () => {
 		expect(determineStopReason({ diskFull: true, networkError: true })).toBe('disk_full');
 	});
 
-	it('配信終了とネットワーク障害が同時なら配信終了とする', () => {
+	it('配信終了とネットワーク障害が同時なら配信終了とする（暫定。#17 の実機検証で確定）', () => {
 		expect(determineStopReason({ streamEnded: true, networkError: true })).toBe('stream_ended');
 	});
 });
@@ -56,17 +56,39 @@ describe('isIntendedStop', () => {
 
 describe('resolveFinalStatus', () => {
 	it('手動停止で有効なファイルがあれば completed', () => {
-		expect(resolveFinalStatus('user_requested', true)).toBe('completed');
+		expect(
+			resolveFinalStatus({ reason: 'user_requested', hasValidFile: true, recordingStarted: true }),
+		).toBe('completed');
 	});
 
 	it('障害で終わっても有効なファイルがあれば partial', () => {
-		expect(resolveFinalStatus('network_error', true)).toBe('partial');
-		expect(resolveFinalStatus('disk_full', true)).toBe('partial');
+		expect(
+			resolveFinalStatus({ reason: 'network_error', hasValidFile: true, recordingStarted: true }),
+		).toBe('partial');
+		expect(
+			resolveFinalStatus({ reason: 'disk_full', hasValidFile: true, recordingStarted: true }),
+		).toBe('partial');
+	});
+
+	it('録画開始前（配信開始待ちなど）に手動停止した場合は cancelled', () => {
+		expect(
+			resolveFinalStatus({
+				reason: 'user_requested',
+				hasValidFile: false,
+				recordingStarted: false,
+			}),
+		).toBe('cancelled');
 	});
 
 	it('有効なファイルが無ければ failed、ホスト終了なら interrupted', () => {
-		expect(resolveFinalStatus('user_requested', false)).toBe('failed');
-		expect(resolveFinalStatus('process_error', false)).toBe('failed');
-		expect(resolveFinalStatus('host_shutdown', false)).toBe('interrupted');
+		expect(
+			resolveFinalStatus({ reason: 'user_requested', hasValidFile: false, recordingStarted: true }),
+		).toBe('failed');
+		expect(
+			resolveFinalStatus({ reason: 'process_error', hasValidFile: false, recordingStarted: true }),
+		).toBe('failed');
+		expect(
+			resolveFinalStatus({ reason: 'host_shutdown', hasValidFile: false, recordingStarted: true }),
+		).toBe('interrupted');
 	});
 });

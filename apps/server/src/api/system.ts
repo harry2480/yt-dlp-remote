@@ -1,6 +1,7 @@
 import {
 	ACTIVE_RECORDING_STATUSES,
 	type DependenciesResponse,
+	type PowerStatusResponse,
 	type StorageStatusResponse,
 	type SystemInfoResponse,
 } from '@app/shared';
@@ -28,6 +29,8 @@ type SystemRoutesDeps = {
 	storageRoot?: string;
 	checkStorage?: () => CapacityStatus;
 	dependencies?: DependencyChecker;
+	/** スリープ防止の状態（§16.3） */
+	powerStatus?: () => PowerStatusResponse;
 	now?: () => Date;
 };
 
@@ -53,6 +56,7 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 			nodeVersion: process.version,
 			platform: process.platform,
 			activeRecordings,
+			power: deps.powerStatus?.() ?? null,
 		});
 	});
 

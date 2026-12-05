@@ -1,4 +1,4 @@
-import type { RecordingResponse } from '@app/shared';
+import type { PowerStatusResponse, RecordingResponse } from '@app/shared';
 import { CalendarPlus, CircleAlert, Radio } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -13,8 +13,8 @@ import {
 	useDependencies,
 	useNextSchedule,
 	useRecentResults,
-	useSettings,
 	useStorageStatus,
+	useSystemInfo,
 } from './queries';
 
 /** 失敗として目立たせるステータス */
@@ -87,12 +87,28 @@ function StorageCard() {
 	);
 }
 
+function powerText(power: PowerStatusResponse): string {
+	if (power.onBattery === null) return '電源：不明';
+	const source = power.onBattery ? 'バッテリー' : 'AC 電源';
+	return power.batteryPercent === null
+		? `電源：${source}`
+		: `電源：${source}（${power.batteryPercent}%）`;
+}
+
 function SleepCard() {
-	const settings = useSettings();
-	const mode = settings.data?.settings.prevent_sleep_on_ac;
+	const system = useSystemInfo();
+	const power = system.data?.power;
+	if (!system.data) return <Card title="スリープ防止">{loadingText(system.isError)}</Card>;
+	if (!power) return <Card title="スリープ防止">確認できません</Card>;
+	const suspended = power.onBattery === true && !power.preventOnBattery;
 	return (
-		<Card title="スリープ防止（AC 電源時の設定）">
-			{mode ? (SLEEP_PREVENTION_LABELS[mode] ?? mode) : loadingText(settings.isError)}
+		<Card title="スリープ防止">
+			{power.active ? 'スリープを防いでいます' : 'スリープを防いでいません'}
+			<p className="font-normal text-muted-foreground text-xs">
+				{`設定：${SLEEP_PREVENTION_LABELS[power.mode] ?? power.mode}`}
+				{suspended && '（バッテリー駆動中は無効）'}
+			</p>
+			<p className="font-normal text-muted-foreground text-xs">{powerText(power)}</p>
 		</Card>
 	);
 }

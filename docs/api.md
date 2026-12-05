@@ -256,7 +256,8 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 ### 5.1 システム API の動作
 
 - `GET /health`：認証なしで応答します（監視・起動確認のため）。DB を読めれば `200` と `{ "status": "ok" }`、読めなければ `503` と `{ "status": "error" }` を返します。構成や内部の情報は含めません。
-- `GET /system`：`version`、`serverTime`（UTC）、`timezone`、`startedAt`、`uptimeSeconds`、`nodeVersion`、`platform`、`activeRecordings`（未終了の録画数）を返します。
+- `GET /system`：`version`、`serverTime`（UTC）、`timezone`、`startedAt`、`uptimeSeconds`、`nodeVersion`、`platform`、`activeRecordings`（未終了の録画数）、`power` を返します。
+  - `power` は電源とスリープ防止の状態（§16.3）です：`{ onBattery, batteryPercent, mode, preventOnBattery, active }`。`onBattery`・`batteryPercent` は調べられなければ `null` です。`active` は caffeinate でスリープを防いでいるかどうかです。スリープ防止を動かしていない場合（テストなど）は `power: null` です。
 - `GET /system/storage`：保存先ルート（`root`）、`freeBytes`、`minimumFreeBytes`、`requiredBytes`、`workingBytes`、`canStartRecording`、`belowMinimum` を返します。容量を確かめられなければ `503`（`STORAGE_CHECK_FAILED`）です。
 - `GET /system/dependencies`：yt-dlp・FFmpeg・FFprobe の `name`、`path`（絶対パス）、`version`、`status`（`available` / `not_configured` / `unavailable`）を返します。
   - バージョンはシェルを介さずに調べます。yt-dlp には `--ignore-config` を付けます。利用者の環境変数は引き継ぎません。
@@ -297,7 +298,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 | `recording.*`（progress を除く） | `{ recordingId, status }`（`status` は変化後のステータス）                                                  |
 | `recording.progress`             | `{ recordingId, message }`（yt-dlp の `[download]` 進捗行のみ。パスや URL を含む行は送らない。最大200文字） |
 | `schedule.*`                     | `{ scheduleId, status }`                                                                                    |
-| `system.status`                  | `{ serverTime }`（接続直後に送る）                                                                          |
+| `system.status`                  | `{ serverTime }`（接続直後と、スリープ防止の状態が変わったときに送る）                                      |
 | `system.storage_warning`         | `{ freeBytes, minimumFreeBytes, requiredBytes }`（`requiredBytes` は新しい録画に必要な空き容量）            |
 | `heartbeat`                      | `{ serverTime }`（ハートビート）                                                                            |
 

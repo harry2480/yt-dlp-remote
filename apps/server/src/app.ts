@@ -1,4 +1,4 @@
-import { API_BASE_PATH } from '@app/shared';
+import { API_BASE_PATH, type PowerStatusResponse } from '@app/shared';
 import { Hono } from 'hono';
 import { createAuthRoutes } from './api/auth';
 import { createEventRoutes } from './api/events';
@@ -40,6 +40,8 @@ type AppDeps = {
 	storageRoot?: string;
 	/** 依存ツール（yt-dlp・FFmpeg・FFprobe）の情報 */
 	dependencies?: DependencyChecker;
+	/** 電源とスリープ防止の状態（GET /system、§16.3） */
+	powerStatus?: () => PowerStatusResponse;
 	/** 変更できない設定（server_host・server_port）の実際の値 */
 	readOnlySettings?: Partial<ReadOnlySettings>;
 	/** アプリのバージョンとプロセスの起動時刻（GET /system） */
@@ -113,6 +115,7 @@ export function createApp(deps: AppDeps) {
 			storageRoot: deps.storageRoot,
 			checkStorage: storage ? () => storage.current() : undefined,
 			dependencies: deps.dependencies,
+			powerStatus: deps.powerStatus,
 		}),
 	);
 	app.route(

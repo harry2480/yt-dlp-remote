@@ -128,4 +128,21 @@ describe('planQueue', () => {
 		});
 		expect(result).toEqual({ expired: [], launch: [] });
 	});
+
+	it('配信開始待ちのジョブは、待機キューの期限を過ぎても missed にしない（終了時刻の超過は除く）', () => {
+		const old = new Date(NOW.getTime() - 2 * GRACE);
+		const result = planQueue(
+			[
+				job('w1', { waitForLive: true, requestedAt: old }),
+				job('w2', {
+					waitForLive: true,
+					requestedAt: old,
+					endType: 'end_at',
+					endAt: new Date(NOW.getTime() - MINUTE),
+				}),
+			],
+			{ now: NOW, availableSlots: 3, availableWaitingSlots: 0, missedGraceMs: GRACE },
+		);
+		expect(result).toEqual({ expired: [{ id: 'w2', reason: 'end_passed' }], launch: [] });
+	});
 });

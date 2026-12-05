@@ -17,6 +17,7 @@ export type MockScenario =
 	| 'flaky'
 	| 'unmerged'
 	| 'never-live'
+	| 'never-live-flaky'
 	| 'auth-required';
 
 /** 模擬の FFmpeg・FFprobe（test/fixtures/mock-ffmpeg.mjs、mock-ffprobe.mjs）を使う録画後の処理 */

@@ -74,7 +74,7 @@ function finish(code) {
 	process.exit(code);
 }
 
-if (scenario === 'never-live') {
+if (scenario === 'never-live' || scenario === 'never-live-flaky') {
 	// 配信が始まらないまま待機し続ける。止められたら何も書かずに終わる
 	process.on('SIGINT', () => process.exit(1));
 } else if (scenario === 'ignore-sigint') {
@@ -122,6 +122,17 @@ switch (scenario) {
 		process.stdout.write('[download] 100% of 2.00KiB\n');
 		await sleep(50);
 		finish(0);
+		break;
+	case 'never-live-flaky':
+		// 1 回目の試行は待機中にネットワークエラーで終わり、2 回目以降は配信が始まらないまま待ち続ける
+		if (outputPath.includes('/attempt-1/')) {
+			process.stdout.write('[wait] Waiting for the live stream to start\n');
+			await sleep(50);
+			process.stderr.write('ERROR: Unable to download: HTTP Error 503 (network)\n');
+			process.exit(1);
+		}
+		process.stdout.write('[wait] Waiting for the live stream to start\n');
+		setInterval(() => {}, 1_000);
 		break;
 	case 'never-live':
 		if (!args.includes('--wait-for-video')) {

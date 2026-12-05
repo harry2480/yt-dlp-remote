@@ -32,8 +32,8 @@ const ACCESS_RESTRICTED_PATTERNS = [
 	/This live (?:stream|event) (?:recording )?is not available/i,
 	/video (?:has been|was) removed/i,
 	/Video unavailable/i,
-	/HTTP Error 40[13]/i,
 ];
+// HTTP Error 403 は含めない。署名付き URL の期限切れなど、再試行（URL の取り直し）で回復する場合がある
 
 /** 認証要求・アクセス制限・削除・非公開で、再試行しても録画できない終了か */
 export function isAccessRestricted(stderrTail: string): boolean {

@@ -118,4 +118,16 @@ describe('配信開始待機（FR-003）', () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(ids.map((id) => recording(id)?.status).sort()).toEqual(['queued', 'waiting', 'waiting']);
 	});
+
+	it('配信開始前に再試行しても、最初に待機に入った時点からの最大待機時間で missed にする', async () => {
+		const app = setup('never-live-flaky', { maxLiveWaitMs: 500 });
+		const id = await post(app, 6);
+		const finished = await waitFor(
+			() => recording(id),
+			(r) => r?.status === 'missed',
+			3_000,
+		);
+		expect(finished).toMatchObject({ errorCode: 'LIVE_WAIT_EXPIRED', retryCount: 1 });
+		expect(statusHistory(id)).toEqual(['waiting', 'retrying', 'starting', 'missed']);
+	});
 });

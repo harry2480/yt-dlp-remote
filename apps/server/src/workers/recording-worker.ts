@@ -144,6 +144,11 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const waitingJobs = new Set<string>();
 	/** 最大待機時間を過ぎたため止めたジョブ。終了後に missed にする */
 	const liveWaitExpired = new Set<string>();
+	/**
+	 * 配信開始を待つ期限（ミリ秒の時刻）。最初に waiting に入った時点から数え、
+	 * 配信開始前に再試行で起動し直しても引き継ぐ（FR-003）
+	 */
+	const liveWaitDeadlines = new Map<string, number>();
 	const missedGraceMs = options.missedGraceMs ?? 30 * 60_000;
 	const maxRecordingDurationMs = options.maxRecordingDurationMs ?? 24 * 60 * 60_000;
 	const retryPolicy = options.retryPolicy ?? DEFAULT_RETRY_POLICY;
@@ -632,7 +637,17 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 	function launch(job: RecordingRow): void {
 		// 配信開始を待つジョブは、録画を始めるまで待機の枠で数える（同期的に数え、続く起動の判定に反映する）
-		if (job.status === 'waiting') waitingJobs.add(job.id);
+		// 配信開始前の再試行（starting で起動し直す）も、録画を始めるまでは待機として扱う
+		const stillWaiting =
+			job.status === 'waiting' ||
+			(job.waitForLive && job.startedAt === null && liveWaitDeadlines.has(job.id));
+		if (stillWaiting) {
+			waitingJobs.add(job.id);
+			if (!liveWaitDeadlines.has(job.id)) {
+				const limitMs = job.maxWaitSeconds !== null ? job.maxWaitSeconds * 1_000 : maxLiveWaitMs;
+				liveWaitDeadlines.set(job.id, now().getTime() + limitMs);
+			}
+		}
 		const promise = runAttempt(job)
 			.catch((error) => {
 				logger.error(
@@ -645,6 +660,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				running.delete(job.id);
 				waitingJobs.delete(job.id);
 				liveWaitExpired.delete(job.id);
+				// 再試行を待つ間は期限を残し、それ以外（確定・録画開始後）は消す
+				if (load(job.id)?.status !== 'retrying') liveWaitDeadlines.delete(job.id);
 				tick();
 			});
 		running.set(job.id, promise);
@@ -832,17 +849,14 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			});
 			processes.set(job.id, process);
 			if (waitingJobs.has(job.id)) {
-				const limitMs = job.maxWaitSeconds !== null ? job.maxWaitSeconds * 1_000 : maxLiveWaitMs;
+				const limitMs = Math.max(0, (liveWaitDeadlines.get(job.id) ?? 0) - now().getTime());
 				liveWaitTimer = setTimeout(() => {
 					if (recordingStarted || !waitingJobs.has(job.id)) return;
 					// 最大待機時間までに配信が始まらなかった。待機をやめ、終了後に missed にする（FR-003）
 					liveWaitExpired.add(job.id);
 					jobLogger.warn({ limitMs }, '最大待機時間を過ぎたため、配信開始の待機をやめます');
-					process.signal('SIGINT');
-					killTimers.set(
-						job.id,
-						setTimeout(() => process.signal('SIGKILL'), gracefulStopTimeoutMs),
-					);
+					// 利用者の停止と同じ手順（プロセスの照合、SIGINT、猶予後の SIGKILL）で止める（§7.2）
+					void signalStop(job.id);
 				}, limitMs);
 			}
 			// 出力行には保存先のパスや URL が含まれるため、進捗行だけを通し、念のためマスクもする
@@ -859,7 +873,9 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			process.onRecordingStarted(() => {
 				recordingStarted = true;
 				// 録画を始めたら待機の枠を空け、録画の枠で数える
+				// 待機中の配信が始まった場合は、録画の上限を超えても録画を続ける（配信の取り逃しを避ける。FR-003）
 				waitingJobs.delete(job.id);
+				liveWaitDeadlines.delete(job.id);
 				clearTimeout(liveWaitTimer);
 				try {
 					const current = load(job.id);
@@ -889,7 +905,9 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 					.run();
 				jobLogger.info({ pid: process.pid, attemptNumber }, '録画プロセスを起動しました');
 				// 起動準備中に停止要求や終了処理が始まっていれば、ここで止める
-				if (shuttingDown || load(job.id)?.status === 'stopping') void signalStop(job.id);
+				if (shuttingDown || load(job.id)?.status === 'stopping' || liveWaitExpired.has(job.id)) {
+					void signalStop(job.id);
+				}
 			}
 			exit = await process.exited;
 		} catch (error) {
@@ -936,9 +954,11 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		if (!latest) return;
 		const exitReason = effectiveExitReason(latest, stopReason);
 
+		// 最大待機時間で止めたジョブは、止める間際に録画が始まっていても再試行しない
+		const stoppedForLiveWait = liveWaitExpired.delete(job.id);
 		// 最大待機時間を過ぎて止めたジョブは、録画を始めていなければ missed にする（FR-003）
 		if (
-			liveWaitExpired.delete(job.id) &&
+			stoppedForLiveWait &&
 			!recordingStarted &&
 			!files.some((file) => file.fileType === 'video') &&
 			canTransition(latest.status, 'missed')
@@ -964,7 +984,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		const accessRestricted = isAccessRestricted(exit.stderrTail);
 		if (accessRestricted) jobLogger.warn('認証要求またはアクセス制限のため、再試行しません');
 
-		if (!shuttingDown && !spawnFailed && !accessRestricted) {
+		if (!shuttingDown && !spawnFailed && !accessRestricted && !stoppedForLiveWait) {
 			const decision = decideRetry(
 				{
 					retryCount: latest.retryCount,

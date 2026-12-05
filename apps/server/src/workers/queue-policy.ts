@@ -49,7 +49,8 @@ function expiryOf(job: QueuedJob, now: Date, missedGraceMs: number): QueueExpiry
 	if (job.endType === 'end_at' && job.endAt && job.endAt.getTime() <= now.getTime()) {
 		return { id: job.id, reason: 'end_passed' };
 	}
-	if (now.getTime() - job.requestedAt.getTime() > missedGraceMs) {
+	// 配信開始待ちのジョブは、待機の枠が空くまで queued で待つ（FR-003）。待機キューの期限では missed にしない
+	if (!job.waitForLive && now.getTime() - job.requestedAt.getTime() > missedGraceMs) {
 		return { id: job.id, reason: 'wait_expired' };
 	}
 	return null;

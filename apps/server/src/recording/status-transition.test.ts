@@ -25,6 +25,8 @@ const EXPECTED: ReadonlySet<string> = new Set([
 	'waiting>interrupted',
 	'starting>recording',
 	'starting>retrying',
+	// 配信開始前の再試行で起動し直した待機が、最大待機時間を過ぎた（FR-003）
+	'starting>missed',
 	'starting>stopping',
 	'starting>failed',
 	'starting>interrupted',

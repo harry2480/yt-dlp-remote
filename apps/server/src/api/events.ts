@@ -1,10 +1,9 @@
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
-import { findValidSession } from '../auth/session';
+import { findValidSession, SESSION_COOKIE_NAME } from '../auth/session';
 import type { AppDatabase } from '../database/client';
 import type { EventBus } from '../events/event-bus';
-import { SESSION_COOKIE_NAME } from '../middleware/require-session';
 import { errorResponse } from './errors';
 
 /**

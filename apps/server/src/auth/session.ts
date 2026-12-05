@@ -8,6 +8,9 @@ import { sessions } from '../database/schema';
  * トークンは暗号学的に安全な乱数で作り、DB にはハッシュだけを保存する。
  */
 
+/** セッション Cookie の名前。__Host- 接頭辞で Secure・Path=/・Domain なしを強制する */
+export const SESSION_COOKIE_NAME = 'ytlr_session';
+
 /** session_expiration（既定 30 日、§19） */
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
 

@@ -1,14 +1,24 @@
-import { loginRequestSchema, type SessionResponse } from '@app/shared';
+import {
+	type ApiTokenListResponse,
+	createApiTokenRequestSchema,
+	loginRequestSchema,
+	type SessionResponse,
+} from '@app/shared';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getAdminPasswordHash } from '../auth/admin-credential';
+import { createApiToken, listApiTokens, revokeApiToken } from '../auth/api-token';
 import type { LoginRateLimiter } from '../auth/login-rate-limiter';
 import { verifyPassword } from '../auth/password';
-import { createSession, findValidSession, revokeSession } from '../auth/session';
+import {
+	createSession,
+	findValidSession,
+	revokeSession,
+	SESSION_COOKIE_NAME,
+} from '../auth/session';
 import type { AppDatabase } from '../database/client';
 import { categoryLogger } from '../logging/logger';
 import type { RequestIdVariables } from '../middleware/request-id';
-import { SESSION_COOKIE_NAME } from '../middleware/require-session';
 import { errorResponse } from './errors';
 
 type AuthRoutesDeps = {
@@ -16,7 +26,10 @@ type AuthRoutesDeps = {
 	rateLimiter: LoginRateLimiter;
 };
 
-/** 認証 API（§11.2）。APIトークン（/auth/tokens）は Phase 5 で追加する */
+/**
+ * 認証 API（§11.2）。
+ * API トークンの管理（/auth/tokens）はセッションでだけ使える（API トークンでトークンを増やせない）
+ */
 export function createAuthRoutes(deps: AuthRoutesDeps) {
 	const app = new Hono<{ Variables: RequestIdVariables }>();
 
@@ -106,6 +119,42 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 			authenticated: true,
 			expiresAt: session.expiresAt.toISOString(),
 		});
+	});
+
+	app.get('/tokens', (c) => c.json<ApiTokenListResponse>({ items: listApiTokens(deps.db) }));
+
+	app.post('/tokens', async (c) => {
+		const parsed = createApiTokenRequestSchema.safeParse(await c.req.json().catch(() => undefined));
+		if (!parsed.success) {
+			return errorResponse(
+				c,
+				400,
+				'VALIDATION_ERROR',
+				'入力内容が正しくありません',
+				parsed.error.issues,
+			);
+		}
+		const created = createApiToken(deps.db, parsed.data);
+		// 平文のトークンはログに残さない
+		categoryLogger(c.get('logger'), 'security').info(
+			{ tokenId: created.id, scopes: created.scopes },
+			'API トークンを発行しました',
+		);
+		// 平文は発行時のこの応答でだけ返す。キャッシュさせない
+		c.header('Cache-Control', 'no-store');
+		return c.json(created, 201);
+	});
+
+	app.delete('/tokens/:id', (c) => {
+		const revoked = revokeApiToken(deps.db, c.req.param('id'));
+		if (!revoked) {
+			return errorResponse(c, 404, 'API_TOKEN_NOT_FOUND', 'API トークンが見つかりません');
+		}
+		categoryLogger(c.get('logger'), 'security').info(
+			{ tokenId: revoked.id },
+			'API トークンを失効させました',
+		);
+		return c.json(revoked);
 	});
 
 	return app;

@@ -8,6 +8,7 @@ import type { AppDatabase } from '../database/client';
 import { recordingStatusEvent } from '../events/recording-events';
 import { storageWarningEvent } from '../events/storage-events';
 import type { RequestIdVariables } from '../middleware/request-id';
+import { normalizeYouTubeUrl } from '../recording/youtube-url';
 import {
 	createImmediateRecording,
 	recordStorageShortage,
@@ -49,8 +50,32 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 			);
 		}
 
+		// 入力の誤りは容量に関係なく先に返す（容量不足の記録を誤った入力で増やさない）
+		const normalized = normalizeYouTubeUrl(parsed.data.url);
+		if (!normalized.ok) {
+			return errorResponse(c, 400, 'INVALID_YOUTUBE_URL', '対応していない YouTube URL です', {
+				reason: normalized.error,
+			});
+		}
+
 		// 空き容量が不足していれば新規録画を受け付けない（§8.5、§11.8）
-		const capacity = deps.checkStorage?.();
+		let capacity: CapacityStatus | undefined;
+		try {
+			capacity = deps.checkStorage?.();
+		} catch (error) {
+			c.get('logger')
+				.child({ category: 'storage' })
+				.error(
+					{ err: error, errorCode: 'STORAGE_CHECK_FAILED' },
+					'保存先の空き容量を確かめられませんでした',
+				);
+			return errorResponse(
+				c,
+				503,
+				'STORAGE_CHECK_FAILED',
+				'保存先の空き容量を確かめられないため、録画を受け付けられません',
+			);
+		}
 		if (capacity && !capacity.ok) {
 			recordStorageShortage({ db: deps.db }, capacity);
 			c.get('logger')

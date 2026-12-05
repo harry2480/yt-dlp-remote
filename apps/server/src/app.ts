@@ -27,7 +27,7 @@ type AppDeps = {
 	/** SSE のハートビートの間隔（sse_heartbeat_interval、既定 15 秒） */
 	sseHeartbeatIntervalMs?: number;
 	/** 保存先の空き容量の監視。録画の受付前に確かめる（§8.5） */
-	storage?: Pick<StorageMonitor, 'check'>;
+	storage?: Pick<StorageMonitor, 'current'>;
 };
 
 /** セッションなしで使える API（§15.2）。これ以外の API はすべてセッションが必要 */
@@ -73,7 +73,7 @@ export function createApp(deps: AppDeps) {
 			onRecordingQueued: deps.onRecordingQueued,
 			onRecordingStopRequested: deps.onRecordingStopRequested,
 			publish,
-			checkStorage: storage ? () => storage.check() : undefined,
+			checkStorage: storage ? () => storage.current() : undefined,
 		}),
 	);
 	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db, publish }));

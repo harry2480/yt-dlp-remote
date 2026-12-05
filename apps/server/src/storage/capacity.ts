@@ -20,13 +20,18 @@ type StorageUsage = VolumeStats & {
 };
 
 export type CapacityStatus = {
+	/** 新しい録画を始めてよいか（最低空き容量＋結合の作業領域があるか） */
 	ok: boolean;
+	/** 最低空き容量を下回っているか。下回ったら実行中の録画も止める */
+	belowMinimum: boolean;
 	freeBytes: number;
-	/** 必要な空き容量（最低空き容量＋結合の作業領域） */
+	/** 新しい録画を始めるのに必要な空き容量（最低空き容量＋結合の作業領域） */
 	requiredBytes: number;
 	minimumFreeBytes: number;
-	/** 結合の作業領域の見積もり */
+	/** 結合の作業領域の見積もり（実行中の録画の一時ファイルの合計） */
 	workingBytes: number;
+	/** 確かめた時刻（単調増加時計、ミリ秒） */
+	checkedAt: number;
 };
 
 /** 保存先ボリュームの総容量と空き容量（一般ユーザーが使える容量） */
@@ -76,20 +81,25 @@ export function readStorageUsage(
 
 /**
  * 空き容量が足りるか。FFmpeg の結合では元の断片と結合後のファイルが一時的に並ぶため、
- * 録画中のファイル（一時ファイル）と同じ大きさを作業領域として最低空き容量に上乗せする（§8.4）。
+ * 新しい録画を始める前は、実行中の録画の一時ファイルと同じ大きさを作業領域として最低空き容量に上乗せする（§8.4）。
+ * 録画中は最低空き容量だけを見る（作業領域まで見ると、録画が進むほど使える容量が半分に近づくため）。
  */
 export function evaluateCapacity(input: {
 	freeBytes: number;
 	minimumFreeBytes: number;
-	temporaryBytes: number;
+	/** 実行中の録画の一時ファイルの合計 */
+	workingBytes: number;
+	checkedAt?: number;
 }): CapacityStatus {
-	const workingBytes = Math.max(0, input.temporaryBytes);
+	const workingBytes = Math.max(0, input.workingBytes);
 	const requiredBytes = input.minimumFreeBytes + workingBytes;
 	return {
 		ok: input.freeBytes >= requiredBytes,
+		belowMinimum: input.freeBytes < input.minimumFreeBytes,
 		freeBytes: input.freeBytes,
 		requiredBytes,
 		minimumFreeBytes: input.minimumFreeBytes,
 		workingBytes,
+		checkedAt: input.checkedAt ?? performance.now(),
 	};
 }

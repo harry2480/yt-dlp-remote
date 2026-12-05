@@ -14,6 +14,7 @@ import {
 import { toProgressMessage } from '../events/progress-message';
 import { createProgressThrottle } from '../events/progress-throttle';
 import { recordingStatusEvent } from '../events/recording-events';
+import { storageWarningEvent } from '../events/storage-events';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { maskString } from '../logging/mask';
 import { resolveStopDeadline, type StopDeadline } from '../recording/end-condition';
@@ -27,6 +28,7 @@ import {
 import { DEFAULT_RETRY_POLICY, decideRetry } from '../recording/retry-policy';
 import { assertTransition, canTransition, isTerminalStatus } from '../recording/status-transition';
 import { resolveFinalStatus } from '../recording/stop-reason';
+import type { CapacityStatus } from '../storage/capacity';
 import { buildRecordingFileName } from '../storage/file-name';
 import {
 	ensureStorageLayout,
@@ -72,7 +74,7 @@ type RecordingWorkerOptions = {
 	/** プロセス開始時刻の取得（既定は ps）。テストで差し替える */
 	processInspector?: ProcessInspector;
 	/** 保存先の空き容量の監視（§8.4、§8.5）。省略すると容量を確かめない */
-	storage?: Pick<StorageMonitor, 'check' | 'latest'>;
+	storage?: Pick<StorageMonitor, 'current'>;
 	/** 状態の変化と進捗を SSE へ流す（§14） */
 	publish?: (event: ServerEvent) => void;
 	/** 進捗を通知する最短の間隔（progress_update_interval、既定 1 秒） */
@@ -91,6 +93,8 @@ export type RecordingWorker = {
 	 * SIGINT を送り、猶予時間内に終わらなければ SIGKILL を送る
 	 */
 	requestStop(id: string): Promise<void>;
+	/** 実行中（再試行待ちを含む）の録画ジョブの ID。容量監視が結合の作業領域を見積もるのに使う */
+	activeRecordingIds(): string[];
 	/** 新しいジョブの取得をやめ、実行中の録画プロセスを止めて終了を待つ */
 	shutdown(): Promise<void>;
 };
@@ -139,6 +143,10 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	/** 待機時間が過ぎたが、同時実行数の上限で起動を見送った再試行（古い順） */
 	const pendingRetries: string[] = [];
 	let pollTimer: NodeJS.Timeout | undefined;
+	/** 保存先の空き容量が不足しているか（切り替わりの記録に使う） */
+	let storageLow = false;
+	/** 保存先の空き容量を確かめられない状態か（ログを切り替わりのときだけ出すため） */
+	let storageCheckFailing = false;
 	let shuttingDown = false;
 
 	function load(id: string): RecordingRow | undefined {
@@ -243,12 +251,21 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 	/** 待機期限を過ぎたジョブを missed にする。録画プロセスは起動していないため、ファイルは無い */
 	function expire(id: string, reason: 'end_passed' | 'wait_expired'): void {
+		// 容量不足で起動を保留している間に期限を過ぎた場合は、その原因が分かるように記録する
+		const storageHeld = reason === 'wait_expired' && storageLow;
 		const expired = transition(id, 'missed', {
-			errorCode: reason === 'end_passed' ? 'END_TIME_PASSED' : 'QUEUE_WAIT_EXPIRED',
+			errorCode:
+				reason === 'end_passed'
+					? 'END_TIME_PASSED'
+					: storageHeld
+						? 'STORAGE_FULL'
+						: 'QUEUE_WAIT_EXPIRED',
 			errorMessage:
 				reason === 'end_passed'
 					? '録画を開始する前に終了時刻を過ぎたため、実行しませんでした'
-					: `待機キューに入ってから ${Math.round(missedGraceMs / 60_000)} 分以内に開始できなかったため、実行しませんでした`,
+					: storageHeld
+						? '保存先の空き容量が不足している間に待機期限を過ぎたため、実行しませんでした'
+						: `待機キューに入ってから ${Math.round(missedGraceMs / 60_000)} 分以内に開始できなかったため、実行しませんでした`,
 			finishedAt: now(),
 		});
 		if (!expired) return;
@@ -352,6 +369,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			job.status === 'retrying'
 				? '再試行を待つ間に終了条件に達したため、再試行を取りやめます'
 				: '終了条件に達したため録画を停止します',
+			{ deadlineReason: deadline.reason },
 		);
 	}
 
@@ -359,14 +377,19 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	 * 停止理由と stop_requested_at を記録して stopping にし、停止処理（stopJob）で止める。
 	 * 停止理由は停止を始めた時点で確定させ、プロセスの終了の仕方で上書きしない。止めた場合は true
 	 */
-	function beginStop(job: RecordingRow, stopReason: StopReason, message: string): boolean {
+	function beginStop(
+		job: RecordingRow,
+		stopReason: StopReason,
+		message: string,
+		logFields: Record<string, unknown> = {},
+	): boolean {
 		const { id } = job;
 		const stopped = transition(id, 'stopping', {
 			stopReason,
 			stopRequestedAt: now(),
 		});
 		if (!stopped) return false;
-		logger.info({ recordingId: id, stopReason }, message);
+		logger.info({ ...logFields, recordingId: id, stopReason }, message);
 		// 再試行の起動を取りやめたジョブ（restart から呼ばれた場合）は、プロセスも待機も無いのでここで確定させる
 		const idleRetry =
 			job.status === 'retrying' &&
@@ -410,18 +433,73 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 	}
 
-	/** 新しい録画を始めてよいか。容量を確かめられなければ、録画データを守るため始めない */
-	function hasCapacityForNewRecording(): boolean {
-		if (!options.storage) return true;
+	/**
+	 * 保存先の空き容量（storage_check_interval より新しい値は使い回す）。
+	 * 確かめられなければ null。失敗と回復は状態が切り替わったときだけ記録する
+	 */
+	function readCapacity(): CapacityStatus | null {
+		if (!options.storage) return null;
 		try {
-			return options.storage.check().ok;
+			const status = options.storage.current();
+			if (storageCheckFailing) {
+				storageCheckFailing = false;
+				logger.info('保存先の空き容量を確かめられるようになりました');
+			}
+			noteCapacity(status);
+			return status;
+		} catch (error) {
+			if (!storageCheckFailing) {
+				storageCheckFailing = true;
+				logger.error(
+					{ err: error, errorCode: 'STORAGE_CHECK_FAILED' },
+					'保存先の空き容量を確かめられませんでした。確かめられるまで新しい録画を始めません',
+				);
+			}
+			return null;
+		}
+	}
+
+	/** 容量不足になったとき（切り替わりの 1 回だけ）events に記録し、SSE で知らせる（§8.5） */
+	function noteCapacity(status: CapacityStatus): void {
+		if (status.ok) {
+			if (storageLow) logger.info('保存先の空き容量が回復しました');
+			storageLow = false;
+			return;
+		}
+		if (storageLow) return;
+		storageLow = true;
+		logger.warn(
+			{ freeBytes: status.freeBytes, requiredBytes: status.requiredBytes },
+			'保存先の空き容量が不足しています。新しい録画を始めません',
+		);
+		try {
+			db.insert(events)
+				.values({
+					id: newId(),
+					eventType: 'storage.insufficient',
+					severity: 'error',
+					payload: JSON.stringify({
+						freeBytes: status.freeBytes,
+						requiredBytes: status.requiredBytes,
+						minimumFreeBytes: status.minimumFreeBytes,
+						workingBytes: status.workingBytes,
+					}),
+					createdAt: now(),
+				})
+				.run();
 		} catch (error) {
 			logger.error(
-				{ err: error, errorCode: 'STORAGE_CHECK_FAILED' },
-				'保存先の空き容量を確かめられませんでした',
+				{ err: error, errorCode: 'EVENT_RECORD_FAILED' },
+				'容量不足の記録に失敗しました',
 			);
-			return false;
 		}
+		publish(storageWarningEvent(status));
+	}
+
+	/** 録画（再試行を含む）を始めてよいか。容量を確かめられなければ、録画データを守るため始めない */
+	function canStartRecording(status: CapacityStatus | null): boolean {
+		if (!options.storage) return true;
+		return status?.ok === true;
 	}
 
 	/** 実行中・再試行待ちのジョブの終了条件を確かめる（取得の周期ごと） */
@@ -441,10 +519,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	function tick(): void {
 		if (shuttingDown) return;
 		enforceStopDeadlines();
-		// 監視の直近の結果で容量不足なら、実行中の録画を止める（storage_check_interval ごとに更新される）
-		if (options.storage?.latest()?.ok === false) stopAllForDiskFull();
+		const capacity = readCapacity();
+		// 最低空き容量を下回ったら、実行中の録画を止める（§8.5）
+		if (capacity?.belowMinimum) stopAllForDiskFull();
+		const canStart = canStartRecording(capacity);
 		// 再試行を新しいジョブより先に起動する
-		while (running.size < maxConcurrent && pendingRetries.length > 0) {
+		while (canStart && running.size < maxConcurrent && pendingRetries.length > 0) {
 			const id = pendingRetries.shift();
 			if (id) restart(id);
 		}
@@ -471,7 +551,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			}
 		}
 		// 録画を始める前に、その時点の空き容量を確かめる。不足していれば queued のまま待たせる（§8.5）
-		if (plan.launch.length > 0 && !hasCapacityForNewRecording()) return;
+		if (!canStart) return;
 		let skipped = false;
 		for (const id of plan.launch) {
 			if (occupiedSlots() >= maxConcurrent) return;
@@ -805,6 +885,11 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			if (latest?.status !== 'retrying') return;
 			// 再試行を待つ間に終了時刻などを過ぎていれば、起動し直さずに止める
 			if (stopIfDeadlinePassed(id)) return;
+			// 録画を始める前と同じく、空き容量を確かめる（§8.4）
+			if (!canStartRecording(readCapacity())) {
+				beginStop(latest, 'disk_full', '保存先の空き容量が不足しているため、再試行を取りやめます');
+				return;
+			}
 			if (!transition(id, 'starting')) return;
 			const restarted = load(id);
 			if (restarted) launch(restarted);
@@ -1016,6 +1101,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		},
 		tick,
 		requestStop: stopJob,
+		activeRecordingIds: () => [...activeJobIds()],
 		async shutdown() {
 			shuttingDown = true;
 			if (pollTimer) clearInterval(pollTimer);

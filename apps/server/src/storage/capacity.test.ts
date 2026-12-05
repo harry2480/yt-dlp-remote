@@ -18,22 +18,34 @@ describe('evaluateCapacity', () => {
 	});
 
 	it('空き容量が最低空き容量以上なら足りる', () => {
-		expect(
-			evaluateCapacity({ freeBytes: 10 * GB, minimumFreeBytes: 10 * GB, temporaryBytes: 0 }).ok,
-		).toBe(true);
-		expect(
-			evaluateCapacity({ freeBytes: 10 * GB - 1, minimumFreeBytes: 10 * GB, temporaryBytes: 0 }).ok,
-		).toBe(false);
+		const enough = evaluateCapacity({
+			freeBytes: 10 * GB,
+			minimumFreeBytes: 10 * GB,
+			workingBytes: 0,
+		});
+		expect(enough.ok).toBe(true);
+		expect(enough.belowMinimum).toBe(false);
+		const short = evaluateCapacity({
+			freeBytes: 10 * GB - 1,
+			minimumFreeBytes: 10 * GB,
+			workingBytes: 0,
+		});
+		expect(short.ok).toBe(false);
+		expect(short.belowMinimum).toBe(true);
 	});
 
 	it('録画中のファイルの大きさを、結合の作業領域として上乗せする', () => {
 		const status = evaluateCapacity({
 			freeBytes: 15 * GB,
 			minimumFreeBytes: 10 * GB,
-			temporaryBytes: 6 * GB,
+			workingBytes: 6 * GB,
+			checkedAt: 1,
 		});
+		// 新しい録画は始めないが、実行中の録画は最低空き容量を下回るまで続ける
 		expect(status).toEqual({
 			ok: false,
+			belowMinimum: false,
+			checkedAt: 1,
 			freeBytes: 15 * GB,
 			requiredBytes: 16 * GB,
 			minimumFreeBytes: 10 * GB,
@@ -77,6 +89,44 @@ describe('容量の取得', () => {
 
 	it('存在しないディレクトリは 0', () => {
 		expect(measureDirectoryBytes(path.join(root, 'missing'))).toBe(0);
+	});
+
+	it('作業領域は実行中の録画の一時ファイルだけで見積もる（残った一時ファイルは数えない）', () => {
+		mkdirSync(path.join(root, 'temporary', 'leftover'), { recursive: true });
+		writeFileSync(path.join(root, 'temporary', 'leftover', 'old.mp4'), Buffer.alloc(1_000));
+		const monitor = createStorageMonitor({
+			root,
+			minimumFreeBytes: 0,
+			readVolume: () => ({ totalBytes: 10_000, freeBytes: 5_000 }),
+			activeRecordingIds: () => ['r1', '../recordings'],
+		});
+		expect(monitor.check().workingBytes).toBe(30);
+	});
+
+	it('監視の間隔より新しい結果は使い回し、古ければ確かめ直す', () => {
+		let reads = 0;
+		const monitor = createStorageMonitor({
+			root,
+			intervalMs: 60_000,
+			readVolume: () => {
+				reads += 1;
+				return { totalBytes: 100 * GB, freeBytes: 50 * GB };
+			},
+		});
+		monitor.current();
+		monitor.current();
+		expect(reads).toBe(1);
+		const immediate = createStorageMonitor({
+			root,
+			intervalMs: 0,
+			readVolume: () => {
+				reads += 1;
+				return { totalBytes: 100 * GB, freeBytes: 50 * GB };
+			},
+		});
+		immediate.current();
+		immediate.current();
+		expect(reads).toBe(3);
 	});
 
 	it('監視は空き容量の不足・回復の切り替わりを知らせる', () => {

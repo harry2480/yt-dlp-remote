@@ -17,6 +17,8 @@ export type StorageMonitor = {
 	check(): CapacityStatus;
 	/** 直近に確かめた結果。まだ確かめていなければ null */
 	latest(): CapacityStatus | null;
+	/** 直近の結果が監視の間隔より新しければそれを、古ければ確かめ直した結果を返す */
+	current(): CapacityStatus;
 	start(): void;
 	stop(): void;
 };
@@ -26,6 +28,11 @@ export function createStorageMonitor(options: {
 	minimumFreeBytes?: number;
 	intervalMs?: number;
 	readVolume?: (root: string) => VolumeStats;
+	/**
+	 * 実行中（再試行待ちを含む）の録画ジョブの ID。結合の作業領域は、これらの一時ファイル
+	 * （temporary/<id>/）だけで見積もる。移せずに残ったファイルや前回の異常終了の残りは数えない
+	 */
+	activeRecordingIds?: () => Iterable<string>;
 	/** 容量が足りる・足りないが切り替わったとき（初回を含む）に呼ぶ */
 	onChange?: (status: CapacityStatus) => void;
 	/** 容量の取得に失敗したとき */
@@ -37,11 +44,21 @@ export function createStorageMonitor(options: {
 	let last: CapacityStatus | null = null;
 	let timer: NodeJS.Timeout | undefined;
 
+	function measureWorkingBytes(): number {
+		let total = 0;
+		for (const id of options.activeRecordingIds?.() ?? []) {
+			// ID は DB の UUID。パスの区切りなどを含む値は数えない
+			if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+			total += measureDirectoryBytes(path.join(options.root, 'temporary', id));
+		}
+		return total;
+	}
+
 	function check(): CapacityStatus {
 		const status = evaluateCapacity({
 			freeBytes: readVolume(options.root).freeBytes,
 			minimumFreeBytes,
-			temporaryBytes: measureDirectoryBytes(path.join(options.root, 'temporary')),
+			workingBytes: measureWorkingBytes(),
 		});
 		const changed = last === null || last.ok !== status.ok;
 		last = status;
@@ -66,6 +83,10 @@ export function createStorageMonitor(options: {
 	return {
 		check,
 		latest: () => last,
+		current() {
+			if (last && performance.now() - last.checkedAt < intervalMs) return last;
+			return check();
+		},
 		start() {
 			if (timer) return;
 			timer = setInterval(poll, intervalMs);

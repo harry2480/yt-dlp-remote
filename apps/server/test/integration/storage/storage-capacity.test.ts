@@ -23,12 +23,9 @@ function fakeStorage(initialFreeBytes: number) {
 		setFree(bytes: number) {
 			freeBytes = bytes;
 		},
-		/** 監視の周期で確かめたことにする */
-		poll() {
-			last = evaluateCapacity({ freeBytes, minimumFreeBytes: 10 * GB, temporaryBytes: 0 });
-		},
-		check() {
-			last = evaluateCapacity({ freeBytes, minimumFreeBytes: 10 * GB, temporaryBytes: 0 });
+		/** 毎回その時点の値を確かめる */
+		current() {
+			last = evaluateCapacity({ freeBytes, minimumFreeBytes: 10 * GB, workingBytes: 0 });
 			return last;
 		},
 		latest: () => last,
@@ -116,8 +113,38 @@ describe('保存先の容量不足', () => {
 		expect(recorded).toHaveLength(1);
 		expect(recorded[0]?.severity).toBe('error');
 		expect(published).toEqual([
-			{ type: 'system.storage_warning', data: { freeBytes: 5 * GB, minimumFreeBytes: 10 * GB } },
+			{
+				type: 'system.storage_warning',
+				data: { freeBytes: 5 * GB, minimumFreeBytes: 10 * GB, requiredBytes: 10 * GB },
+			},
 		]);
+	});
+
+	it('容量不足の間も、URL の誤りは 400 で返し、容量不足として記録しない', async () => {
+		const app = createApp({ db: t.db, logger, storage: fakeStorage(5 * GB) });
+		const res = await app.request('/api/v1/recordings', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', ...authenticatedHeaders(t.db) },
+			body: JSON.stringify({ url: 'https://example.com/watch?v=dQw4w9WgXcQ' }),
+		});
+		expect(res.status).toBe(400);
+		expect(t.db.select().from(events).all()).toHaveLength(0);
+	});
+
+	it('空き容量を確かめられなければ 503 を返す', async () => {
+		const storage = {
+			current: () => {
+				throw new Error('statfs failed');
+			},
+		};
+		const app = createApp({ db: t.db, logger, storage });
+		const res = await app.request('/api/v1/recordings', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', ...authenticatedHeaders(t.db) },
+			body: JSON.stringify({ url: 'https://youtu.be/dQw4w9WgXcQ' }),
+		});
+		expect(res.status).toBe(503);
+		expect(await res.json()).toMatchObject({ error: { code: 'STORAGE_CHECK_FAILED' } });
 	});
 
 	it('空き容量が足りれば録画を受け付ける', async () => {
@@ -130,17 +157,38 @@ describe('保存先の容量不足', () => {
 		expect(res.status).toBe(202);
 	});
 
-	it('容量不足の間は録画を始めず、回復したら始める', async () => {
+	it('容量不足の間は録画を始めず、切り替わりの 1 回だけ events に記録し、回復したら始める', async () => {
 		const storage = fakeStorage(5 * GB);
 		const id = enqueue();
 		startWorker(storage);
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(status(id)?.status).toBe('queued');
+		expect(
+			t.db
+				.select()
+				.from(events)
+				.all()
+				.filter((e) => e.eventType === 'storage.insufficient'),
+		).toHaveLength(1);
 		storage.setFree(20 * GB);
 		await waitFor(
 			() => status(id)?.status,
 			(s) => s === 'recording',
 		);
+	});
+
+	it('録画中は、作業領域の分だけ足りなくても最低空き容量を下回るまでは止めない', async () => {
+		const storage = fakeStorage(20 * GB);
+		const id = enqueue();
+		startWorker(storage);
+		await waitFor(
+			() => status(id)?.status,
+			(s) => s === 'recording',
+		);
+		// 最低空き容量（10GB）ちょうど：新しい録画は始めないが、実行中の録画は続ける
+		storage.setFree(10 * GB);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(status(id)?.status).toBe('recording');
 	});
 
 	it('録画中に容量不足になったら、実行中の録画を disk_full で正常に終わらせる', async () => {
@@ -154,7 +202,6 @@ describe('保存先の容量不足', () => {
 		// 書き込みが進んでから容量不足を検出する
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		storage.setFree(1 * GB);
-		storage.poll();
 		const result = await waitFor(
 			() => status(id),
 			(r) => ['completed', 'partial', 'failed'].includes(r?.status ?? ''),

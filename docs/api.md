@@ -58,6 +58,7 @@
 | `SCHEDULE_IN_PAST`        | 400  | 録画開始日時が過去                                   |
 | `INVALID_END_CONDITION`   | 400  | 終了時刻が録画開始日時以前                           |
 | `STORAGE_FULL`            | 507  | 保存先の空き容量不足（`details` に空き容量と必要量） |
+| `STORAGE_CHECK_FAILED`    | 503  | 保存先の空き容量を確かめられない                     |
 | `TOO_MANY_CONNECTIONS`    | 503  | SSE の同時接続数の上限に達した                       |
 | `INTERNAL_ERROR`          | 500  | 内部エラー                                           |
 
@@ -238,7 +239,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 | `recording.progress`             | `{ recordingId, message }`（yt-dlp の `[download]` 進捗行のみ。パスや URL を含む行は送らない。最大200文字） |
 | `schedule.*`                     | `{ scheduleId, status }`                                                                                    |
 | `system.status`                  | `{ serverTime }`（接続直後に送る）                                                                          |
-| `system.storage_warning`         | `{ freeBytes, minimumFreeBytes }`                                                                           |
+| `system.storage_warning`         | `{ freeBytes, minimumFreeBytes, requiredBytes }`（`requiredBytes` は新しい録画に必要な空き容量）            |
 | `heartbeat`                      | `{ serverTime }`（ハートビート）                                                                            |
 
 録画のステータスと種別の対応は次のとおりです。`waiting`・`starting`・`processing` は通知しません。

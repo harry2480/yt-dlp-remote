@@ -128,7 +128,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 | `schedules:create`  | `POST /schedules`（予約の登録）          |
 | `schedules:read`    | `GET /schedules`、`GET /schedules/:id`   |
 
-上記以外の API（停止・削除・再実行・録画ログ・設定・システム・SSE・メタデータ取得・トークンの管理）は、API トークンでは使えません。iOS ショートカットには `recordings:create`（必要なら `schedules:create`）だけを付けます。
+上記以外の API（停止・削除・再実行・録画ログ・設定・システム・SSE・メタデータ取得・トークンの管理）は、API トークンでは使えません。iOS ショートカットには `recordings:create`（必要なら `schedules:create`）だけを付けます。ショートカットの組み立て手順は [ios-shortcut.md](ios-shortcut.md) にあります。
 
 ## 3. 録画API
 

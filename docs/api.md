@@ -306,7 +306,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
     - `dnsName`：この Mac の Tailnet 上の名前（例：`mac.example.ts.net`）。アクセス URL と `YTLR_PUBLIC_ORIGIN` の案内に使います。読めなければ `null` です。Tailnet 名を含むため、認証の無い `/health` には出しません。
     - `serveCommand`：Serve を設定するコマンド（例：`tailscale serve --bg 3000`）。画面で案内するだけで、サーバーからは実行しません。
     - CLI（`tailscale status --json`・`tailscale serve status --json`）はシェルを介さず絶対パスで起動し、3 秒で打ち切ります。結果は 30 秒間使い回し、期限が切れたあとは確かめ直している間も前回の結果を返します（`checkedAt` は確かめた時刻）。CLI の出力（IP アドレス・認証 URL など）はそのまま返さず、上の項目だけを取り出します。CLI の失敗で応答を失敗にはしません。
-    - macOS 版の CLI の出力形式（`BackendState`・`Self.DNSName`・Serve 設定の `Web`・`AllowFunnel`）は公開されている CLI の JSON に合わせたもので、実機では確かめていません。【未検証】（#58）
+    - macOS 版の CLI の出力形式（`BackendState`・`Self.DNSName`・Serve 設定の `Web`・`AllowFunnel`・`Foreground`）は公開されている CLI の JSON に合わせたもので、実機では確かめていません。【未検証】（#58）
 - `GET /system/storage`：保存先ルート（`root`）、`freeBytes`、`minimumFreeBytes`、`requiredBytes`、`workingBytes`、`canStartRecording`、`belowMinimum` を返します。容量を確かめられなければ `503`（`STORAGE_CHECK_FAILED`）です。
 - `GET /system/dependencies`：yt-dlp・FFmpeg・FFprobe の `name`、`path`（絶対パス）、`version`、`status`（`available` / `not_configured` / `unavailable`）を返します。
   - バージョンはシェルを介さずに調べます。yt-dlp には `--ignore-config` を付けます。利用者の環境変数は引き継ぎません。

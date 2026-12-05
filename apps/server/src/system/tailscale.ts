@@ -86,15 +86,30 @@ export function serveTargetsPort(output: string, port: number): boolean {
 
 /**
  * `tailscale serve status --json` の設定で Funnel が有効か。
- * Serve の設定の `AllowFunnel`（例: {"mac.ts.net:443": true}）に true があれば有効とみなす。読めなければ null
+ * Serve の設定の `AllowFunnel`（例: {"mac.ts.net:443": true}）に true があれば有効とみなす。
+ * `--bg` を付けずに動かしている設定は `Foreground`（セッションごとの設定）の中にあるため、そこも調べる。
+ * 読めなければ null
  */
 export function funnelEnabled(output: string): boolean | null {
 	const parsed = parseJson(output);
-	if (!isRecord(parsed)) return null;
-	const allow = parsed.AllowFunnel;
-	if (allow === undefined || allow === null) return false;
-	if (!isRecord(allow)) return null;
-	return Object.values(allow).some((value) => value === true);
+	return isRecord(parsed) ? configFunnel(parsed, 0) : null;
+}
+
+function configFunnel(config: Record<string, unknown>, depth: number): boolean | null {
+	const allow = config.AllowFunnel;
+	if (allow !== undefined && allow !== null && !isRecord(allow)) return null;
+	if (allow && Object.values(allow).some((value) => value === true)) return true;
+	const foreground = config.Foreground;
+	if (foreground === undefined || foreground === null) return false;
+	// Foreground の中は 1 段だけを想定する。想定外の形は読めないものとして扱う
+	if (!isRecord(foreground) || depth > 0) return null;
+	let unreadable = false;
+	for (const session of Object.values(foreground)) {
+		const result = isRecord(session) ? configFunnel(session, depth + 1) : null;
+		if (result === true) return true;
+		if (result === null) unreadable = true;
+	}
+	return unreadable ? null : false;
 }
 
 type TailscaleStatus = Omit<TailscaleStatusResponse, 'checkedAt'>;

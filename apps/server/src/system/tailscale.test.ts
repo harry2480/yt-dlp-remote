@@ -66,6 +66,14 @@ describe('Tailscale の出力の解析', () => {
 		expect(funnelEnabled(JSON.stringify({ AllowFunnel: { 'mac.ts.net:443': true } }))).toBe(true);
 		expect(funnelEnabled(JSON.stringify({ AllowFunnel: { 'mac.ts.net:443': false } }))).toBe(false);
 		expect(funnelEnabled(JSON.stringify({ AllowFunnel: 'yes' }))).toBeNull();
+		// --bg を付けずに動かした設定（Foreground）の中の Funnel も見つける
+		expect(
+			funnelEnabled(
+				JSON.stringify({ Foreground: { session1: { AllowFunnel: { 'mac.ts.net:443': true } } } }),
+			),
+		).toBe(true);
+		expect(funnelEnabled(JSON.stringify({ Foreground: { session1: { TCP: {} } } }))).toBe(false);
+		expect(funnelEnabled(JSON.stringify({ Foreground: { session1: 'x' } }))).toBeNull();
 		expect(funnelEnabled('壊れた出力')).toBeNull();
 	});
 });

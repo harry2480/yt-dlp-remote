@@ -713,7 +713,16 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	}
 
 	async function runAttempt(job: RecordingRow): Promise<void> {
-		const attemptNumber = job.retryCount + 1;
+		// 利用者の再実行（retry API）では retryCount を 0 に戻すため、既存の試行の続き番号にする
+		const lastAttemptNumber =
+			db
+				.select({ attemptNumber: recordingAttempts.attemptNumber })
+				.from(recordingAttempts)
+				.where(eq(recordingAttempts.recordingId, job.id))
+				.orderBy(desc(recordingAttempts.attemptNumber))
+				.limit(1)
+				.get()?.attemptNumber ?? 0;
+		const attemptNumber = lastAttemptNumber + 1;
 		const jobLogger = logger.child({
 			recordingId: job.id,
 			scheduleId: job.scheduleId ?? undefined,

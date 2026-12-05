@@ -1,14 +1,25 @@
 import {
 	type CreateRecordingResponse,
 	createRecordingRequestSchema,
+	RECORDING_STATUSES,
 	type ServerEvent,
 } from '@app/shared';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
+import { z } from 'zod';
 import type { AppDatabase } from '../database/client';
 import { recordingStatusEvent } from '../events/recording-events';
 import { storageWarningEvent } from '../events/storage-events';
 import type { RequestIdVariables } from '../middleware/request-id';
 import { normalizeYouTubeUrl } from '../recording/youtube-url';
+import {
+	checkRetryable,
+	deleteRecordingFile,
+	deleteRecordingHistory,
+	getRecordingDetail,
+	getRecordingLogs,
+	listRecordings,
+	retryRecording,
+} from '../services/recording-history';
 import {
 	createImmediateRecording,
 	recordStorageShortage,
@@ -27,7 +38,32 @@ type RecordingRoutesDeps = {
 	publish?: (event: ServerEvent) => void;
 	/** 録画を受け付ける前に保存先の空き容量を確かめる（§8.5）。省略すると確かめない */
 	checkStorage?: () => CapacityStatus;
+	/** 録画データの保存先ルート。ファイルの削除はこの配下に限る（§15.7）。省略するとファイルを削除できない */
+	storageRoot?: string;
 };
+
+type AppContext = Context<{ Variables: RequestIdVariables }>;
+
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+/** GET /recordings の検索条件。status はカンマ区切りで複数指定できる */
+const listQuerySchema = z.object({
+	status: z
+		.string()
+		.transform((value) => value.split(',').filter((s) => s !== ''))
+		.pipe(z.array(z.enum(RECORDING_STATUSES)).max(RECORDING_STATUSES.length))
+		.optional(),
+	videoId: z.string().regex(VIDEO_ID).optional(),
+	title: z.string().trim().min(1).max(200).optional(),
+	sort: z.enum(['createdAt', 'startedAt', 'finishedAt', 'size']).default('createdAt'),
+	order: z.enum(['asc', 'desc']).default('desc'),
+	limit: z.coerce.number().int().min(1).max(500).default(100),
+	offset: z.coerce.number().int().min(0).default(0),
+});
+
+function notFound(c: AppContext) {
+	return errorResponse(c, 404, 'RECORDING_NOT_FOUND', '録画が見つかりません');
+}
 
 /** 録画 API（§11.3）。録画の完了を待たずに 202 を返す（§7.3） */
 export function createRecordingRoutes(deps: RecordingRoutesDeps) {
@@ -37,28 +73,8 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		if (event) deps.publish?.(event);
 	}
 
-	app.post('/', async (c) => {
-		const body = await c.req.json().catch(() => undefined);
-		const parsed = createRecordingRequestSchema.safeParse(body);
-		if (!parsed.success) {
-			return errorResponse(
-				c,
-				400,
-				'VALIDATION_ERROR',
-				'入力内容が正しくありません',
-				parsed.error.issues,
-			);
-		}
-
-		// 入力の誤りは容量に関係なく先に返す（容量不足の記録を誤った入力で増やさない）
-		const normalized = normalizeYouTubeUrl(parsed.data.url);
-		if (!normalized.ok) {
-			return errorResponse(c, 400, 'INVALID_YOUTUBE_URL', '対応していない YouTube URL です', {
-				reason: normalized.error,
-			});
-		}
-
-		// 空き容量が不足していれば新規録画を受け付けない（§8.5、§11.8）
+	/** 空き容量が不足していれば新規録画・再実行を受け付けない（§8.5、§11.8）。問題なければ undefined */
+	function checkCapacity(c: AppContext) {
 		let capacity: CapacityStatus | undefined;
 		try {
 			capacity = deps.checkStorage?.();
@@ -90,6 +106,46 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 				requiredBytes: capacity.requiredBytes,
 			});
 		}
+		return undefined;
+	}
+
+	app.get('/', (c) => {
+		const query = listQuerySchema.safeParse(c.req.query());
+		if (!query.success) {
+			return errorResponse(
+				c,
+				400,
+				'VALIDATION_ERROR',
+				'検索条件が正しくありません',
+				query.error.issues,
+			);
+		}
+		return c.json(listRecordings({ db: deps.db }, query.data));
+	});
+
+	app.post('/', async (c) => {
+		const body = await c.req.json().catch(() => undefined);
+		const parsed = createRecordingRequestSchema.safeParse(body);
+		if (!parsed.success) {
+			return errorResponse(
+				c,
+				400,
+				'VALIDATION_ERROR',
+				'入力内容が正しくありません',
+				parsed.error.issues,
+			);
+		}
+
+		// 入力の誤りは容量に関係なく先に返す（容量不足の記録を誤った入力で増やさない）
+		const normalized = normalizeYouTubeUrl(parsed.data.url);
+		if (!normalized.ok) {
+			return errorResponse(c, 400, 'INVALID_YOUTUBE_URL', '対応していない YouTube URL です', {
+				reason: normalized.error,
+			});
+		}
+
+		const storageError = checkCapacity(c);
+		if (storageError) return storageError;
 
 		const result = createImmediateRecording({ db: deps.db }, parsed.data);
 		if (!result.ok) {
@@ -138,6 +194,135 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		if (result.signalWorker) deps.onRecordingStopRequested?.(id);
 		const response: CreateRecordingResponse = { id, status: result.status };
 		return c.json(response, 202);
+	});
+
+	app.get('/:id', (c) => {
+		const detail = getRecordingDetail(
+			{ db: deps.db, storageRoot: deps.storageRoot },
+			c.req.param('id'),
+		);
+		if (!detail) return notFound(c);
+		return c.json(detail);
+	});
+
+	app.get('/:id/logs', (c) => {
+		const logs = getRecordingLogs({ db: deps.db }, c.req.param('id'));
+		if (!logs) return notFound(c);
+		return c.json(logs);
+	});
+
+	app.post('/:id/retry', (c) => {
+		const id = c.req.param('id');
+		// 再実行できない録画には、容量の確認より先にその理由を返す
+		const refused = checkRetryable({ db: deps.db }, id);
+		if (!refused) {
+			const storageError = checkCapacity(c);
+			if (storageError) return storageError;
+		}
+		const result = refused ?? retryRecording({ db: deps.db }, id);
+		if (!result.ok) {
+			switch (result.error) {
+				case 'not_found':
+					return notFound(c);
+				case 'conflict':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_CONFLICT',
+						'同じ動画の録画または予約が既に登録されています',
+					);
+				case 'not_retryable':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_NOT_RETRYABLE',
+						'失敗・中断した録画だけを再実行できます',
+						{ status: result.status },
+					);
+			}
+		}
+		c.get('logger')
+			.child({ category: 'recording', recordingId: id })
+			.info('録画の再実行を受け付けました');
+		publishStatus(id, result.status);
+		deps.onRecordingQueued?.();
+		const response: CreateRecordingResponse = { id, status: result.status };
+		return c.json(response, 202);
+	});
+
+	app.delete('/:id', (c) => {
+		const id = c.req.param('id');
+		const result = deleteRecordingHistory({ db: deps.db }, id);
+		if (!result.ok) {
+			switch (result.error) {
+				case 'not_found':
+					return notFound(c);
+				case 'active':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_ACTIVE',
+						'終了していない録画の履歴は削除できません',
+						{ status: result.status },
+					);
+				case 'has_files':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_HAS_FILES',
+						'ファイルが残っている録画の履歴は削除できません。先にファイルを削除してください',
+						{ fileIds: result.fileIds },
+					);
+			}
+		}
+		c.get('logger')
+			.child({ category: 'recording', recordingId: id })
+			.info('録画履歴を削除しました');
+		return c.body(null, 204);
+	});
+
+	app.delete('/:id/files/:fileId', (c) => {
+		const id = c.req.param('id');
+		const fileId = c.req.param('fileId');
+		if (!deps.storageRoot) {
+			return errorResponse(
+				c,
+				503,
+				'STORAGE_UNAVAILABLE',
+				'保存先が設定されていないため、ファイルを削除できません',
+			);
+		}
+		const result = deleteRecordingFile({ db: deps.db, storageRoot: deps.storageRoot }, id, fileId);
+		if (!result.ok) {
+			switch (result.error) {
+				case 'not_found':
+					return errorResponse(c, 404, 'FILE_NOT_FOUND', 'ファイルが見つかりません');
+				case 'active':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_ACTIVE',
+						'録画中・後処理中の録画のファイルは削除できません',
+						{ status: result.status },
+					);
+				case 'not_deletable':
+					return errorResponse(
+						c,
+						409,
+						'FILE_NOT_DELETABLE',
+						'このファイルは削除できる場所にありません',
+					);
+			}
+		}
+		if (!result.alreadyDeleted) {
+			const fileLogger = c.get('logger').child({ category: 'recording', recordingId: id });
+			if (result.missing) {
+				fileLogger.warn({ fileId }, '削除するファイルが既にありませんでした');
+			} else {
+				fileLogger.info({ fileId }, '録画ファイルを削除しました');
+			}
+		}
+		return c.json(result.file);
 	});
 
 	return app;

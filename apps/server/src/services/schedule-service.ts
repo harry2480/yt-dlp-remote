@@ -63,13 +63,14 @@ export function toScheduleResponse(row: ScheduleRow): ScheduleResponse {
 	};
 }
 
-function toEndCondition(row: Pick<ScheduleRow, 'endType' | 'endAt' | 'durationSeconds'>) {
+/** 終了条件の列を API の endCondition へ戻す（予約・録画で共通） */
+export function toEndCondition(row: Pick<ScheduleRow, 'endType' | 'endAt' | 'durationSeconds'>) {
 	switch (row.endType) {
 		case 'end_at':
-			if (!row.endAt) throw new Error('終了時刻指定の予約に終了時刻がありません');
+			if (!row.endAt) throw new Error('終了時刻指定なのに終了時刻がありません');
 			return { type: 'end_at' as const, endAt: row.endAt.toISOString() };
 		case 'duration':
-			if (row.durationSeconds === null) throw new Error('録画時間指定の予約に録画時間がありません');
+			if (row.durationSeconds === null) throw new Error('録画時間指定なのに録画時間がありません');
 			return { type: 'duration' as const, durationSeconds: row.durationSeconds };
 		default:
 			return { type: row.endType };

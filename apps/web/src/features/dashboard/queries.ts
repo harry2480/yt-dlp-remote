@@ -6,9 +6,15 @@ import {
 	type ScheduleListResponse,
 	type SettingsResponse,
 	type StorageStatusResponse,
+	type SystemInfoResponse,
 } from '@app/shared';
 import { useQuery } from '@tanstack/react-query';
-import { RECORDINGS_KEY, SCHEDULES_KEY, STORAGE_KEY } from '@/features/events/event-effects';
+import {
+	RECORDINGS_KEY,
+	SCHEDULES_KEY,
+	STORAGE_KEY,
+	SYSTEM_KEY,
+} from '@/features/events/event-effects';
 import { apiFetch } from '@/lib/api';
 
 /** 終了した録画のステータス（直近の結果に表示する） */
@@ -84,6 +90,15 @@ export function useDependencies() {
 		queryKey: ['system', 'dependencies'],
 		queryFn: () => apiFetch<DependenciesResponse>('/system/dependencies'),
 		staleTime: 60_000,
+	});
+}
+
+/** システム情報と電源の状態。電源の切り替えは通知されないため、30 秒ごとに取り直す */
+export function useSystemInfo() {
+	return useQuery({
+		queryKey: SYSTEM_KEY,
+		queryFn: () => apiFetch<SystemInfoResponse>('/system'),
+		refetchInterval: 30_000,
 	});
 }
 

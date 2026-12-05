@@ -16,6 +16,8 @@ import { readSettings } from './services/settings-service';
 import { ensureStorageLayout } from './storage/layout';
 import { createStorageMonitor } from './storage/storage-monitor';
 import { createDependencyChecker } from './system/dependencies';
+import { sleepActivity } from './system/sleep-activity';
+import { createSleepPreventer } from './system/sleep-prevention';
 import { createMetadataResolver } from './system/youtube-metadata';
 import { createRecordingWorker, type RecordingWorker } from './workers/recording-worker';
 
@@ -118,6 +120,22 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		publish: eventBus.publish,
 	});
 
+	const sleepPreventer = createSleepPreventer({
+		policy: {
+			mode: settings.prevent_sleep_on_ac,
+			preventOnBattery: settings.prevent_sleep_on_battery,
+		},
+		activity: () => sleepActivity(db),
+		logger: categoryLogger(logger, 'app'),
+	});
+	// 録画・予約の状態が変わったら、定期確認を待たずに確かめ直す
+	eventBus.subscribe((event) => {
+		const relevant =
+			(event.type.startsWith('recording.') && event.type !== 'recording.progress') ||
+			event.type.startsWith('schedule.');
+		if (relevant) void sleepPreventer.update();
+	});
+
 	const app = createApp({
 		db,
 		logger,
@@ -132,6 +150,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storage,
 		storageRoot: config.storageRoot,
 		dependencies: createDependencyChecker({ paths: config.executables }),
+		powerStatus: () => sleepPreventer.status(),
 		readOnlySettings,
 		appVersion: APP_VERSION,
 		startedAt: new Date(),
@@ -169,6 +188,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	recordingWorker.start();
 	workerStarted = true;
 	scheduler.start();
+	sleepPreventer.start();
 
 	let stopping: Promise<void> | undefined;
 	function stop(signal: string): Promise<void> {
@@ -179,6 +199,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			server.closeAllConnections();
 			scheduler.stop();
 			storage.stop();
+			sleepPreventer.stop();
 			await Promise.all([closed, recordingWorker.shutdown()]);
 			database.close();
 			appLogger.info('サーバーを停止しました');

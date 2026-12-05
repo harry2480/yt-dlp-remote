@@ -10,6 +10,22 @@ export type SystemInfoResponse = {
 	platform: string;
 	/** 未終了の録画数 */
 	activeRecordings: number;
+	/** 電源とスリープ防止の状態（§16.3）。スリープ防止を動かしていなければ null */
+	power: PowerStatusResponse | null;
+};
+
+/** 電源とスリープ防止の状態 */
+export type PowerStatusResponse = {
+	/** バッテリーで動いているか。調べられなければ null */
+	onBattery: boolean | null;
+	/** バッテリー残量（%）。バッテリーが無い・調べられなければ null */
+	batteryPercent: number | null;
+	/** AC 電源時のスリープ防止モード */
+	mode: 'recording_only' | 'scheduled_or_recording' | 'always' | 'never';
+	/** バッテリー駆動中もスリープを防ぐか */
+	preventOnBattery: boolean;
+	/** いまスリープを防いでいるか（caffeinate が動いているか） */
+	active: boolean;
 };
 
 /** GET /api/v1/system/storage の応答 */

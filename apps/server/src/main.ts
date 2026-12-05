@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statfsSync } from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,11 +11,12 @@ import { openDatabase } from './database/client';
 import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
-import { categoryLogger, createLogger } from './logging/logger';
+import { type AppLogger, categoryLogger, createLogger } from './logging/logger';
 import { createDiscordClient } from './notifications/discord-client';
 import { createNotifier } from './notifications/notifier';
 import { createKeychainWebhookReader } from './notifications/webhook-secret';
 import { createSpawnRecordingEngine } from './recording/engine';
+import { createMediaPostProcessor, type MediaPostProcessor } from './recording/media-post-process';
 import { createScheduler } from './scheduler/scheduler';
 import { readSettings } from './services/settings-service';
 import { ensureStorageLayout } from './storage/layout';
@@ -147,6 +148,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storage,
 		publish: eventBus.publish,
 		progressIntervalMs: settings.progress_update_interval * 1_000,
+		postProcessor: createPostProcessor(config.executables, appLogger),
 	});
 	const recordingWorker = worker;
 	let workerStarted = false;
@@ -279,4 +281,27 @@ if (isEntryPoint()) {
 			console.error('サーバーを起動できませんでした', error);
 			process.exit(1);
 		});
+}
+
+/** FFmpeg と FFprobe がそろっていれば、録画後の結合と検証を有効にする（§7.7） */
+function createPostProcessor(
+	executables: { ffmpeg?: string; ffprobe?: string },
+	appLogger: AppLogger,
+): MediaPostProcessor | undefined {
+	const { ffmpeg, ffprobe } = executables;
+	if (!ffmpeg || !ffprobe) {
+		appLogger.warn(
+			{ errorCode: 'FFMPEG_NOT_FOUND' },
+			'FFmpeg または FFprobe が見つからないため、録画後の結合と検証を行いません',
+		);
+		return undefined;
+	}
+	return createMediaPostProcessor({
+		ffmpegPath: ffmpeg,
+		ffprobePath: ffprobe,
+		availableBytes: (directory) => {
+			const stats = statfsSync(directory);
+			return stats.bavail * stats.bsize;
+		},
+	});
 }

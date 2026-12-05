@@ -2,6 +2,7 @@ import type { ApiTokenResponse, CreateApiTokenResponse } from '@app/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
+import { setAdminPassword } from '../../../src/auth/admin-credential';
 import { findValidApiToken } from '../../../src/auth/api-token';
 import { hashToken } from '../../../src/auth/session';
 import { apiTokens } from '../../../src/database/schema';
@@ -115,6 +116,21 @@ describe('API トークン', () => {
 				headers: authenticatedHeaders(t.db),
 			});
 			expect(missing.status).toBe(404);
+		});
+
+		it('管理者パスワードを変えると、すべてのトークンを失効させる', async () => {
+			const created = await issueToken(['recordings:read']);
+			expect((await app.request('/api/v1/recordings', bearer(created.token))).status).toBe(200);
+			await setAdminPassword(t.db, `pw-${crypto.randomUUID()}`);
+			expect((await app.request('/api/v1/recordings', bearer(created.token))).status).toBe(401);
+		});
+
+		it('不正なトークンの警告は間引き、ログを溢れさせない', async () => {
+			for (let i = 0; i < 5; i += 1) {
+				await app.request('/api/v1/recordings', bearer(`ytlr_${'B'.repeat(43)}`));
+			}
+			const warnings = log.lines().filter((line) => line.errorCode === 'API_TOKEN_INVALID');
+			expect(warnings).toHaveLength(1);
 		});
 
 		it('期限切れのトークンは使えない', async () => {

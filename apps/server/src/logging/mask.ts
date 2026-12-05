@@ -62,7 +62,7 @@ const STRING_PATTERNS: readonly [RegExp, string][] = [
 		REDACTED,
 	],
 	// このアプリの API トークン（ytlr_ で始まる平文）
-	[/\bytlr_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, REDACTED],
+	[/(?<![A-Za-z0-9_-])ytlr_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, REDACTED],
 	// URL の userinfo（https://user:pass@host）
 	[/(\/\/)[^/\s:@"\\]+:[^@\s"\\]+@/g, `$1${REDACTED}@`],
 	// 認証ヘッダーの値

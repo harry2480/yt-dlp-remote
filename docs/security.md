@@ -42,6 +42,8 @@ iOSショートカットなどの外部操作には、APIトークンを使い�
 - スコープは `recordings:create`・`recordings:read`・`schedules:create`・`schedules:read` の 4 つです。停止・削除・設定・トークンの管理などは API トークンでは使えません（詳細は [api.md](api.md) §2.1）。
 - `Authorization` ヘッダー付きの要求は Origin 検証の対象外です（ブラウザは別オリジンからこのヘッダーを付けて送れず、Cookie も使わないため CSRF にならない）。
 
+- 管理者パスワードを変更すると、すべての API トークンも失効します。
+
 APIトークンの漏洩時は、該当トークンを失効させ、新しいトークンを発行します。
 
 ## 4. CSRF・XSS・CORS

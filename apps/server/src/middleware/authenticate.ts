@@ -17,20 +17,24 @@ import type { RequestIdVariables } from './request-id';
 
 type Route = { method: string; pattern: RegExp; scope: ApiTokenScope };
 
+/** 録画・予約の ID（UUID）。将来 /recordings/export のような API を足しても、自動で許可しない */
+const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
 /** API トークンで使える API と、必要なスコープ。ここに無い API はセッションでしか使えない */
 const TOKEN_ROUTES: readonly Route[] = [
 	{ method: 'POST', pattern: /^\/recordings$/, scope: 'recordings:create' },
 	{ method: 'GET', pattern: /^\/recordings$/, scope: 'recordings:read' },
-	{ method: 'GET', pattern: /^\/recordings\/[^/]+$/, scope: 'recordings:read' },
+	{ method: 'GET', pattern: new RegExp(`^/recordings/${ID}$`), scope: 'recordings:read' },
 	{ method: 'POST', pattern: /^\/schedules$/, scope: 'schedules:create' },
 	{ method: 'GET', pattern: /^\/schedules$/, scope: 'schedules:read' },
-	{ method: 'GET', pattern: /^\/schedules\/[^/]+$/, scope: 'schedules:read' },
+	{ method: 'GET', pattern: new RegExp(`^/schedules/${ID}$`), scope: 'schedules:read' },
 ];
 
 /** API トークンで呼ぶのに必要なスコープ。API トークンでは使えない API なら null */
 export function requiredScope(method: string, path: string): ApiTokenScope | null {
 	if (!path.startsWith(`${API_BASE_PATH}/`)) return null;
-	const relative = path.slice(API_BASE_PATH.length).replace(/\/+$/, '');
+	// ルーティングと同じく厳密に比べる（末尾のスラッシュなどを正規化しない）
+	const relative = path.slice(API_BASE_PATH.length);
 	// HEAD は GET と同じ扱いにする
 	const normalizedMethod = method === 'HEAD' ? 'GET' : method;
 	return (
@@ -49,9 +53,15 @@ function bearerToken(header: string): string | null {
 	return match?.[1] ?? null;
 }
 
+/** 不正なトークンの警告をログに出す間隔。大量に送られてもログを溢れさせない */
+const INVALID_TOKEN_LOG_INTERVAL_MS = 60_000;
+
 export function authenticateMiddleware(
 	db: AppDatabase,
+	now: () => number = Date.now,
 ): MiddlewareHandler<{ Variables: RequestIdVariables }> {
+	let lastInvalidLogAt = Number.NEGATIVE_INFINITY;
+	let suppressedInvalid = 0;
 	return async (c, next) => {
 		const authorization = c.req.header('Authorization');
 		if (authorization !== undefined) {
@@ -59,8 +69,17 @@ export function authenticateMiddleware(
 			const token = bearerToken(authorization);
 			const found = token ? findValidApiToken(db, token) : null;
 			if (!found) {
-				// トークンの値はログに残さない
-				security.warn({ errorCode: 'API_TOKEN_INVALID' }, 'API トークンで認証できませんでした');
+				// トークンの値はログに残さない。間隔内の 2 件目以降は数えておき、次の警告にまとめる
+				if (now() - lastInvalidLogAt >= INVALID_TOKEN_LOG_INTERVAL_MS) {
+					security.warn(
+						{ errorCode: 'API_TOKEN_INVALID', suppressedCount: suppressedInvalid },
+						'API トークンで認証できませんでした',
+					);
+					lastInvalidLogAt = now();
+					suppressedInvalid = 0;
+				} else {
+					suppressedInvalid += 1;
+				}
 				c.header('WWW-Authenticate', 'Bearer');
 				return errorResponse(
 					c,

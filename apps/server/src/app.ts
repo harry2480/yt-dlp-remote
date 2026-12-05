@@ -37,7 +37,15 @@ const PUBLIC_API_PATHS = new Set([
 /** HTTP アプリケーションを組み立てる。サーバーの起動とは分けてテストできるようにする */
 export function createApp(deps: AppDeps) {
 	const app = new Hono<{ Variables: RequestIdVariables }>();
-	const eventBus = deps.eventBus ?? createEventBus();
+	const eventBus =
+		deps.eventBus ??
+		createEventBus({
+			onListenerError: (error) =>
+				deps.logger.warn(
+					{ err: error, errorCode: 'EVENT_LISTENER_FAILED' },
+					'イベントの配信に失敗しました',
+				),
+		});
 	const publish = eventBus.publish;
 	app.use(requestIdMiddleware(deps.logger));
 	app.onError(errorHandler);
@@ -66,7 +74,11 @@ export function createApp(deps: AppDeps) {
 	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db, publish }));
 	app.route(
 		`${API_BASE_PATH}/events`,
-		createEventRoutes({ bus: eventBus, heartbeatIntervalMs: deps.sseHeartbeatIntervalMs }),
+		createEventRoutes({
+			db: deps.db,
+			bus: eventBus,
+			heartbeatIntervalMs: deps.sseHeartbeatIntervalMs,
+		}),
 	);
 	return app;
 }

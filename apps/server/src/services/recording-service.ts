@@ -82,7 +82,8 @@ type StopResult =
 	| {
 			ok: true;
 			status: RecordingStatus;
-			signalWorker: boolean /** この要求で状態が変わったか */;
+			signalWorker: boolean;
+			/** この要求で状態が変わったか（既に stopping だった場合は false） */
 			changed: boolean;
 	  }
 	| { ok: false; error: 'not_found' | 'not_stoppable'; status?: RecordingStatus };

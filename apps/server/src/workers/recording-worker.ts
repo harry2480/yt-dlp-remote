@@ -11,6 +11,7 @@ import {
 	recordings,
 	schedules,
 } from '../database/schema';
+import { toProgressMessage } from '../events/progress-message';
 import { createProgressThrottle } from '../events/progress-throttle';
 import { recordingStatusEvent } from '../events/recording-events';
 import { type AppLogger, categoryLogger } from '../logging/logger';
@@ -40,9 +41,6 @@ import { planQueue, type QueuedJob } from './queue-policy';
  */
 
 type RecordingRow = typeof recordings.$inferSelect;
-
-/** 進捗通知の本文の最大長 */
-const MAX_PROGRESS_MESSAGE_LENGTH = 300;
 
 type RetryPolicyOptions = typeof DEFAULT_RETRY_POLICY;
 
@@ -484,10 +482,11 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				workingDirectory: outputDirectory,
 			});
 			processes.set(job.id, process);
-			// 進捗行は URL などを含みうるため、マスクして長さを抑えてから通知する
+			// 出力行には保存先のパスや URL が含まれるため、進捗行だけを通し、念のためマスクもする
 			process.onProgress((line) => {
 				try {
-					progress.push(job.id, maskString(line).slice(0, MAX_PROGRESS_MESSAGE_LENGTH));
+					const message = toProgressMessage(line);
+					if (message !== null) progress.push(job.id, maskString(message));
 				} catch (error) {
 					jobLogger.warn({ err: error, errorCode: 'PROGRESS_FAILED' }, '進捗の通知に失敗しました');
 				}

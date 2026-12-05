@@ -18,13 +18,18 @@ export function createProgressThrottle(options: {
 	now?: () => number;
 }): ProgressThrottle {
 	const intervalMs = options.intervalMs ?? 1_000;
-	const now = options.now ?? Date.now;
+	// 時刻の変更の影響を受けないよう、単調増加時計で間隔を測る
+	const now = options.now ?? (() => performance.now());
 	const entries = new Map<string, Entry>();
 
 	function emit(recordingId: string, entry: Entry, message: string) {
 		entry.lastEmittedAt = now();
 		entry.pending = null;
-		options.emit(recordingId, message);
+		try {
+			options.emit(recordingId, message);
+		} catch {
+			// 通知の失敗で録画処理を止めない（タイマーから呼ばれる場合も例外を外へ出さない）
+		}
 	}
 
 	return {

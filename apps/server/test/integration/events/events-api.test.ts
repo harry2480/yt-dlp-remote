@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
+import { createSession, revokeSession } from '../../../src/auth/session';
 import { recordings } from '../../../src/database/schema';
 import { createEventBus, type EventBus } from '../../../src/events/event-bus';
 import { createLogger } from '../../../src/logging/logger';
@@ -168,13 +169,26 @@ describe('SSE（GET /api/v1/events）', () => {
 			recordingId: id,
 			status: 'recording',
 		});
-		await sse.waitFor('recording.progress');
 		// 模擬録画エンジンは 20ms ごとに進捗を出すが、通知は 200ms に 1 回までに間引く
-		const before = sse.messages.filter((m) => m.event === 'recording.progress').length;
-		await new Promise((resolve) => setTimeout(resolve, 600));
-		const after = sse.messages.filter((m) => m.event === 'recording.progress').length;
-		expect(after - before).toBeLessThanOrEqual(4);
-		expect(after - before).toBeGreaterThanOrEqual(1);
+		const received: number[] = [];
+		bus.subscribe((event) => {
+			if (event.type === 'recording.progress') received.push(performance.now());
+		});
+		await waitFor(
+			() => received.length,
+			(count) => count >= 3,
+		);
+		for (let i = 1; i < received.length; i += 1) {
+			// タイマーの誤差を見込んで、間隔が大きく縮んでいないことを確かめる
+			expect((received[i] ?? 0) - (received[i - 1] ?? 0)).toBeGreaterThanOrEqual(180);
+		}
+		// 保存先のパスを含む出力行（Destination）は通知しない
+		const progress = sse.messages.filter((m) => m.event === 'recording.progress');
+		expect(progress.length).toBeGreaterThanOrEqual(1);
+		for (const message of progress) {
+			expect(JSON.stringify(message.data)).not.toContain(t.dir);
+			expect((message.data as { message: string }).message).toMatch(/^\[download\] \d+ bytes$/);
+		}
 		await sse.close();
 	});
 
@@ -196,6 +210,26 @@ describe('SSE（GET /api/v1/events）', () => {
 		);
 	});
 
+	it('接続中にセッションが失効したら、配信をやめて切断する', async () => {
+		const app = setup({ heartbeatMs: 50 });
+		const { token } = createSession(t.db);
+		const res = await app.request('/api/v1/events', {
+			headers: { Cookie: `__Host-ytlr_session=${token}` },
+		});
+		expect(res.status).toBe(200);
+		if (!res.body) throw new Error('本文がありません');
+		const sse = readSse(res.body);
+		await sse.waitFor('heartbeat');
+		revokeSession(t.db, token);
+		await waitFor(
+			() => bus.subscriberCount(),
+			(count) => count === 0,
+		);
+		bus.publish({ type: 'system.status', data: { serverTime: 'after-revoke' } });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(sse.messages.some((m) => JSON.stringify(m.data).includes('after-revoke'))).toBe(false);
+	});
+
 	it('同時接続数の上限を超えた接続は 503 を返す', async () => {
 		const app = setup();
 		const connections = [];
@@ -203,5 +237,13 @@ describe('SSE（GET /api/v1/events）', () => {
 		const res = await app.request('/api/v1/events', { headers: authenticatedHeaders(t.db) });
 		expect(res.status).toBe(503);
 		await Promise.all(connections.map((c) => c.close()));
+		// 切断した分の枠は空く
+		await waitFor(
+			() => bus.subscriberCount(),
+			(count) => count === 0,
+		);
+		const again = await app.request('/api/v1/events', { headers: authenticatedHeaders(t.db) });
+		expect(again.status).toBe(200);
+		await again.body?.cancel();
 	});
 });

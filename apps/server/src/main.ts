@@ -10,6 +10,7 @@ import { createBackupScheduler, runMigrationsWithBackup } from './database/backu
 import { openDatabase } from './database/client';
 import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
+import { createLogDestination, resolveLogDirectories } from './logging/log-files';
 import { categoryLogger, createLogger } from './logging/logger';
 import { createSpawnRecordingEngine } from './recording/engine';
 import { createScheduler } from './scheduler/scheduler';
@@ -40,7 +41,14 @@ export function describeServer(): { apiBasePath: string } {
 
 export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	const config = resolveServerConfig(env);
-	const logger = createLogger();
+	// ログはファイルに書き、日付・サイズで分割して古いものを消す（§23.3）。端末から起動したときは画面にも出す
+	const logFiles = createLogDestination({
+		directories: resolveLogDirectories(env),
+		// 保存期間は設定を読んでから決める（それまでは片付けない）
+		retentionDays: null,
+		echo: process.stdout.isTTY ? process.stdout : undefined,
+	});
+	const logger = createLogger({ destination: logFiles });
 	const appLogger = categoryLogger(logger, 'app');
 
 	// DB を開く前に印を残し、復元コマンドが動いているサーバーの DB を差し替えないようにする
@@ -75,6 +83,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		retentionDays: settings.db_backup_retention,
 		logger: appLogger,
 	});
+
+	logFiles.setRetentionDays(settings.log_retention);
 
 	const eventBus = createEventBus({
 		onListenerError: (error) =>
@@ -196,6 +206,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	} catch (error) {
 		database.close();
 		releaseLock();
+		logFiles.close();
 		throw error;
 	}
 	server.on('error', (error) =>
@@ -227,6 +238,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			database.close();
 			releaseLock();
 			appLogger.info('サーバーを停止しました');
+			logFiles.close();
 		})();
 		return stopping;
 	}

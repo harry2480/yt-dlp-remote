@@ -111,10 +111,60 @@ describe('認証', () => {
 			expect(Number(res.headers.get('Retry-After'))).toBeGreaterThan(0);
 		});
 
-		it('別オリジンからのログインは 403', async () => {
+		it('並列に送られたログインも試行回数の上限を超えて照合しない', async () => {
+			const responses = await Promise.all(
+				Array.from({ length: 20 }, () => login({ password: 'wrong-password-123' })),
+			);
+			const statuses = responses.map((res) => res.status);
+			expect(statuses.filter((status) => status === 401)).toHaveLength(3);
+			expect(statuses.filter((status) => status === 429)).toHaveLength(17);
+		});
+
+		it('保存されたハッシュが壊れていれば 503 を返し、失敗回数に数えない', async () => {
+			t.db.update(settings).set({ value: 'broken-hash' }).run();
+			for (let i = 0; i < 4; i++) {
+				expect((await login({ password })).status).toBe(503);
+			}
+			expect(JSON.stringify(log.lines())).toContain('ADMIN_HASH_INVALID');
+		});
+
+		it('別オリジンからのログインは 403 で、security ログに残す', async () => {
 			const res = await login({ password }, { Origin: 'https://evil.example' });
 			expect(res.status).toBe(403);
 			expect(await res.json()).toMatchObject({ error: { code: 'ORIGIN_NOT_ALLOWED' } });
+			expect(JSON.stringify(log.lines())).toContain('ORIGIN_NOT_ALLOWED');
+			expect(JSON.stringify(log.lines())).toContain('evil.example');
+		});
+
+		it('公開オリジンを設定した場合は、完全に一致する Origin だけを受け付ける', async () => {
+			const strict = createApp({
+				db: t.db,
+				logger: createLogger({ destination: log.stream }),
+				allowedOrigins: ['https://mac.example.ts.net'],
+			});
+			const send = (origin: string, host: string) =>
+				strict.request('/api/v1/auth/login', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', Origin: origin, Host: host },
+					body: JSON.stringify({ password }),
+				});
+			// DNS リバインディング（Origin と Host が攻撃者のドメインで一致）を拒否する
+			expect((await send('http://evil.example', 'evil.example')).status).toBe(403);
+			// スキームが違うものも拒否する
+			expect((await send('http://mac.example.ts.net', 'mac.example.ts.net')).status).toBe(403);
+			expect((await send('https://mac.example.ts.net', 'mac.example.ts.net')).status).toBe(200);
+		});
+
+		it('ログイン時に期限切れ・失効済みのセッションを片付ける', async () => {
+			createSession(t.db, new Date(Date.now() - 60 * 24 * 60 * 60 * 1_000));
+			const revoked = createSession(t.db);
+			t.db
+				.update(sessions)
+				.set({ revokedAt: new Date() })
+				.where(eq(sessions.tokenHash, hashToken(revoked.token)))
+				.run();
+			expect((await login({ password })).status).toBe(200);
+			expect(t.db.select().from(sessions).all()).toHaveLength(1);
 		});
 
 		it('パスワード・トークン・Cookie をログに出力しない', async () => {
@@ -213,5 +263,19 @@ describe('認証', () => {
 			'utf8',
 		);
 		expect(source).not.toMatch(/argv\[\d\]/);
+	});
+
+	describe('認証の範囲', () => {
+		it('認証 API 以外は、未定義のパスを含めてセッションが無ければ 401', async () => {
+			for (const [method, url] of [
+				['GET', '/api/v1/recordings'],
+				['POST', '/api/v1/recordings'],
+				['GET', '/api/v1/schedules'],
+				['GET', '/api/v1/events'],
+			] as const) {
+				const res = await app.request(url, { method, headers: { Origin: TEST_ORIGIN } });
+				expect(res.status, `${method} ${url}`).toBe(401);
+			}
+		});
 	});
 });

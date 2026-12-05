@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, lte, or } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { sessions } from '../database/schema';
 
@@ -21,6 +21,10 @@ export function hashToken(token: string): string {
 export function createSession(db: AppDatabase, now = new Date(), ttlMs = DEFAULT_SESSION_TTL_MS) {
 	const token = randomBytes(32).toString('base64url');
 	const expiresAt = new Date(now.getTime() + ttlMs);
+	// 期限切れ・失効済みのセッションは使われないので、ログインのたびに片付ける
+	db.delete(sessions)
+		.where(or(lte(sessions.expiresAt, now), isNotNull(sessions.revokedAt)))
+		.run();
 	db.insert(sessions)
 		.values({
 			id: randomUUID(),

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
@@ -24,6 +24,12 @@ async function readHidden(prompt: string): Promise<string> {
 		},
 	});
 	const rl = createInterface({ input: process.stdin, output, terminal: true });
+	// Ctrl+C で入力を中断したら、何も保存せずに終了する
+	rl.on('SIGINT', () => {
+		rl.close();
+		process.stdout.write('\n中断しました。\n');
+		process.exit(130);
+	});
 	return new Promise((resolve) => {
 		rl.question(prompt, (answer) => {
 			rl.close();
@@ -62,8 +68,10 @@ async function main(): Promise<number> {
 	}
 
 	const paths = resolveAppPaths();
-	mkdirSync(path.dirname(paths.databaseFile), { recursive: true });
+	// パスワードのハッシュを含むため、所有者だけが読めるようにする
+	mkdirSync(path.dirname(paths.databaseFile), { recursive: true, mode: 0o700 });
 	const handle = openDatabase(paths.databaseFile);
+	chmodSync(paths.databaseFile, 0o600);
 	try {
 		runMigrations(handle);
 		const result = await setAdminPassword(handle.db, password);

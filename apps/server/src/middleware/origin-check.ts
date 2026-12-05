@@ -1,5 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import { errorResponse } from '../api/errors';
+import { categoryLogger } from '../logging/logger';
+import type { RequestIdVariables } from './request-id';
 
 /**
  * 変更系リクエストの Origin 検証（要件定義 §15.4）。
@@ -9,14 +11,29 @@ import { errorResponse } from '../api/errors';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export function originCheckMiddleware(): MiddlewareHandler {
+type OriginCheckOptions = {
+	/**
+	 * 公開オリジン（例: https://mac.tailnet.ts.net）。設定した場合は Origin がこれと完全に一致する要求だけを受け付け、
+	 * Host ヘッダーを信用しない（DNS リバインディング対策）。未設定ならホスト名とポートで判定する。
+	 */
+	allowedOrigins?: readonly string[];
+};
+
+export function originCheckMiddleware(
+	options: OriginCheckOptions = {},
+): MiddlewareHandler<{ Variables: RequestIdVariables }> {
+	const allowed = new Set((options.allowedOrigins ?? []).map((origin) => new URL(origin).origin));
 	return async (c, next) => {
 		if (SAFE_METHODS.has(c.req.method)) {
 			return next();
 		}
 		const origin = c.req.header('Origin');
 		if (origin !== undefined) {
-			if (isSameOrigin(origin, c.req.url, c.req.header('Host'))) {
+			if (
+				allowed.size > 0
+					? allowed.has(normalizeOrigin(origin) ?? '')
+					: isSameOrigin(origin, c.req.url, c.req.header('Host'))
+			) {
 				return next();
 			}
 		} else {
@@ -25,6 +42,10 @@ export function originCheckMiddleware(): MiddlewareHandler {
 				return next();
 			}
 		}
+		categoryLogger(c.get('logger'), 'security').warn(
+			{ errorCode: 'ORIGIN_NOT_ALLOWED', originHost: origin ? hostOf(origin) : undefined },
+			'許可されていない送信元からの変更要求を拒否しました',
+		);
 		return errorResponse(
 			c,
 			403,
@@ -51,4 +72,21 @@ function isSameOrigin(origin: string, requestUrl: string, hostHeader: string | u
 	}
 	const requestHost = hostHeader ?? new URL(requestUrl).host;
 	return originUrl.host.toLowerCase() === requestHost.toLowerCase();
+}
+
+function normalizeOrigin(origin: string): string | undefined {
+	try {
+		return new URL(origin).origin;
+	} catch {
+		return undefined;
+	}
+}
+
+/** ログには Origin のホスト部分だけを残す */
+function hostOf(origin: string): string | undefined {
+	try {
+		return new URL(origin).host;
+	} catch {
+		return undefined;
+	}
 }

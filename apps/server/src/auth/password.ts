@@ -19,20 +19,32 @@ export const PASSWORD_MAX_LENGTH = 256;
 export type PasswordPolicyError = 'too_short' | 'too_long';
 
 export function checkPasswordPolicy(password: string): PasswordPolicyError | null {
-	const length = [...password].length;
+	const length = [...normalizePassword(password)].length;
 	if (length < PASSWORD_MIN_LENGTH) return 'too_short';
 	if (length > PASSWORD_MAX_LENGTH) return 'too_long';
 	return null;
 }
 
-export function hashPassword(password: string): Promise<string> {
-	return hash(password, HASH_OPTIONS);
+/** 端末によって濁点などの表現（NFC / NFD）が違っても同じパスワードとして扱う */
+function normalizePassword(password: string): string {
+	return password.normalize('NFC');
 }
 
-export async function verifyPassword(passwordHash: string, password: string): Promise<boolean> {
+export function hashPassword(password: string): Promise<string> {
+	return hash(normalizePassword(password), HASH_OPTIONS);
+}
+
+/**
+ * パスワードを照合する。保存されたハッシュが壊れているなど、照合自体ができない場合は 'error' を返す
+ * （不一致と区別して、原因をログに残せるようにする）。
+ */
+export async function verifyPassword(
+	passwordHash: string,
+	password: string,
+): Promise<'match' | 'mismatch' | 'error'> {
 	try {
-		return await verify(passwordHash, password);
+		return (await verify(passwordHash, normalizePassword(password))) ? 'match' : 'mismatch';
 	} catch {
-		return false;
+		return 'error';
 	}
 }

@@ -6,12 +6,17 @@ describe('password', () => {
 		const password = `pw-${crypto.randomUUID()}`;
 		const hashed = await hashPassword(password);
 		expect(hashed).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
-		expect(await verifyPassword(hashed, password)).toBe(true);
-		expect(await verifyPassword(hashed, `${password}x`)).toBe(false);
+		expect(await verifyPassword(hashed, password)).toBe('match');
+		expect(await verifyPassword(hashed, `${password}x`)).toBe('mismatch');
 	});
 
-	it('壊れたハッシュでは例外にせず false を返す', async () => {
-		expect(await verifyPassword('not-a-hash', 'x')).toBe(false);
+	it('NFC と NFD の違いを同じパスワードとして扱う', async () => {
+		const hashed = await hashPassword('がぎぐげご-password');
+		expect(await verifyPassword(hashed, 'がぎぐげご-password'.normalize('NFD'))).toBe('match');
+	});
+
+	it('壊れたハッシュでは例外にせず error を返す', async () => {
+		expect(await verifyPassword('not-a-hash', 'x')).toBe('error');
 	});
 
 	it('長さの方針を確認する', () => {

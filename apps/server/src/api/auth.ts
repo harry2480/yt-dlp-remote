@@ -1,6 +1,6 @@
+import { loginRequestSchema, type SessionResponse } from '@app/shared';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { z } from 'zod';
 import { getAdminPasswordHash } from '../auth/admin-credential';
 import type { LoginRateLimiter } from '../auth/login-rate-limiter';
 import { verifyPassword } from '../auth/password';
@@ -10,8 +10,6 @@ import { categoryLogger } from '../logging/logger';
 import type { RequestIdVariables } from '../middleware/request-id';
 import { SESSION_COOKIE_NAME } from '../middleware/require-session';
 import { errorResponse } from './errors';
-
-const loginSchema = z.object({ password: z.string().min(1).max(1024) });
 
 type AuthRoutesDeps = {
 	db: AppDatabase;
@@ -24,19 +22,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 
 	app.post('/login', async (c) => {
 		const security = categoryLogger(c.get('logger'), 'security');
-		const limit = deps.rateLimiter.check();
-		if (!limit.allowed) {
-			security.warn({ errorCode: 'LOGIN_RATE_LIMITED' }, 'ログイン試行回数の上限に達しています');
-			c.header('Retry-After', String(Math.ceil(limit.retryAfterMs / 1_000)));
-			return errorResponse(
-				c,
-				429,
-				'TOO_MANY_LOGIN_ATTEMPTS',
-				'しばらく時間をおいてから再度ログインしてください',
-			);
-		}
-
-		const parsed = loginSchema.safeParse(await c.req.json().catch(() => undefined));
+		const parsed = loginRequestSchema.safeParse(await c.req.json().catch(() => undefined));
 		if (!parsed.success) {
 			return errorResponse(c, 400, 'VALIDATION_ERROR', '入力内容が正しくありません');
 		}
@@ -52,13 +38,41 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 			);
 		}
 
-		if (!(await verifyPassword(passwordHash, parsed.data.password))) {
-			deps.rateLimiter.recordFailure();
+		// 照合の前に試行の枠を確保する（照合中の並列要求で制限を回避させない）
+		const attempt = deps.rateLimiter.begin();
+		if (!attempt.allowed) {
+			security.warn({ errorCode: 'LOGIN_RATE_LIMITED' }, 'ログイン試行回数の上限に達しています');
+			c.header('Retry-After', String(Math.ceil(attempt.retryAfterMs / 1_000)));
+			return errorResponse(
+				c,
+				429,
+				'TOO_MANY_LOGIN_ATTEMPTS',
+				'しばらく時間をおいてから再度ログインしてください',
+			);
+		}
+		let result: Awaited<ReturnType<typeof verifyPassword>> = 'error';
+		try {
+			result = await verifyPassword(passwordHash, parsed.data.password);
+		} finally {
+			attempt.finish(result === 'match' ? 'success' : result === 'mismatch' ? 'failure' : 'error');
+		}
+		if (result === 'error') {
+			security.error(
+				{ errorCode: 'ADMIN_HASH_INVALID' },
+				'保存されている管理者パスワードのハッシュを照合できません',
+			);
+			return errorResponse(
+				c,
+				503,
+				'ADMIN_NOT_CONFIGURED',
+				'管理者パスワードを照合できません。Mac 上でセットアップコマンドを実行し直してください',
+			);
+		}
+		if (result === 'mismatch') {
 			security.warn({ errorCode: 'LOGIN_FAILED' }, 'ログインに失敗しました');
 			return errorResponse(c, 401, 'INVALID_CREDENTIALS', 'パスワードが正しくありません');
 		}
 
-		deps.rateLimiter.reset();
 		const { token, expiresAt } = createSession(deps.db);
 		setCookie(c, SESSION_COOKIE_NAME, token, {
 			prefix: 'host',
@@ -69,7 +83,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 			expires: expiresAt,
 		});
 		security.info('ログインしました');
-		return c.json({ authenticated: true, expiresAt: expiresAt.toISOString() });
+		return c.json<SessionResponse>({ authenticated: true, expiresAt: expiresAt.toISOString() });
 	});
 
 	app.post('/logout', (c) => {
@@ -88,7 +102,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 		if (!session) {
 			return errorResponse(c, 401, 'UNAUTHENTICATED', 'ログインが必要です');
 		}
-		return c.json({ authenticated: true, expiresAt: session.expiresAt.toISOString() });
+		return c.json<SessionResponse>({
+			authenticated: true,
+			expiresAt: session.expiresAt.toISOString(),
+		});
 	});
 
 	return app;

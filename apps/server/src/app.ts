@@ -15,14 +15,28 @@ type AppDeps = {
 	logger: AppLogger;
 	onRecordingQueued?: () => void;
 	loginRateLimiter?: LoginRateLimiter;
+	/** 公開オリジン（YTLR_PUBLIC_ORIGIN）。変更系リクエストの Origin を完全一致で検証する */
+	allowedOrigins?: readonly string[];
 };
+
+/** セッションなしで使える API（§15.2）。これ以外の API はすべてセッションが必要 */
+const PUBLIC_API_PATHS = new Set([
+	`${API_BASE_PATH}/auth/login`,
+	`${API_BASE_PATH}/auth/logout`,
+	`${API_BASE_PATH}/auth/session`,
+]);
 
 /** HTTP アプリケーションを組み立てる。サーバーの起動とは分けてテストできるようにする */
 export function createApp(deps: AppDeps) {
 	const app = new Hono<{ Variables: RequestIdVariables }>();
 	app.use(requestIdMiddleware(deps.logger));
 	app.onError(errorHandler);
-	app.use(`${API_BASE_PATH}/*`, originCheckMiddleware());
+	app.use(`${API_BASE_PATH}/*`, originCheckMiddleware({ allowedOrigins: deps.allowedOrigins }));
+	// 新しい API を足したときに認証を付け忘れないよう、既定で認証を求める
+	const requireSession = requireSessionMiddleware(deps.db);
+	app.use(`${API_BASE_PATH}/*`, (c, next) =>
+		PUBLIC_API_PATHS.has(c.req.path) ? next() : requireSession(c, next),
+	);
 	app.route(
 		`${API_BASE_PATH}/auth`,
 		createAuthRoutes({
@@ -30,9 +44,6 @@ export function createApp(deps: AppDeps) {
 			rateLimiter: deps.loginRateLimiter ?? createLoginRateLimiter(),
 		}),
 	);
-	// 認証 API 以外はセッションが必要
-	app.use(`${API_BASE_PATH}/recordings/*`, requireSessionMiddleware(deps.db));
-	app.use(`${API_BASE_PATH}/recordings`, requireSessionMiddleware(deps.db));
 	app.route(
 		`${API_BASE_PATH}/recordings`,
 		createRecordingRoutes({ db: deps.db, onRecordingQueued: deps.onRecordingQueued }),

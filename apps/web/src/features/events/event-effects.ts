@@ -10,6 +10,8 @@ export const SCHEDULES_KEY = ['schedules'] as const;
 /** システム情報（未終了の録画数など）。依存ツールの情報は含めない */
 export const SYSTEM_KEY = ['system', 'info'] as const;
 export const STORAGE_KEY = ['system', 'storage'] as const;
+/** 依存ツールの情報。録画の開始・終了で、更新してよいか（updateAllowed）が変わる */
+export const DEPENDENCIES_KEY = ['system', 'dependencies'] as const;
 export const PROGRESS_KEY = ['recording-progress'] as const;
 
 type EventEffect = {
@@ -36,7 +38,7 @@ export function eventEffect(type: string, data: unknown): EventEffect {
 		const recordingId = stringField(data, 'recordingId');
 		const ended = type === 'recording.completed' || type === 'recording.failed';
 		return {
-			invalidate: [RECORDINGS_KEY, SYSTEM_KEY],
+			invalidate: [RECORDINGS_KEY, SYSTEM_KEY, DEPENDENCIES_KEY],
 			...(ended && recordingId ? { progress: { recordingId, message: null } } : {}),
 		};
 	}

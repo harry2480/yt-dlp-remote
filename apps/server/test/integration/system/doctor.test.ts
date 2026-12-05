@@ -60,11 +60,35 @@ describe('診断（doctor）', () => {
 			() => false,
 		);
 		const dependencies: DependencyChecker = {
-			check: async () => [
-				{ name: 'yt-dlp', path: '/opt/test/yt-dlp', version: '2026.08.19', status: 'available' },
-				{ name: 'ffmpeg', path: '/opt/test/ffmpeg', version: '8.1', status: 'available' },
-				{ name: 'ffprobe', path: '/opt/test/ffprobe', version: '8.1', status: 'available' },
-			],
+			check: async () => ({
+				at: 0,
+				items: [
+					{
+						name: 'yt-dlp',
+						path: '/opt/test/yt-dlp',
+						version: '2026.08.19',
+						status: 'available',
+						managedBy: null,
+						updateCommand: null,
+					},
+					{
+						name: 'ffmpeg',
+						path: '/opt/test/ffmpeg',
+						version: '8.1',
+						status: 'available',
+						managedBy: null,
+						updateCommand: null,
+					},
+					{
+						name: 'ffprobe',
+						path: '/opt/test/ffprobe',
+						version: '8.1',
+						status: 'available',
+						managedBy: null,
+						updateCommand: null,
+					},
+				],
+			}),
 		};
 		const home = path.join(database.dir, 'home');
 		const plist = path.join(
@@ -151,11 +175,35 @@ describe('診断（doctor）', () => {
 			makeDeps({
 				nodeVersion: 'v20.0.0',
 				dependencies: {
-					check: async () => [
-						{ name: 'yt-dlp', path: null, version: null, status: 'not_configured' },
-						{ name: 'ffmpeg', path: '/opt/test/ffmpeg', version: null, status: 'unavailable' },
-						{ name: 'ffprobe', path: '/opt/test/ffprobe', version: '8.1', status: 'available' },
-					],
+					check: async () => ({
+						at: 0,
+						items: [
+							{
+								name: 'yt-dlp',
+								path: null,
+								version: null,
+								status: 'not_configured',
+								managedBy: null,
+								updateCommand: null,
+							},
+							{
+								name: 'ffmpeg',
+								path: '/opt/test/ffmpeg',
+								version: null,
+								status: 'unavailable',
+								managedBy: null,
+								updateCommand: null,
+							},
+							{
+								name: 'ffprobe',
+								path: '/opt/test/ffprobe',
+								version: '8.1',
+								status: 'available',
+								managedBy: null,
+								updateCommand: null,
+							},
+						],
+					}),
 				},
 				fetchHealth: async () => null,
 				writable: () => false,

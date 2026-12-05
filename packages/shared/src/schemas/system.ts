@@ -46,7 +46,17 @@ export type DependencyStatusResponse = {
 	path: string | null;
 	version: string | null;
 	status: 'available' | 'not_configured' | 'unavailable';
+	/** Homebrew で入れたものは Homebrew で更新する。パスが無ければ null */
+	managedBy: 'homebrew' | 'other' | null;
+	/** 更新のコマンド（Homebrew 管理のときだけ）。案内として表示し、サーバーからは実行しない */
+	updateCommand: string | null;
 };
 
 /** GET /api/v1/system/dependencies の応答 */
-export type DependenciesResponse = { items: DependencyStatusResponse[] };
+export type DependenciesResponse = {
+	items: DependencyStatusResponse[];
+	/** 確かめた時刻（ISO 8601） */
+	checkedAt: string | null;
+	/** 更新してよいか。録画中（待機・起動中を含む）は更新しない（§22.5） */
+	updateAllowed: boolean;
+};

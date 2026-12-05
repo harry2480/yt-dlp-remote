@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { inheritedEnv } from '../recording/engine';
 
@@ -20,7 +21,30 @@ type DependencyInfo = {
 	/** バージョン。調べられなければ null */
 	version: string | null;
 	status: 'available' | 'not_configured' | 'unavailable';
+	/** 管理しているもの。Homebrew で入れたものは Homebrew で更新する（§22.5）。パスが無ければ null */
+	managedBy: 'homebrew' | 'other' | null;
+	/** 更新のコマンド（Homebrew 管理のときだけ）。サーバーからは実行しない */
+	updateCommand: string | null;
 };
+
+/**
+ * Homebrew のパッケージ名（formula）。brew が入れた実行ファイルは、実体（シンボリックリンクの先）が
+ * 必ず `.../Cellar/<formula>/...` にあるので、そこから取り出す。取り出せなければ Homebrew 管理ではない
+ * （Homebrew の python に pip で入れたもの、実体を読めないものなど）。
+ * FFprobe は FFmpeg に含まれ、`ffmpeg@7` などの版も実体のパスどおりに案内する
+ */
+export function homebrewFormula(realPath: string | null): string | null {
+	const match = realPath ? /\/Cellar\/([A-Za-z0-9@._+-]+)\//.exec(realPath) : null;
+	return match?.[1] ?? null;
+}
+
+function defaultRealPath(file: string): string | null {
+	try {
+		return realpathSync(file);
+	} catch {
+		return null;
+	}
+}
 
 /** バージョンを調べる引数。yt-dlp は利用者の設定ファイルを読まないようにする */
 const VERSION_ARGS: Record<DependencyName, string[]> = {
@@ -63,32 +87,78 @@ const defaultRunVersion: RunVersion = (file, args) =>
 export function createDependencyChecker(options: {
 	paths: DependencyPaths;
 	runVersion?: RunVersion;
+	realPath?: (file: string) => string | null;
 	cacheMs?: number;
 	now?: () => number;
 }) {
 	const runVersion = options.runVersion ?? defaultRunVersion;
+	const realPath = options.realPath ?? defaultRealPath;
 	const cacheMs = options.cacheMs ?? 60_000;
 	const now = options.now ?? Date.now;
 	let cached: { at: number; value: Promise<DependencyInfo[]> } | undefined;
+	let inflight = false;
 
 	async function inspect(name: DependencyName): Promise<DependencyInfo> {
 		const file = options.paths[name];
-		if (!file) return { name, path: null, version: null, status: 'not_configured' };
-		if (!path.isAbsolute(file)) return { name, path: file, version: null, status: 'unavailable' };
+		if (!file) {
+			return {
+				name,
+				path: null,
+				version: null,
+				status: 'not_configured',
+				managedBy: null,
+				updateCommand: null,
+			};
+		}
+		if (!path.isAbsolute(file)) {
+			// 設定の誤り（絶対パスでない）なので、入れた方法は判断しない
+			return {
+				name,
+				path: file,
+				version: null,
+				status: 'unavailable',
+				managedBy: null,
+				updateCommand: null,
+			};
+		}
+		const formula = homebrewFormula(realPath(file));
+		const management = {
+			managedBy: formula ? ('homebrew' as const) : ('other' as const),
+			updateCommand: formula ? `brew upgrade ${formula}` : null,
+		};
+		// バージョンを表示させるだけの短いコマンドで、実行できるかを確かめる
 		try {
 			const version = parseVersion(name, await runVersion(file, VERSION_ARGS[name]));
-			return { name, path: file, version, status: version ? 'available' : 'unavailable' };
+			return {
+				name,
+				path: file,
+				version,
+				status: version ? 'available' : 'unavailable',
+				...management,
+			};
 		} catch {
-			return { name, path: file, version: null, status: 'unavailable' };
+			return { name, path: file, version: null, status: 'unavailable', ...management };
 		}
 	}
 
 	return {
-		check(): Promise<DependencyInfo[]> {
-			if (!cached || now() - cached.at >= cacheMs) {
-				cached = { at: now(), value: Promise.all(DEPENDENCY_NAMES.map(inspect)) };
+		/**
+		 * refresh なら使い回さずに確かめ直す（画面の「再確認」）。
+		 * 確認が終わっていない間は、refresh でもその結果を待つ（複数の端末から押しても重ねて起動しない）。
+		 * 結果と確かめた時刻は組で返し、別のリクエストの確認と混ざらないようにする
+		 */
+		async check(refresh = false): Promise<{ at: number; items: DependencyInfo[] }> {
+			const expired = !cached || now() - cached.at >= cacheMs;
+			if (!cached || ((refresh || expired) && !inflight)) {
+				const value = Promise.all(DEPENDENCY_NAMES.map(inspect));
+				inflight = true;
+				void value.finally(() => {
+					inflight = false;
+				});
+				cached = { at: now(), value };
 			}
-			return cached.value;
+			const current = cached;
+			return { at: current.at, items: await current.value };
 		},
 	};
 }

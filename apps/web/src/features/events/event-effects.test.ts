@@ -1,6 +1,7 @@
 import { SERVER_EVENT_TYPES } from '@app/shared';
 import { describe, expect, it } from 'vitest';
 import {
+	DEPENDENCIES_KEY,
 	eventEffect,
 	RECORDINGS_KEY,
 	SCHEDULES_KEY,
@@ -9,9 +10,10 @@ import {
 } from './event-effects';
 
 describe('eventEffect', () => {
-	it('録画の状態変化で録画とシステムの情報を取り直す', () => {
+	it('録画の状態変化で録画・システム・依存ツールの情報を取り直す', () => {
+		// 依存ツールの更新してよいか（updateAllowed）は録画の開始・終了で変わる
 		expect(eventEffect('recording.started', { recordingId: 'r1', status: 'recording' })).toEqual({
-			invalidate: [RECORDINGS_KEY, SYSTEM_KEY],
+			invalidate: [RECORDINGS_KEY, SYSTEM_KEY, DEPENDENCIES_KEY],
 		});
 	});
 

@@ -17,9 +17,33 @@ describe('システム・設定 API', () => {
 	const log = createMemoryStream();
 	const logger = createLogger({ destination: log.stream });
 
+	let versionRuns = 0;
+
 	beforeEach(() => {
 		t = createTempDatabase();
+		versionRuns = 0;
 	});
+
+	function createRecordingForTest(status: 'waiting' | 'recording') {
+		const now = new Date();
+		t.db
+			.insert(recordings)
+			.values({
+				id: randomUUID(),
+				videoId: 'systemTest2',
+				sourceUrl: 'https://www.youtube.com/watch?v=systemTest2',
+				status,
+				requestedQuality: '1080p',
+				liveFromStart: true,
+				waitForLive: false,
+				endType: 'stream_end',
+				notificationEnabled: false,
+				requestedAt: now,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+	}
 
 	afterEach(() => {
 		t.dispose();
@@ -44,11 +68,17 @@ describe('システム・設定 API', () => {
 								}),
 						},
 			dependencies: createDependencyChecker({
-				paths: { 'yt-dlp': '/opt/homebrew/bin/yt-dlp', ffmpeg: '/opt/homebrew/bin/ffmpeg' },
-				runVersion: async (file) =>
-					file.endsWith('yt-dlp')
+				paths: { 'yt-dlp': '/opt/homebrew/bin/yt-dlp', ffmpeg: '/usr/local/bin/ffmpeg' },
+				realPath: (file) =>
+					file === '/usr/local/bin/ffmpeg'
+						? '/Users/me/bin/ffmpeg-static'
+						: '/opt/homebrew/Cellar/yt-dlp/2026.11.30/libexec/bin/yt-dlp',
+				runVersion: async (file) => {
+					versionRuns += 1;
+					return file.endsWith('yt-dlp')
 						? '2026.11.30\n'
-						: 'ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers\nconfiguration: --enable-gpl\n',
+						: 'ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers\nconfiguration: --enable-gpl\n';
+				},
 			}),
 			readOnlySettings: { server_host: '127.0.0.1', server_port: 3100 },
 		});
@@ -147,12 +177,47 @@ describe('システム・設定 API', () => {
 					path: '/opt/homebrew/bin/yt-dlp',
 					version: '2026.11.30',
 					status: 'available',
+					managedBy: 'homebrew',
+					updateCommand: 'brew upgrade yt-dlp',
 				},
-				{ name: 'ffmpeg', path: '/opt/homebrew/bin/ffmpeg', version: '7.1', status: 'available' },
-				{ name: 'ffprobe', path: null, version: null, status: 'not_configured' },
+				{
+					name: 'ffmpeg',
+					path: '/usr/local/bin/ffmpeg',
+					version: '7.1',
+					status: 'available',
+					managedBy: 'other',
+					updateCommand: null,
+				},
+				{
+					name: 'ffprobe',
+					path: null,
+					version: null,
+					status: 'not_configured',
+					managedBy: null,
+					updateCommand: null,
+				},
 			]);
+			expect(res.body.updateAllowed).toBe(true);
+			expect(typeof res.body.checkedAt).toBe('string');
 			// ビルド構成など、出力の残りは返さない
 			expect(JSON.stringify(res.body)).not.toContain('configuration');
+		});
+
+		it('結果を使い回し、refresh=true なら確かめ直す', async () => {
+			const app = setup();
+			await request(app, 'GET', '/api/v1/system/dependencies');
+			const first = versionRuns;
+			await request(app, 'GET', '/api/v1/system/dependencies');
+			expect(versionRuns).toBe(first);
+			await request(app, 'GET', '/api/v1/system/dependencies?refresh=true');
+			expect(versionRuns).toBe(first * 2);
+		});
+
+		it('録画中（待機・起動中を含む）は更新してよいとしない', async () => {
+			const app = setup();
+			createRecordingForTest('waiting');
+			const res = await request(app, 'GET', '/api/v1/system/dependencies');
+			expect(res.body.updateAllowed).toBe(false);
 		});
 	});
 

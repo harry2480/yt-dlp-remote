@@ -8,10 +8,11 @@ import {
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { PageHeader } from '@/components/layout/page-header';
 import { LogoutButton } from '@/features/auth/logout-button';
-import { useDependencies, useSettings, useStorageStatus } from '@/features/dashboard/queries';
+import { useSettings, useStorageStatus } from '@/features/dashboard/queries';
 import { INPUT_CLASS, QUALITY_LABELS } from '@/features/new-recording/recording-options-fields';
 import { ApiError, UnreachableError } from '@/lib/api';
 import { SLEEP_PREVENTION_LABELS } from '@/lib/labels';
+import { DependencyInfo } from './dependency-info';
 import {
 	commitSettingNumber,
 	formatSettingNumber,
@@ -23,12 +24,6 @@ import {
 import { usePendingSettings, useUpdateSetting } from './use-update-setting';
 
 type Save = (patch: UpdateSettingsRequest, label: string) => void;
-
-const DEPENDENCY_STATUS_LABELS = {
-	available: '利用できます',
-	not_configured: '未設定',
-	unavailable: '実行できません',
-} as const;
 
 const END_CONDITION_LABELS: Record<EditableSettings['default_end_condition'], string> = {
 	stream_end: '配信終了まで',
@@ -237,32 +232,6 @@ function StorageInfo() {
 			</p>
 			<Note>保存先の許可ルートは、安全のため Mac 上の管理操作でだけ変更できます。</Note>
 		</div>
-	);
-}
-
-function DependencyInfo() {
-	const dependencies = useDependencies();
-	if (dependencies.isPending) return <p className="text-muted-foreground text-sm">読み込み中…</p>;
-	if (dependencies.isError) {
-		return <p className="text-muted-foreground text-sm">依存ツールの情報を確認できません。</p>;
-	}
-	return (
-		<ul className="divide-y text-sm">
-			{dependencies.data.items.map((item) => (
-				<li key={item.name} className="space-y-0.5 py-2">
-					<p>
-						<span className="font-medium">{item.name}</span>
-						<span className="ml-2">{item.version ?? '-'}</span>
-						<span
-							className={`ml-2 text-xs ${item.status === 'available' ? 'text-muted-foreground' : 'text-destructive'}`}
-						>
-							{DEPENDENCY_STATUS_LABELS[item.status]}
-						</span>
-					</p>
-					<p className="break-all font-mono text-muted-foreground text-xs">{item.path ?? '-'}</p>
-				</li>
-			))}
-		</ul>
 	);
 }
 

@@ -142,7 +142,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 | DELETE | `/recordings/:id`                        | 履歴削除（動画ファイルは削除しない）   |
 | DELETE | `/recordings/:id/files/:fileId`          | ファイル削除（録画中のファイルは不可） |
 | GET    | `/recordings/:id/logs`                   | 録画ログ                               |
-| GET    | `/recordings/:id/files/:fileId/video`    | 動画再生（P2）                         |
+| GET    | `/recordings/:id/files/:fileId/video`    | 動画再生（Range 対応）                 |
 | GET    | `/recordings/:id/files/:fileId/download` | 動画取得（P2）                         |
 
 録画履歴の削除と動画ファイルの削除は別のAPIです（§FR-011）。
@@ -186,7 +186,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
   - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`scheduleId`（予約から作られた録画。カンマ区切りで 100 件まで。予約画面で使う）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）、`channel`（チャンネル名の部分一致）。
   - 並び替え：`sort` は `createdAt`（既定）/ `startedAt` / `finishedAt` / `size`（削除していないファイルの合計サイズ）、`order` は `desc`（既定）/ `asc`。未開始・未終了で日時が無い録画は、向きにかかわらず末尾に置きます。
   - ページネーション：`limit`（既定 100、最大 500）と `offset` のオフセット方式です。
-- `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。終わった録画は、ファイルが実際にあるかを確かめ、アプリの外で移動・削除されていれば `availabilityStatus` を `missing` にします（履歴は消しません、§8.6）。戻ってきたファイルは `available` に戻します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。
+- `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。終わった録画は、ファイルが実際にあるかを確かめ、アプリの外で移動・削除されていれば `availabilityStatus` を `missing` にします（履歴は消しません、§8.6）。戻ってきたファイルは `available` に戻します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。`playable` は、ブラウザでそのまま再生できる形式（コンテナが mp4・m4v・mov・webm で、映像のコーデックが分かっていれば H.264・HEVC・VP8・VP9・AV1）かを表します。
 - `GET /recordings/:id/logs`：試行ごとの結果（`attempts`）と、録画に関するイベント（`events`、新しいもの 1,000 件までを古い順に）を返します。yt-dlp の出力そのものは保存しておらず、返しません。
 
 ### 3.4 履歴とファイルの削除
@@ -197,6 +197,12 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
   - 終了した録画の、保存先ルートの `recordings/` か `partial/` にある通常のファイルだけを削除します。未終了（録画中・後処理中を含む）の録画のファイルには `409`（`RECORDING_ACTIVE`）、一時ディレクトリ（`temporary/`）・保存先の外・シンボリックリンクには `409`（`FILE_NOT_DELETABLE`）を返します（§15.7）。
   - パスはリクエストで受け取らず、DB のファイルIDから引きます。別の録画のファイルIDには `404`（`FILE_NOT_FOUND`）を返します。
   - ファイルの行は消さず `availabilityStatus` を `deleted` にします。削除済みのファイルに再送しても同じ応答を返します。ファイルが既に無い場合も `deleted` にします。
+- `GET /recordings/:id/files/:fileId/video`：動画ファイルをそのまま返します（FR-012）。トランスコードはしません。
+  - HTTP Range Request に対応します（`Accept-Ranges: bytes`）。単一の範囲（`bytes=a-b`、`bytes=a-`、`bytes=-n`）には `206` と `Content-Range` を返し、ファイルの外を指す範囲には `416`（`Content-Range: bytes */<大きさ>`）を返します。複数の範囲や解釈できない値は、指定が無いものとして全体を `200` で返します。`HEAD` にも応じます。
+  - `Content-Disposition: inline`、`Cache-Control: private, no-cache` を付けます。
+  - 終了した録画の、保存先ルートの `recordings/` か `partial/` にある動画（`fileType` が `video`）だけを返します。未終了の録画は `409`（`RECORDING_ACTIVE`）、部分ファイル（`.part`）・一時ディレクトリ・保存先の外・シンボリックリンクは `403`（`FILE_NOT_ACCESSIBLE`）、ブラウザで再生できない形式は `415`（`UNSUPPORTED_MEDIA`。画面ではダウンロードか Mac 上での再生を案内します）、削除済み・別の録画のファイルは `404`（`FILE_NOT_FOUND`）、ファイルがディスクに無ければ `404`（`FILE_MISSING`）を返します。
+  - パスはリクエストで受け取らず、DB のファイルIDから引きます。検証の後にシンボリックリンクへ差し替えられても辿らないよう、`O_NOFOLLOW` で開きます（§15.7）。
+  - セッションでのみ使えます（API トークンでは使えません）。
 - `DELETE /recordings/:id`：録画履歴を削除し、`204` を返します。動画ファイルは削除しません。
   - 削除していないファイルが残っている録画には `409`（`RECORDING_HAS_FILES`、`details.fileIds`）を返します。ファイルの行を消すと、そのファイルを API（ファイルID）から管理できなくなるためです。先にファイルを削除します。
   - 未終了の録画には `409`（`RECORDING_ACTIVE`）を返します。

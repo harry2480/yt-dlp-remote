@@ -14,6 +14,7 @@ import { events, recordingAttempts, recordingFiles, recordings } from '../databa
 import { ORPHAN_UNVERIFIED } from '../recording/recovery-policy';
 import { canTransition, isTerminalStatus } from '../recording/status-transition';
 import { assertWithinRoot, PathOutsideRootError } from '../storage/safe-path';
+import { isBrowserPlayable } from './recording-file-access';
 import { toEndCondition } from './schedule-service';
 
 /**
@@ -104,6 +105,7 @@ function toFileResponse(row: FileRow, storageRoot: string | undefined): Recordin
 		durationSeconds: row.durationSeconds,
 		verificationStatus: row.verificationStatus,
 		availabilityStatus: row.availabilityStatus,
+		playable: isBrowserPlayable(row),
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};

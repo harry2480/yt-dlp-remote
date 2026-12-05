@@ -66,6 +66,22 @@
 
 初回の管理者設定はMac上のローカルセットアップコマンドで行い、APIからは行いません（§15.2）。
 
+```sh
+pnpm --filter server admin:set-password            # 対話入力（エコーしない）
+printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
+```
+
+- セットアップコマンドは、データディレクトリを 0700、DB ファイルを 0600 にします。
+- パスワードは 12〜256 文字。Argon2id（m=19456, t=2, p=1）のハッシュだけを `settings` に保存します。変更すると既存のセッションはすべて失効します。
+- `POST /auth/login`（`{ "password": "..." }`）に成功すると `__Host-ytlr_session` Cookie（HttpOnly・Secure・SameSite=Strict・Path=/、有効期限 30 日）を発行します。DB にはトークンの SHA-256 ハッシュだけを保存します。
+- 失敗が 15 分間に 5 回に達すると、`429`（`TOO_MANY_LOGIN_ATTEMPTS`、`Retry-After` 付き）を返します。照合中の試行も回数に含めるので、並列に送っても上限を超えて照合されません。単一ユーザーのため接続元を問わず合算します。そのため、Tailnet 内の別の端末からの失敗で管理者が一時的にログインできなくなることがあります。このリスクは受け入れる設計です。急いで解除する場合はサーバーを再起動します（回数はメモリ上でだけ数えています）。
+- パスワードは Unicode の NFC に正規化してから照合します（端末による濁点などの表現の違いを吸収します）。
+- 管理者パスワードが未登録の場合と、保存されたハッシュが壊れていて照合できない場合は `503`（`ADMIN_NOT_CONFIGURED`）を返します。照合できない場合は失敗回数に数えず、security ログに `ADMIN_HASH_INVALID` を残します。
+- ログインのたびに、期限切れのセッションと失効済みのセッションを削除します。
+- `/auth/login`・`/auth/logout`・`/auth/session` 以外の API は、有効なセッションが無いと `401`（`UNAUTHENTICATED`）を返します。新しい API を追加したときに認証の付け忘れが起きないよう、`/api/v1/*` 全体を既定で保護しています。
+- 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返し、security ログに記録します（§15.4）。
+- 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。設定の読み込みはサーバー起動処理（#42）で `YTLR_PUBLIC_ORIGIN` から行う予定です。
+
 ## 3. 録画API
 
 | Method | Endpoint                                 | 用途                                   |

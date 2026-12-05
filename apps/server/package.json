@@ -6,10 +6,12 @@
 		"typecheck": "tsc --noEmit",
 		"test:unit": "vitest run --project unit",
 		"test:integration": "vitest run --project integration",
-		"db:generate": "drizzle-kit generate"
+		"db:generate": "drizzle-kit generate",
+		"admin:set-password": "tsx src/cli/set-admin-password.ts"
 	},
 	"dependencies": {
 		"@app/shared": "workspace:*",
+		"@node-rs/argon2": "^2.2.2",
 		"better-sqlite3": "^13.2.0",
 		"drizzle-orm": "^0.45.4",
 		"hono": "^4.13.23",
@@ -19,6 +21,7 @@
 		"@types/better-sqlite3": "^9.6.0",
 		"@types/node": "^22",
 		"drizzle-kit": "^0.31.11",
+		"tsx": "^4.23.15",
 		"typescript": "^5.7",
 		"vitest": "^3"
 	}

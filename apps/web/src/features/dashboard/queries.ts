@@ -8,12 +8,7 @@ import {
 	type StorageStatusResponse,
 } from '@app/shared';
 import { useQuery } from '@tanstack/react-query';
-import {
-	RECORDINGS_KEY,
-	SCHEDULES_KEY,
-	STORAGE_KEY,
-	SYSTEM_KEY,
-} from '@/features/events/event-effects';
+import { RECORDINGS_KEY, SCHEDULES_KEY, STORAGE_KEY } from '@/features/events/event-effects';
 import { apiFetch } from '@/lib/api';
 
 /** 終了した録画のステータス（直近の結果に表示する） */
@@ -28,6 +23,12 @@ const FINISHED_STATUSES = [
 
 const RECENT_RESULT_LIMIT = 5;
 
+/**
+ * 未終了の録画がある間の取り直し間隔。配信開始待ち（waiting）・起動準備中・ファイル処理中への変化は
+ * SSE で通知されない（api.md §6.1）ため、2 秒以内に反映するよう取り直す（要件定義 §20.1）
+ */
+const ACTIVE_REFETCH_INTERVAL_MS = 2_000;
+
 function recordingsQuery(params: Record<string, string>) {
 	const search = new URLSearchParams(params).toString();
 	return {
@@ -38,14 +39,16 @@ function recordingsQuery(params: Record<string, string>) {
 
 /** 未終了の録画（古い順） */
 export function useActiveRecordings() {
-	return useQuery(
-		recordingsQuery({
+	return useQuery({
+		...recordingsQuery({
 			status: ACTIVE_RECORDING_STATUSES.join(','),
 			sort: 'createdAt',
 			order: 'asc',
 			limit: '100',
 		}),
-	);
+		refetchInterval: (query) =>
+			(query.state.data?.items.length ?? 0) > 0 ? ACTIVE_REFETCH_INTERVAL_MS : false,
+	});
 }
 
 /** 直近に終わった録画 */
@@ -78,7 +81,7 @@ export function useStorageStatus() {
 
 export function useDependencies() {
 	return useQuery({
-		queryKey: [...SYSTEM_KEY, 'dependencies'],
+		queryKey: ['system', 'dependencies'],
 		queryFn: () => apiFetch<DependenciesResponse>('/system/dependencies'),
 		staleTime: 60_000,
 	});

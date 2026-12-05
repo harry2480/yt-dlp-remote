@@ -47,6 +47,10 @@ function Muted({ children }: { children: ReactNode }) {
 	return <p className="text-muted-foreground text-sm">{children}</p>;
 }
 
+function loadingText(isError: boolean): string {
+	return isError ? '確認できません' : '…';
+}
+
 function recordingName(recording: RecordingResponse): string {
 	return recording.title ?? recording.videoId;
 }
@@ -68,7 +72,7 @@ function ConnectionCard() {
 function StorageCard() {
 	const storage = useStorageStatus();
 	if (!storage.data) {
-		return <Card title="ディスク空き容量">{storage.isError ? '確認できません' : '…'}</Card>;
+		return <Card title="ディスク空き容量">{loadingText(storage.isError)}</Card>;
 	}
 	const { freeBytes, canStartRecording, belowMinimum } = storage.data;
 	return (
@@ -88,7 +92,7 @@ function SleepCard() {
 	const mode = settings.data?.settings.prevent_sleep_on_ac;
 	return (
 		<Card title="スリープ防止（AC 電源時の設定）">
-			{mode ? (SLEEP_PREVENTION_LABELS[mode] ?? mode) : settings.isError ? '確認できません' : '…'}
+			{mode ? (SLEEP_PREVENTION_LABELS[mode] ?? mode) : loadingText(settings.isError)}
 		</Card>
 	);
 }
@@ -96,7 +100,7 @@ function SleepCard() {
 function DependencyCard() {
 	const dependencies = useDependencies();
 	if (!dependencies.data) {
-		return <Card title="依存ツール">{dependencies.isError ? '確認できません' : '…'}</Card>;
+		return <Card title="依存ツール">{loadingText(dependencies.isError)}</Card>;
 	}
 	const problems = dependencies.data.items.filter((item) => item.status !== 'available');
 	return (
@@ -208,8 +212,12 @@ export function DashboardPage() {
 
 			<div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
 				<ConnectionCard />
-				<Card title="録画中">{active.data ? `${recordingCount} 件` : '…'}</Card>
-				<Card title="配信開始待ち">{active.data ? `${waitingCount} 件` : '…'}</Card>
+				<Card title="録画中">
+					{active.data ? `${recordingCount} 件` : loadingText(active.isError)}
+				</Card>
+				<Card title="配信開始待ち">
+					{active.data ? `${waitingCount} 件` : loadingText(active.isError)}
+				</Card>
 				<Card title="次回の予約">
 					{nextSchedule.data ? (
 						<span className="text-sm">
@@ -218,7 +226,7 @@ export function DashboardPage() {
 					) : nextSchedule.isSuccess ? (
 						'なし'
 					) : (
-						'…'
+						loadingText(nextSchedule.isError)
 					)}
 				</Card>
 				<StorageCard />

@@ -7,7 +7,8 @@ import type { QueryKey } from '@tanstack/react-query';
 
 export const RECORDINGS_KEY = ['recordings'] as const;
 export const SCHEDULES_KEY = ['schedules'] as const;
-export const SYSTEM_KEY = ['system'] as const;
+/** システム情報（未終了の録画数など）。依存ツールの情報は含めない */
+export const SYSTEM_KEY = ['system', 'info'] as const;
 export const STORAGE_KEY = ['system', 'storage'] as const;
 export const PROGRESS_KEY = ['recording-progress'] as const;
 

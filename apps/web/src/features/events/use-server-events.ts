@@ -2,7 +2,14 @@ import { API_BASE_PATH, SERVER_EVENT_TYPES } from '@app/shared';
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { SESSION_QUERY_KEY } from '@/features/auth/session';
-import { eventEffect, PROGRESS_KEY } from './event-effects';
+import {
+	eventEffect,
+	PROGRESS_KEY,
+	RECORDINGS_KEY,
+	SCHEDULES_KEY,
+	STORAGE_KEY,
+	SYSTEM_KEY,
+} from './event-effects';
 
 /** サーバーが接続を閉じた（認証切れ・接続数の上限など）あと、つなぎ直すまでの待ち時間 */
 const RECONNECT_DELAY_MS = 5_000;
@@ -36,6 +43,11 @@ function applyEvent(queryClient: QueryClient, type: string, raw: string) {
 export function useServerEvents(): void {
 	const queryClient = useQueryClient();
 	useEffect(() => {
+		// 進捗行は画面に表示していない間も捨てない
+		queryClient.setQueryDefaults(PROGRESS_KEY, {
+			staleTime: Number.POSITIVE_INFINITY,
+			gcTime: Number.POSITIVE_INFINITY,
+		});
 		let source: EventSource | undefined;
 		let retryTimer: ReturnType<typeof setTimeout> | undefined;
 		let connectedBefore = false;
@@ -44,12 +56,20 @@ export function useServerEvents(): void {
 		function connect() {
 			source = new EventSource(`${API_BASE_PATH}/events`);
 			source.addEventListener('open', () => {
-				if (connectedBefore) {
-					void queryClient.invalidateQueries({
-						predicate: (query) => query.queryKey[0] !== SESSION_QUERY_KEY[0],
-					});
-				}
+				// 取得してから接続するまで（再接続なら切れていた間）の変化を取り直す。
+				// 進捗行はイベントでしか届かないため取り直さない
+				const keys = connectedBefore
+					? null
+					: [RECORDINGS_KEY, SCHEDULES_KEY, STORAGE_KEY, SYSTEM_KEY];
 				connectedBefore = true;
+				if (keys) {
+					for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
+					return;
+				}
+				void queryClient.invalidateQueries({
+					predicate: (query) =>
+						query.queryKey[0] !== SESSION_QUERY_KEY[0] && query.queryKey[0] !== PROGRESS_KEY[0],
+				});
 			});
 			for (const type of SERVER_EVENT_TYPES) {
 				source.addEventListener(type, (event) => applyEvent(queryClient, type, event.data));
@@ -74,9 +94,11 @@ export function useServerEvents(): void {
 
 /** SSE で受け取った録画の進捗行（録画 ID ごと） */
 export function useRecordingProgress(): ProgressMap {
+	const queryClient = useQueryClient();
 	const { data } = useQuery<ProgressMap>({
 		queryKey: PROGRESS_KEY,
-		queryFn: () => ({}),
+		// 取り直しても、受け取った進捗行を消さない
+		queryFn: () => queryClient.getQueryData<ProgressMap>(PROGRESS_KEY) ?? {},
 		staleTime: Number.POSITIVE_INFINITY,
 		gcTime: Number.POSITIVE_INFINITY,
 	});

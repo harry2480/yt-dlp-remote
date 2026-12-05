@@ -65,12 +65,18 @@ export function parseDnsName(output: string): string | null {
 	return name.length <= 253 && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name) ? name : null;
 }
 
-/** `tailscale serve status --json` に、このサーバーのポートへ転送する設定があるか */
+/**
+ * `tailscale serve status --json` に、このサーバーのポートへ転送する設定があるか。
+ * `--bg` を付けずに動かしている設定（`Foreground` の中）も調べる
+ */
 export function serveTargetsPort(output: string, port: number): boolean {
 	const parsed = parseJson(output);
-	if (!isRecord(parsed)) return false;
+	return isRecord(parsed) && configTargetsPort(parsed, port, 0);
+}
+
+function configTargetsPort(config: Record<string, unknown>, port: number, depth: number): boolean {
 	const targets = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-	const web = isRecord(parsed.Web) ? parsed.Web : {};
+	const web = isRecord(config.Web) ? config.Web : {};
 	for (const site of Object.values(web)) {
 		const handlers = isRecord(site) && isRecord(site.Handlers) ? site.Handlers : {};
 		for (const handler of Object.values(handlers)) {
@@ -81,7 +87,11 @@ export function serveTargetsPort(output: string, port: number): boolean {
 			if (targets.has(target) || target === String(port)) return true;
 		}
 	}
-	return false;
+	// Foreground の中は 1 段だけを想定する
+	if (depth > 0 || !isRecord(config.Foreground)) return false;
+	return Object.values(config.Foreground).some(
+		(session) => isRecord(session) && configTargetsPort(session, port, depth + 1),
+	);
 }
 
 /**
@@ -132,7 +142,15 @@ export async function inspectTailscale(deps: {
 	const binary = TAILSCALE_PATHS.find((file) => deps.exists(file));
 	if (!binary) return base;
 	const found = { ...base, cliFound: true };
-	const status = await deps.run(binary, ['status', '--json'], TAILSCALE_CLI_ENV);
+	// CLI が見つかった後の実行の失敗（例外を含む）は「不明」とし、CLI が無いとは表示しない
+	const run = async (args: string[]): Promise<CommandResult> => {
+		try {
+			return await deps.run(binary, args, TAILSCALE_CLI_ENV);
+		} catch {
+			return { ok: false, stdout: '' };
+		}
+	};
+	const status = await run(['status', '--json']);
 	// ログインしていないときなど、終了コードが 0 以外でも状態を出力することがあるため、出力で判断する
 	const backendState = parseBackendState(status.stdout);
 	if (!backendState) return found;
@@ -145,7 +163,7 @@ export async function inspectTailscale(deps: {
 		backendState,
 		dnsName: parseDnsName(status.stdout),
 	};
-	const serve = await deps.run(binary, ['serve', 'status', '--json'], TAILSCALE_CLI_ENV);
+	const serve = await run(['serve', 'status', '--json']);
 	if (!serve.ok) return connected;
 	// 設定が 1 つも無いときは、空の出力か {} になる
 	const output = serve.stdout.trim() === '' ? '{}' : serve.stdout;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { SettingsResponse } from '@app/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
+import { createApiToken } from '../../../src/auth/api-token';
 import { events, recordings, settings } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
@@ -196,6 +197,21 @@ describe('システム・設定 API', () => {
 				checkedAt: expect.any(String),
 			});
 			expect(JSON.stringify(res.body)).not.toMatch(/AUTHSECRET|100\.64\.0\.9/);
+		});
+
+		it('API トークン（Bearer）では、すべてのスコープがあっても拒否し、Tailscale の状態を返さない', async () => {
+			const { token } = createApiToken(t.db, {
+				name: 'iPhone',
+				scopes: ['recordings:create', 'recordings:read', 'schedules:create', 'schedules:read'],
+				expiresInDays: 30,
+			});
+			const res = await setup().request('/api/v1/system', {
+				headers: { Authorization: `Bearer ${token}` },
+			});
+			expect(res.status).toBe(403);
+			const text = await res.text();
+			expect(text).toContain('INSUFFICIENT_SCOPE');
+			expect(text).not.toMatch(/ts\.net|tailscale/i);
 		});
 
 		it('Tailscale の CLI が無ければ不明として返し、応答は失敗にしない', async () => {

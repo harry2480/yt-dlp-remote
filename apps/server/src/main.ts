@@ -231,18 +231,26 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	);
 	appLogger.info({ host: config.host, port: config.port }, 'サーバーを起動しました');
 	// Tailscale Serve の設定を案内する（§22.3）。設定は変更しない。確認の失敗で起動を止めない
-	void tailscale.check().then((status) => {
-		const guidance = startupGuidance(status);
-		appLogger[guidance.level](
-			{
-				tailscale: status.state,
-				serve: status.serve,
-				funnel: status.funnel,
-				errorCode: guidance.errorCode,
-			},
-			guidance.message,
+	void tailscale
+		.check()
+		.then((status) => {
+			const guidance = startupGuidance(status);
+			appLogger[guidance.level](
+				{
+					tailscale: status.state,
+					serve: status.serve,
+					funnel: status.funnel,
+					errorCode: guidance.errorCode,
+				},
+				guidance.message,
+			);
+		})
+		.catch((error: unknown) =>
+			appLogger.warn(
+				{ err: error, errorCode: 'TAILSCALE_CHECK_FAILED' },
+				'Tailscale の状態を確かめられませんでした',
+			),
 		);
-	});
 
 	storage.start();
 	recordingWorker.start();

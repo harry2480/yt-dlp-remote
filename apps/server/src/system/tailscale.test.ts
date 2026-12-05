@@ -58,6 +58,10 @@ describe('Tailscale の出力の解析', () => {
 		expect(serveTargetsPort('壊れた出力', 3000)).toBe(false);
 		const bare = JSON.stringify({ Web: { 'a:443': { Handlers: { '/': { Proxy: '3000' } } } } });
 		expect(serveTargetsPort(bare, 3000)).toBe(true);
+		// --bg を付けずに動かした設定（Foreground）の中の転送も見つける
+		const foreground = JSON.stringify({ Foreground: { session1: JSON.parse(SERVE_3000) } });
+		expect(serveTargetsPort(foreground, 3000)).toBe(true);
+		expect(serveTargetsPort(foreground, 3001)).toBe(false);
 	});
 
 	it('AllowFunnel に true があれば Funnel が有効とみなす', () => {
@@ -162,8 +166,10 @@ describe('Tailscale の状態確認', () => {
 			cacheMs: 30_000,
 			now: () => now,
 		});
+		// CLI は見つかっているので、「CLI が見つかりません」とは表示しない
 		expect(await checker.check()).toMatchObject({
 			state: 'unknown',
+			cliFound: true,
 			checkedAt: new Date(0).toISOString(),
 		});
 		await checker.check();

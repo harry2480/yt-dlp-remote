@@ -79,6 +79,17 @@ describe('Tailscale の状態確認（模擬の CLI）', () => {
 		expect(Date.now() - started).toBeLessThan(2_000);
 	});
 
+	it('出力が上限を超えたら打ち切って失敗とする', async () => {
+		const file = fakeCli('head -c 4096 /dev/zero');
+		expect(await runCommand(file, [], { timeoutMs: 2_000, maxBytes: 1024 })).toEqual({
+			ok: false,
+			stdout: '',
+		});
+		expect(await runCommand(file, [], { timeoutMs: 2_000, maxBytes: 8192 })).toMatchObject({
+			ok: true,
+		});
+	});
+
 	it('起動できない実行ファイルでも例外を投げず、不明とする', async () => {
 		expect(await runCommand(path.join(dir, 'missing'), [], { timeoutMs: 1_000 })).toEqual({
 			ok: false,

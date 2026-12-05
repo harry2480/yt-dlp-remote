@@ -16,6 +16,7 @@ import {
 	useStorageStatus,
 	useSystemInfo,
 } from './queries';
+import { TailscaleStatus, tailscaleNeedsAttention } from './tailscale-status';
 
 /** 失敗として目立たせるステータス */
 const FAILED_STATUSES = new Set(['failed', 'interrupted', 'missed']);
@@ -109,6 +110,19 @@ function SleepCard() {
 				{suspended && '（バッテリー駆動中は無効）'}
 			</p>
 			<p className="font-normal text-muted-foreground text-xs">{powerText(power)}</p>
+		</Card>
+	);
+}
+
+/** Tailscale の接続状態（§11.5）。システム情報と一緒に 30 秒ごとに取り直す */
+function TailscaleCard() {
+	const system = useSystemInfo();
+	if (!system.data) return <Card title="Tailscale">{loadingText(system.isError)}</Card>;
+	const status = system.data.tailscale;
+	if (!status) return <Card title="Tailscale">確認できません</Card>;
+	return (
+		<Card title="Tailscale" alert={tailscaleNeedsAttention(status)}>
+			<TailscaleStatus status={status} />
 		</Card>
 	);
 }
@@ -258,6 +272,7 @@ export function DashboardPage() {
 				<StorageCard />
 				<SleepCard />
 				<DependencyCard />
+				<TailscaleCard />
 			</div>
 
 			<Section title="録画中・待機中">

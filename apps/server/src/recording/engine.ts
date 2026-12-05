@@ -13,6 +13,8 @@ export type RecordingSpec = {
 	videoId: string;
 	quality: RecordingQuality;
 	liveFromStart: boolean;
+	/** 配信開始を yt-dlp の待機機能で待つ（FR-003） */
+	waitForLive: boolean;
 	/** サーバーが生成した出力パスのテンプレート（絶対パス） */
 	outputTemplate: string;
 	/** 作業ディレクトリ（絶対パス） */
@@ -84,6 +86,7 @@ export function createSpawnRecordingEngine(options: SpawnRecordingEngineOptions)
 				videoId: spec.videoId,
 				quality: spec.quality,
 				liveFromStart: spec.liveFromStart,
+				waitForLive: spec.waitForLive,
 				outputTemplate: spec.outputTemplate,
 			});
 			const child = spawn(command.file, command.args, {

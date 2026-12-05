@@ -304,7 +304,7 @@ scripts/doctor/doctor.sh          # または pnpm --filter server run doctor
   - SQLite：DB があり、整合性の確認（`quick_check`）が通るか。未適用のマイグレーションがあれば注意
   - 保存先の書き込み権限：保存先と `recordings/`・`temporary/`・`partial/` に書き込めるか
   - ディスク空き容量：最低空き容量（設定）を下回れば失敗、その 2 倍を下回れば注意
-  - Tailscale：接続しているか。Tailscale Serve がこのサーバーのポートを公開しているか
+  - Tailscale：接続しているか。Tailscale Serve がこのサーバーのポートを公開しているか（未設定なら注意と `tailscale serve --bg <ポート>` の案内）。Tailscale Funnel が無効か（有効なら失敗）。Tailnet 上の名前や IP アドレスは表示しない
   - Web サーバー：ヘルスチェック（`/api/v1/health`）に応答するか
   - LaunchAgent：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist` が登録され、動いているか
   - スリープ防止：設定・電源・録画と予約の状況から防ぐべきかを判定し、caffeinate の状態と合っているか（サーバーが止まっていれば省略）

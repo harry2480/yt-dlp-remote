@@ -25,6 +25,7 @@ import { createDependencyChecker } from './system/dependencies';
 import { acquireServerLock } from './system/server-lock';
 import { sleepActivity } from './system/sleep-activity';
 import { createSleepPreventer } from './system/sleep-prevention';
+import { createTailscaleChecker, startupGuidance } from './system/tailscale';
 import { createMetadataResolver } from './system/youtube-metadata';
 import { createRecordingWorker, type RecordingWorker } from './workers/recording-worker';
 
@@ -137,6 +138,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storageRoot: config.storageRoot,
 		pollIntervalMs: settings.scheduler_interval * 1_000,
 		maxConcurrent: settings.max_concurrent_recordings,
+		maxConcurrentWaiting: settings.max_concurrent_waiting_jobs,
+		maxLiveWaitMs: settings.max_live_wait * 1_000,
 		missedGraceMs,
 		maxRecordingDurationMs: settings.max_recording_duration * 1_000,
 		retryPolicy: {
@@ -180,6 +183,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		if (relevant) void sleepPreventer.update();
 	});
 
+	const tailscale = createTailscaleChecker({ port: config.port });
 	const app = createApp({
 		db,
 		logger,
@@ -195,6 +199,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storageRoot: config.storageRoot,
 		dependencies: createDependencyChecker({ paths: config.executables }),
 		powerStatus: () => sleepPreventer.status(),
+		tailscale,
 		readOnlySettings,
 		appVersion: APP_VERSION,
 		startedAt: new Date(),
@@ -229,6 +234,27 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		),
 	);
 	appLogger.info({ host: config.host, port: config.port }, 'サーバーを起動しました');
+	// Tailscale Serve の設定を案内する（§22.3）。設定は変更しない。確認の失敗で起動を止めない
+	void tailscale
+		.check()
+		.then((status) => {
+			const guidance = startupGuidance(status);
+			appLogger[guidance.level](
+				{
+					tailscale: status.state,
+					serve: status.serve,
+					funnel: status.funnel,
+					errorCode: guidance.errorCode,
+				},
+				guidance.message,
+			);
+		})
+		.catch((error: unknown) =>
+			appLogger.warn(
+				{ err: error, errorCode: 'TAILSCALE_CHECK_FAILED' },
+				'Tailscale の状態を確かめられませんでした',
+			),
+		);
 
 	storage.start();
 	recordingWorker.start();

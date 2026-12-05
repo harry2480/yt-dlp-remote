@@ -1,5 +1,7 @@
 import { createBrowserRouter } from 'react-router';
 import { AppLayout } from '@/components/layout/app-layout';
+import { LoginPage } from '@/features/auth/login-page';
+import { RequireAuth } from '@/features/auth/require-auth';
 import { HistoryPage } from '@/routes/history';
 import { HomePage } from '@/routes/home';
 import { NotFoundPage } from '@/routes/not-found';
@@ -9,8 +11,13 @@ import { SettingsPage } from '@/routes/settings';
 /** 画面のルーティング。サーバーは API 以外のパスに index.html を返す（SPA） */
 export function createRouter() {
 	return createBrowserRouter([
+		{ path: 'login', element: <LoginPage /> },
 		{
-			element: <AppLayout />,
+			element: (
+				<RequireAuth>
+					<AppLayout />
+				</RequireAuth>
+			),
 			children: [
 				{ index: true, element: <HomePage /> },
 				{ path: 'schedules', element: <SchedulesPage /> },

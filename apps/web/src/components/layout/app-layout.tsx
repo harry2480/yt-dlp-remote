@@ -1,5 +1,7 @@
 import { NavLink, Outlet } from 'react-router';
+import { LogoutButton } from '@/features/auth/logout-button';
 import { cn } from '@/lib/utils';
+import { ConnectionBanner } from './connection-banner';
 import { NAV_ITEMS } from './nav-items';
 
 /**
@@ -9,7 +11,7 @@ import { NAV_ITEMS } from './nav-items';
 export function AppLayout() {
 	return (
 		<div className="min-h-dvh bg-background text-foreground md:flex">
-			<aside className="hidden w-56 shrink-0 border-r bg-sidebar text-sidebar-foreground md:block">
+			<aside className="hidden w-56 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground md:flex">
 				<div className="px-4 py-5 font-bold">YouTube Live Recorder</div>
 				<nav aria-label="メインメニュー">
 					<ul className="space-y-1 px-2">
@@ -34,10 +36,12 @@ export function AppLayout() {
 						))}
 					</ul>
 				</nav>
+				<LogoutButton className="mt-auto px-2 py-4" />
 			</aside>
 
 			{/* ボトムナビに隠れないよう、スマートフォンでは下に余白を取る */}
 			<main className="flex-1 px-4 pt-4 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:px-8 md:pb-8">
+				<ConnectionBanner />
 				<Outlet />
 			</main>
 

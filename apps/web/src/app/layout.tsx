@@ -1,6 +1,6 @@
-import { SidebarNav } from '@/frontend/components/sidebar-nav';
 import type { Metadata } from 'next';
 import { Noto_Sans_JP } from 'next/font/google';
+import { SidebarNav } from '@/frontend/components/sidebar-nav';
 import './globals.css';
 
 const notoSansJP = Noto_Sans_JP({

@@ -10,7 +10,7 @@ export class AnthropicAiGateway implements AiGateway {
 	private readonly provider: ReturnType<typeof createAnthropic>;
 
 	constructor(
-		private readonly apiKey: string,
+		apiKey: string,
 		private readonly model: string = 'claude-haiku-4-5-20251001',
 	) {
 		this.provider = createAnthropic({ apiKey });

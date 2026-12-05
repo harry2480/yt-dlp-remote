@@ -4,11 +4,11 @@
 
 ## 1. 前提
 
-| 項目 | 内容 |
-|---|---|
-| ホスト | M5 MacBook Pro（24GB）、macOS |
-| 操作端末 | iPhone（Safari）、Mac、その他ブラウザ端末 |
-| 権限 | 一般ユーザー権限で実行。root権限での常駐は禁止（§15.9） |
+| 項目     | 内容                                                    |
+| -------- | ------------------------------------------------------- |
+| ホスト   | M5 MacBook Pro（24GB）、macOS                           |
+| 操作端末 | iPhone（Safari）、Mac、その他ブラウザ端末               |
+| 権限     | 一般ユーザー権限で実行。root権限での常駐は禁止（§15.9） |
 
 必要なツール：
 
@@ -45,11 +45,11 @@
 
 ### 2.1 ディレクトリ
 
-| 種類 | パス |
-|---|---|
-| 録画データ | `~/Movies/YouTubeLiveRecorder/` |
+| 種類                   | パス                                                 |
+| ---------------------- | ---------------------------------------------------- |
+| 録画データ             | `~/Movies/YouTubeLiveRecorder/`                      |
 | アプリケーションデータ | `~/Library/Application Support/YouTubeLiveRecorder/` |
-| ログ | `~/Library/Logs/YouTubeLiveRecorder/` |
+| ログ                   | `~/Library/Logs/YouTubeLiveRecorder/`                |
 
 詳細な構成は [operations.md](operations.md) §2 を参照してください。
 

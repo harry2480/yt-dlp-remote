@@ -1,5 +1,5 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/frontend/components/ui/card';
 import { Laugh, Lightbulb, Rocket, Wand2 } from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/frontend/components/ui/card';
 
 export default function HomePage() {
 	return (

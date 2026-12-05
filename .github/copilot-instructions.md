@@ -20,7 +20,6 @@
 
 ## 現在のブランチからPRを作成する
 
-
 ## 引数
 
 $ARGUMENTS
@@ -109,6 +108,7 @@ git cherry-pick <コミット範囲>
 現在のブランチが `develop` または `main` の場合のみ、新しいブランチを作成：
 
 差分コミットの内容を分析し、適切なブランチ名を生成する：
+
 - `fix/xxx` - バグ修正
 - `feat/xxx` - 新機能
 - `chore/xxx` - メンテナンス・設定変更
@@ -271,6 +271,7 @@ Chrome DevTools MCPを使ってUI問題を特定・修正します。
 ### 1. 問題の確認
 
 引数またはユーザーからの情報を整理：
+
 - **対象URL**: デバッグするページ
 - **問題の種類**: レイアウト崩れ、はみ出し、表示されない、スタイル不正など
 - **再現条件**: 画面サイズ、操作手順など
@@ -279,15 +280,16 @@ Chrome DevTools MCPを使ってUI問題を特定・修正します。
 
 ```javascript
 // ページを開く
-mcp__chrome-devtools__new_page({ url: "<対象URL>" })
+mcp__chrome - devtools__new_page({ url: '<対象URL>' });
 
 // 必要に応じてビューポートをエミュレート
-mcp__chrome-devtools__emulate({
-  viewport: { width: 320, height: 568, deviceScaleFactor: 2, isMobile: true, hasTouch: true }  // iPhone SE
-  // viewport: { width: 375, height: 812, ... }  // iPhone X
-  // viewport: { width: 768, height: 1024, ... } // iPad
-  // viewport: null  // リセット
-})
+mcp__chrome -
+	devtools__emulate({
+		viewport: { width: 320, height: 568, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, // iPhone SE
+		// viewport: { width: 375, height: 812, ... }  // iPhone X
+		// viewport: { width: 768, height: 1024, ... } // iPad
+		// viewport: null  // リセット
+	});
 ```
 
 ### 3. 問題タイプ別の診断
@@ -295,8 +297,9 @@ mcp__chrome-devtools__emulate({
 #### 3.1 横はみ出し・横スクロール問題
 
 ```javascript
-mcp__chrome-devtools__evaluate_script({
-  function: `() => {
+mcp__chrome -
+	devtools__evaluate_script({
+		function: `() => {
     const vw = window.innerWidth;
     const sw = document.body.scrollWidth;
     if (sw <= vw) return { ok: true, message: '横はみ出しなし' };
@@ -311,19 +314,20 @@ mcp__chrome-devtools__evaluate_script({
       }
     });
     return { ok: false, viewportWidth: vw, scrollWidth: sw, culprit };
-  }`
-})
+  }`,
+	});
 ```
 
 #### 3.2 要素が見つからない・表示されない
 
 ```javascript
 // スナップショットでDOM構造を確認
-mcp__chrome-devtools__take_snapshot()
+mcp__chrome - devtools__take_snapshot();
 
 // 特定のセレクタで要素を探す
-mcp__chrome-devtools__evaluate_script({
-  function: `() => {
+mcp__chrome -
+	devtools__evaluate_script({
+		function: `() => {
     const el = document.querySelector('<セレクタ>');
     if (!el) return { found: false };
     const style = getComputedStyle(el);
@@ -334,15 +338,16 @@ mcp__chrome-devtools__evaluate_script({
       opacity: style.opacity,
       rect: el.getBoundingClientRect()
     };
-  }`
-})
+  }`,
+	});
 ```
 
 #### 3.3 スタイル・レイアウトの確認
 
 ```javascript
-mcp__chrome-devtools__evaluate_script({
-  function: `(el) => {
+mcp__chrome -
+	devtools__evaluate_script({
+		function: `(el) => {
     const style = getComputedStyle(el);
     return {
       width: style.width,
@@ -354,8 +359,8 @@ mcp__chrome-devtools__evaluate_script({
       overflow: style.overflow
     };
   }`,
-  args: [{ uid: "<要素のuid>" }]
-})
+		args: [{ uid: '<要素のuid>' }],
+	});
 ```
 
 ### 4. 二分探索による原因特定
@@ -370,26 +375,26 @@ mcp__chrome-devtools__evaluate_script({
 
 ```javascript
 // リロードして確認
-mcp__chrome-devtools__navigate_page({ type: "reload" })
+mcp__chrome - devtools__navigate_page({ type: 'reload' });
 ```
 
 ### 5. 修正と確認
 
 #### よくある修正パターン
 
-| 問題 | 原因例 | 修正 |
-|------|--------|------|
-| 横はみ出し | 固定幅 `w-[756px]` | `max-w-[756px] w-full` |
-| 横はみ出し | `inline-flex` | 親に `overflow-x-auto` |
-| 横はみ出し | コンテナ幅超過 | `w-full` を追加 |
-| 要素が見切れる | `overflow: hidden` | `overflow: visible` or 削除 |
-| レスポンシブ崩れ | 固定パディング | `p-4 sm:p-6` |
+| 問題             | 原因例             | 修正                        |
+| ---------------- | ------------------ | --------------------------- |
+| 横はみ出し       | 固定幅 `w-[756px]` | `max-w-[756px] w-full`      |
+| 横はみ出し       | `inline-flex`      | 親に `overflow-x-auto`      |
+| 横はみ出し       | コンテナ幅超過     | `w-full` を追加             |
+| 要素が見切れる   | `overflow: hidden` | `overflow: visible` or 削除 |
+| レスポンシブ崩れ | 固定パディング     | `p-4 sm:p-6`                |
 
 #### 修正後の確認
 
 ```javascript
-mcp__chrome-devtools__navigate_page({ type: "reload" })
-mcp__chrome-devtools__take_screenshot({ filePath: "./screenshot-fixed.png" })
+mcp__chrome - devtools__navigate_page({ type: 'reload' });
+mcp__chrome - devtools__take_screenshot({ filePath: './screenshot-fixed.png' });
 ```
 
 ### 6. 完了報告
@@ -398,22 +403,25 @@ mcp__chrome-devtools__take_screenshot({ filePath: "./screenshot-fixed.png" })
 ## デバッグ完了
 
 ### 問題
+
 <問題の説明>
 
 ### 原因
+
 <原因の要素・スタイル>
 
 ### 修正
+
 <変更内容>
 
 ### 確認
+
 <スクリーンショットまたは確認結果>
 ```
 
+---
 
----
-description: "developからmainへのデプロイPRを作成・マージする"
----
+## description: "developからmainへのデプロイPRを作成・マージする"
 
 ## タスク
 
@@ -442,6 +450,7 @@ git diff origin/main...origin/develop --stat
 ```
 
 差分の内容をユーザーに報告：
+
 - コミット数
 - 変更ファイル数
 - 主な変更内容の要約
@@ -482,24 +491,27 @@ gh pr merge --merge --admin
 ✅ デプロイ完了: main ブランチにマージされました
 ```
 
-
 ---
+
 description: "計画の曖昧な点を構造化された質問で明確にする"
 version: "2.0.0"
 allowed-tools:
-  - Write
-  - Edit
-  - Read
-  - Grep
-  - Glob
-  - TodoRead
-  - TodoWrite
-  - AskUserQuestion
-context: fork
-agent: General-purpose
+
+- Write
+- Edit
+- Read
+- Grep
+- Glob
+- TodoRead
+- TodoWrite
+- AskUserQuestion
+  context: fork
+  agent: General-purpose
+
 ---
 
 現在の計画ファイルを読み込み、 AskUserQuestionTool を使用して以下の点について詳細にインタビューしてください：
+
 - プロダクト仕様
 - 技術的な詳細
 - UI/UX
@@ -533,8 +545,8 @@ agent: General-purpose
 
 ## 決定事項
 
-| 項目 | 選択 | 理由 | 備考 |
-|------|------|------|------|
+| 項目           | 選択         | 理由                   | 備考                       |
+| -------------- | ------------ | ---------------------- | -------------------------- |
 | データ保存方式 | データベース | スケーラビリティの要件 | マイグレーション戦略を検討 |
 
 ## 次のステップ
@@ -543,7 +555,7 @@ agent: General-purpose
    - 詳細...
 2. **2番目のタスク**
    - 詳細...
-</output_format>
+     </output_format>
 
 ---
 
@@ -556,10 +568,9 @@ agent: General-purpose
 
 ---
 
+---
 
----
-description: 現在の変更に対してリファクタリングを行う (project)
----
+## description: 現在の変更に対してリファクタリングを行う (project)
 
 ## 現在の状況
 
@@ -573,7 +584,8 @@ description: 現在の変更に対してリファクタリングを行う (proje
 1. **変更内容の把握**: `git diff` で変更されたファイルの差分を取得し、変更内容を把握する。必要に応じて関連ファイルも読み込む。
 
 2. **ガイドラインの参照**: 変更対象に応じて以下のガイドラインを参照する。
-  - AGENTS.md
+
+- AGENTS.md
 
 3. **リファクタリング実施**: 以下の観点でリファクタリングを行う。
    - **アーキテクチャ**: ガイドラインに沿ったレイヤー構成・責務分離ができているか
@@ -582,10 +594,9 @@ description: 現在の変更に対してリファクタリングを行う (proje
    - **疎結合**: 結合度が低いモジュール設計になっているか
    - **可読性**: 可読性が高いコードになっているか
 
+---
 
----
-description: "GitHub PRをレビューしてマージ判定を行う"
----
+## description: "GitHub PRをレビューしてマージ判定を行う"
 
 ## 引数
 
@@ -615,25 +626,30 @@ gh pr checks <PR番号>
 以下の観点でコードをレビューしてください：
 
 #### 機能面
+
 - 意図した変更が正しく実装されているか
 - 破壊的変更がないか
 - エッジケースの考慮
 
 #### コード品質
+
 - CLAUDE.mdのルールに準拠しているか
 - 未使用コード・デッドコードがないか
 - 適切なエラーハンドリング
 
 #### セキュリティ
+
 - SQLインジェクション、XSSなどの脆弱性
 - 機密情報の露出
 - 認証・認可の問題
 
 #### テスト
+
 - テストが追加・更新されているか
 - 既存テストへの影響
 
 #### CI状況
+
 - 重要なCI（Build & Tests, Unit Tests, quality）がパスしているか
 - 失敗しているチェックがある場合、コードの問題か外部要因かを判断
 
@@ -645,36 +661,42 @@ gh pr checks <PR番号>
 ## PR #<番号> Review: <タイトル>
 
 ### 概要
+
 <PRの変更内容を簡潔に説明>
 
 ---
 
 ### 👍 良い点
+
 <箇条書きで記載>
 
 ---
 
 ### ⚠️ 懸念点・確認事項
+
 <重要度と共に記載>
 
 ---
 
 ### 📝 軽微な指摘
+
 <あれば記載>
 
 ---
 
 ### 🔄 CI状況
-| チェック | 状態 | 備考 |
-|----------|------|------|
-| Build & Tests | ✅/❌ | |
-| Unit Tests | ✅/❌ | |
-| quality | ✅/❌ | |
-| その他 | ✅/❌ | |
+
+| チェック      | 状態  | 備考 |
+| ------------- | ----- | ---- |
+| Build & Tests | ✅/❌ |      |
+| Unit Tests    | ✅/❌ |      |
+| quality       | ✅/❌ |      |
+| その他        | ✅/❌ |      |
 
 ---
 
 ### 結論
+
 <総評>
 ```
 
@@ -687,19 +709,21 @@ gh pr checks <PR番号>
 
 ### 内訳
 
-| 項目 | 点数 | 理由 |
-|------|------|------|
-| コード品質 | /20 | |
-| 破壊的変更リスク | /20 | |
-| テスト | /20 | |
-| 意図の明確さ | /20 | |
-| レビュー容易性 | /20 | |
+| 項目             | 点数 | 理由 |
+| ---------------- | ---- | ---- |
+| コード品質       | /20  |      |
+| 破壊的変更リスク | /20  |      |
+| テスト           | /20  |      |
+| 意図の明確さ     | /20  |      |
+| レビュー容易性   | /20  |      |
 
 ### 結論
+
 <マージ可否の判断と理由。CI状況も考慮すること>
 ```
 
 #### スコア基準
+
 - **80-100点** ✅: マージOK
 - **60-79点** ⚠️: 軽微な修正後マージ可
 - **0-59点** ❌: 要修正
@@ -727,6 +751,7 @@ gh pr review <PR番号> --approve --body "LGTM 🎉
 ```
 
 完了後に表示：
+
 ```
 ✅ Approved: https://github.com/<owner>/<repo>/pull/<PR番号>
 ```
@@ -740,6 +765,7 @@ gh pr merge <PR番号> --merge --delete-branch
 ```
 
 完了後に表示：
+
 ```
 ✅ Merged: https://github.com/<owner>/<repo>/pull/<PR番号>
 ```
@@ -776,14 +802,14 @@ gh pr comment <PR番号> --body "<選択されたコメント内容>"
 ```
 
 完了後に表示：
+
 ```
 ✅ Commented: https://github.com/<owner>/<repo>/pull/<PR番号>
 ```
 
+---
 
----
-description: "UX要件定義の壁打ちからGitHub Issue作成まで"
----
+## description: "UX要件定義の壁打ちからGitHub Issue作成まで"
 
 ## 引数
 
@@ -801,6 +827,7 @@ $ARGUMENTS
 ### 2. 既存コードベースの調査
 
 関連する既存機能を調査し、以下を把握：
+
 - 類似機能の実装パターン
 - 再利用可能なコンポーネント/ロジック
 - データベース構造
@@ -812,12 +839,14 @@ $ARGUMENTS
 `AskUserQuestion`ツールを使って、以下の観点で論点を整理：
 
 #### 必須の論点
+
 - **何を**: 機能の具体的な内容
 - **誰に**: ターゲットユーザー
 - **どこで**: 画面/導線
 - **どう見せる**: UI/表示形式
 
 #### 機能に応じた追加論点
+
 - 競争/ランキング系 → 指標、公平性、集計期間
 - 入力フォーム系 → バリデーション、エラー表示
 - 表示系 → 未ログイン時の挙動、レスポンシブ対応
@@ -832,34 +861,45 @@ $ARGUMENTS
 # {機能名} UX要件定義
 
 ## 機能概要
+
 {1-2文で説明}
 
 ## UX要件サマリー
+
 | 項目 | 内容 |
-|------|------|
-| ... | ... |
+| ---- | ---- |
+| ...  | ...  |
 
 ## 画面構成
+
 ### 1. {画面名}
+
 {詳細な画面仕様}
 
 ## ユーザーストーリー
+
 ### ストーリー1: {タイトル}
+
 > ユーザーとして、{目的}を達成したい。
 
 **受け入れ条件:**
+
 - {条件1}
 - {条件2}
 
 ## MVP範囲
+
 ### MVP（Phase 1）に含める
+
 - [ ] {タスク1}
 - [ ] {タスク2}
 
 ### MVP後（Phase 2）
+
 - [ ] {将来タスク1}
 
 ## 補足事項
+
 {エッジケース、例外処理など}
 ```
 
@@ -882,4 +922,5 @@ EOF
 ## 出力
 
 最終的に以下を出力：
+
 1. GitHub Issue URL

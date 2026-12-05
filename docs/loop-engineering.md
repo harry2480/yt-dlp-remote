@@ -10,14 +10,14 @@ GitHub の Issue labels に次のラベルを作成します。
 
 認証済み `gh` があり、現在のrepositoryを選択済みなら `scripts/setup-loop-labels.sh` で追加・更新できます。別のリポジトリを指定する場合は `GH_REPO=owner/repo scripts/setup-loop-labels.sh` を使います。
 
-| ラベル | 意味 | 遷移 |
-|---|---|---|
-| `loop:ready` | 信頼境界を通過し、実装を開始できる | `loop:wip` へ |
-| `loop:wip` | LoopがIssueまたは関連PRを処理中 | PRのmergeまたはhuman handoffまでIssueとPRに維持 |
-| `loop:blocked` | 外部要因や依存待ちで再開できない | 原因解消後にmaintainerがunblockして再評価 |
-| `loop:human` | 人の判断や作業が必要 | 解決後に人がreadyへ戻す |
-| `loop:unblock` | blockedを再評価する依頼 | Loopが再確認したら外す |
-| `loop:repair-1` / `loop:repair-2` / `loop:repair-3` | PRに対する累積自動修正push回数 | 3回目でhumanへ移す |
+| ラベル                                              | 意味                               | 遷移                                            |
+| --------------------------------------------------- | ---------------------------------- | ----------------------------------------------- |
+| `loop:ready`                                        | 信頼境界を通過し、実装を開始できる | `loop:wip` へ                                   |
+| `loop:wip`                                          | LoopがIssueまたは関連PRを処理中    | PRのmergeまたはhuman handoffまでIssueとPRに維持 |
+| `loop:blocked`                                      | 外部要因や依存待ちで再開できない   | 原因解消後にmaintainerがunblockして再評価       |
+| `loop:human`                                        | 人の判断や作業が必要               | 解決後に人がreadyへ戻す                         |
+| `loop:unblock`                                      | blockedを再評価する依頼            | Loopが再確認したら外す                          |
+| `loop:repair-1` / `loop:repair-2` / `loop:repair-3` | PRに対する累積自動修正push回数     | 3回目でhumanへ移す                              |
 
 `loop-label-guard.yml` は `loop:ready` が付いた時点で、ラベル付与者とIssue作成者の両方にリポジトリのwrite以上の権限があるか確認します。確認できない場合はreadyを外してhumanに移します。このworkflowはIssue本文をコマンドとして実行しません。GitHub Actionsが無効または失敗している場合、自動処理を開始しないでください。
 

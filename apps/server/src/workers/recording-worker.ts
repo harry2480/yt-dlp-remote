@@ -20,6 +20,7 @@ import { maskString } from '../logging/mask';
 import { resolveStopDeadline, type StopDeadline } from '../recording/end-condition';
 import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
 import { classifyExit, summarizeStderr } from '../recording/exit-classifier';
+import type { MediaPostProcessor } from '../recording/media-post-process';
 import {
 	createPsProcessInspector,
 	isSameProcess,
@@ -78,6 +79,11 @@ type RecordingWorkerOptions = {
 	storage?: Pick<StorageMonitor, 'current'>;
 	/** 状態の変化と進捗を SSE へ流す（§14） */
 	publish?: (event: ServerEvent) => void;
+	/**
+	 * 録画後の処理（FFprobe の検証と、残った形式別ファイルの結合。§7.7）。
+	 * 省略すると検証せず、ファイルは unverified のまま残る
+	 */
+	postProcessor?: MediaPostProcessor;
 	/** 進捗を通知する最短の間隔（progress_update_interval、既定 1 秒） */
 	progressIntervalMs?: number;
 	/**
@@ -131,7 +137,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const gracefulStopTimeoutMs = options.gracefulStopTimeoutMs ?? 30_000;
 	const now = options.now ?? (() => new Date());
 	const newId = options.newId ?? randomUUID;
-	const { storageRoot } = options;
+	const { storageRoot, postProcessor } = options;
 	ensureStorageLayout(storageRoot);
 
 	const running = new Map<string, Promise<void>>();
@@ -732,6 +738,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			hasValidFile,
 			recordingStarted: job.startedAt !== null,
 			errorMessage: null,
+		}).catch((error: unknown) => {
+			logger.error(
+				{ err: error, recordingId: id, errorCode: 'FINALIZE_FAILED' },
+				'録画の最終状態を記録できませんでした',
+			);
+			failUnexpectedly(id);
 		});
 	}
 
@@ -853,7 +865,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			})
 			.where(eq(recordingAttempts.id, attemptId))
 			.run();
-		const files = registerFiles(job.id, attemptId, outputDirectory);
+		const merge = await mergeLeftoverFormats(job.id, job.videoId, outputDirectory);
+		const files = registerFiles(job.id, attemptId, outputDirectory, merge.sourcePaths);
 		jobLogger.info(
 			{ exitCode: exit.exitCode, signal: exit.signal, stopReason },
 			'録画プロセスが終了しました',
@@ -882,7 +895,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			}
 		}
 
-		finalize(latest, exitReason, {
+		await finalize(latest, exitReason, {
 			attemptId,
 			hasValidFile: files.some((file) => file.fileType === 'video'),
 			recordingStarted,
@@ -939,7 +952,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 	}
 
-	function finalize(
+	async function finalize(
 		job: RecordingRow,
 		stopReason: StopReason,
 		result: {
@@ -948,7 +961,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			recordingStarted: boolean;
 			errorMessage: string | null;
 		},
-	): void {
+	): Promise<void> {
 		const reason = job.stopReason ?? stopReason;
 		// 進捗行を出さずにファイルを書き終えた場合も、ファイルがあれば録画したとみなす
 		const recordingStarted = result.recordingStarted || result.hasValidFile;
@@ -979,13 +992,14 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			transition(job.id, 'recording', { startedAt: current.startedAt ?? now() });
 			current = load(job.id);
 		}
-		// ファイルの検証（FFprobe）は processing で行う。現時点ではファイルの有無だけを確認する（#30 で拡張）
+		// ファイルの検証（FFprobe）は processing で行う（§7.7、FR-007 手順6）
 		if (
 			current &&
 			!canTransition(current.status, finalStatus) &&
 			canTransition(current.status, 'processing')
 		) {
 			transition(job.id, 'processing');
+			await verifyFiles(job.id);
 			current = load(job.id);
 		}
 		// 状態を確定する前に、temporary/ のファイルを保存先へ移す
@@ -1108,14 +1122,100 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 	}
 
+	/**
+	 * 試行のディレクトリに、yt-dlp が結合しなかった形式別のファイルが残っていれば結合する（§7.7）。
+	 * 結合の元にしたファイルは削除せず、部分ファイルとして登録して partial/ に残す
+	 */
+	async function mergeLeftoverFormats(
+		recordingId: string,
+		videoId: string,
+		directory: string,
+	): Promise<{ sourcePaths: string[] }> {
+		if (!postProcessor) return { sourcePaths: [] };
+		try {
+			const result = await postProcessor.mergeLeftoverFormats(directory, videoId);
+			if (result.status === 'not_needed') return { sourcePaths: [] };
+			if (result.status === 'merged') {
+				logger.info({ recordingId }, '形式別のファイルを結合しました');
+			} else {
+				logger.warn(
+					{ recordingId, errorCode: 'MERGE_SKIPPED', reason: result.reason },
+					'形式別のファイルを結合しませんでした',
+				);
+			}
+			return { sourcePaths: result.sourcePaths };
+		} catch (error) {
+			logger.error(
+				{ err: error, recordingId, errorCode: 'MERGE_FAILED' },
+				'形式別のファイルの結合に失敗しました',
+			);
+			return { sourcePaths: [] };
+		}
+	}
+
+	/**
+	 * 録画の動画ファイルを FFprobe で検証し、コーデックと長さを記録する（§7.7）。
+	 * 検証に失敗しても録画の状態は変えず、ファイルも削除しない。verification_status だけを failed にする
+	 */
+	async function verifyFiles(recordingId: string): Promise<void> {
+		if (!postProcessor) return;
+		const targets = db
+			.select()
+			.from(recordingFiles)
+			.where(eq(recordingFiles.recordingId, recordingId))
+			.all()
+			.filter((file) => file.fileType === 'video' && file.verificationStatus === 'unverified');
+		for (const file of targets) {
+			try {
+				const result = await postProcessor.probe(file.filePath);
+				db.update(recordingFiles)
+					.set(
+						result.ok
+							? {
+									verificationStatus: 'verified',
+									videoCodec: result.videoCodec,
+									audioCodec: result.audioCodec,
+									durationSeconds: result.durationSeconds,
+									updatedAt: now(),
+								}
+							: { verificationStatus: 'failed', updatedAt: now() },
+					)
+					.where(eq(recordingFiles.id, file.id))
+					.run();
+				if (!result.ok) {
+					logger.warn(
+						{
+							recordingId,
+							fileId: file.id,
+							errorCode: 'VERIFICATION_FAILED',
+							reason: result.reason,
+						},
+						'録画ファイルの検証に失敗しました。ファイルは残します',
+					);
+				}
+			} catch (error) {
+				logger.error(
+					{ err: error, recordingId, fileId: file.id, errorCode: 'VERIFICATION_ERROR' },
+					'録画ファイルを検証できませんでした',
+				);
+			}
+		}
+	}
+
 	/** 出力ディレクトリのファイルを登録する。部分ファイル（.part）も削除せず記録する（§7.6） */
-	function registerFiles(recordingId: string, attemptId: string, directory: string) {
+	function registerFiles(
+		recordingId: string,
+		attemptId: string,
+		directory: string,
+		/** 結合の元にした形式別のファイル。部分ファイルとして登録する */
+		mergeSources: readonly string[] = [],
+	) {
 		const registered: { fileType: string }[] = [];
 		for (const name of readdirSync(directory)) {
 			const filePath = path.join(directory, name);
 			const stat = statSync(filePath);
 			if (!stat.isFile() || stat.size === 0) continue;
-			const fileType = classifyOutputFile(name);
+			const fileType = mergeSources.includes(filePath) ? 'partial' : classifyOutputFile(name);
 			// yt-dlp の中間ファイル（結合前の .fNNN、.ytdl など）は登録しない。削除もしない（§7.6）
 			if (!fileType) continue;
 			db.insert(recordingFiles)
@@ -1442,7 +1542,7 @@ const RECORDING_EXTENSIONS = new Set(['mp4', 'mkv', 'webm', 'm4a', 'mp3', 'opus'
 
 /**
  * 出力ディレクトリのファイルを分類する。録画結果として扱わないファイルは undefined を返す。
- * 有効性の検証（FFprobe）は #30 で追加する。
+ * 有効性の検証（FFprobe）は終了後の processing で行う（verifyFiles）。
  */
 function classifyOutputFile(name: string): 'video' | 'partial' | undefined {
 	if (name.endsWith('.part') || /\.part-Frag\d+/.test(name)) return 'partial';

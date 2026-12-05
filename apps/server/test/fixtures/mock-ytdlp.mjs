@@ -4,6 +4,7 @@
 //   MOCK_YTDLP_SCENARIO: normal | delayed-start | crash | network-error | long | ignore-sigint | silent
 //     silent: 進捗行（[download]）を出さずにファイルを書き、正常終了する
 //     fragments: 断片ファイル（.f137.mp4.part-FragN）を残して異常終了する
+//     unmerged: 結合前の形式別のファイル（.f137.mp4 と .f140.m4a）だけを残して正常終了する
 //     flaky: 1 回目の試行だけ動画を書いてからネットワークエラーで終了し、2 回目以降は正常終了する
 //   --progress-template があれば、進捗を [progress] {JSON} の行で出す（なければ [download] N bytes）
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
@@ -108,6 +109,14 @@ switch (scenario) {
 			'ERROR: Unable to download: HTTP Error 503: Service Unavailable (network)\n',
 		);
 		finish(1);
+		break;
+	case 'unmerged':
+		// 停止などで yt-dlp が結合しなかった形式別のファイル（映像 .f137.mp4 と音声 .f140.m4a）を残す
+		writeFileSync(outputPath.replace(/\.mp4$/, '.f137.mp4'), Buffer.alloc(2048));
+		writeFileSync(outputPath.replace(/\.mp4$/, '.f140.m4a'), Buffer.alloc(1024));
+		process.stdout.write('[download] 100% of 2.00KiB\n');
+		await sleep(50);
+		finish(0);
 		break;
 	case 'silent':
 		writeFileSync(outputPath, Buffer.alloc(2048));

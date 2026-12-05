@@ -13,7 +13,7 @@ $ARGUMENTS
 ### 1. 対象の特定
 
 - 引数がある場合：その機能を対象にする
-- 引数がない場合：`git diff --name-only` と `git diff --name-only develop...HEAD` から、`apps/web/src/` の画面変更を抽出する
+- 引数がない場合：`git diff --name-only` と `git diff --name-only main...HEAD` から、`apps/web/src/` の画面変更を抽出する
 
 ### 2. 対象機能の調査
 

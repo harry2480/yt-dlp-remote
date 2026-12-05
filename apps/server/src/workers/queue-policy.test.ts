@@ -64,14 +64,20 @@ describe('planQueue', () => {
 		expect(plan(jobs, 4).launch).toEqual(['s-early', 's-late', 'old', 'new']);
 	});
 
-	it('待機期限（基準時刻から missed_schedule_grace）を過ぎたジョブは missed にする', () => {
+	it('待機期限（待機キューに入ってから missed_schedule_grace）を過ぎたジョブは missed にする', () => {
 		const result = plan(
 			[
 				job('instant-expired', { requestedAt: new Date(NOW.getTime() - GRACE - 1) }),
 				job('instant-boundary', { requestedAt: new Date(NOW.getTime() - GRACE) }),
 				job('scheduled-expired', {
 					scheduleId: 's1',
-					scheduledAt: new Date(NOW.getTime() - 31 * MINUTE),
+					scheduledAt: new Date(NOW.getTime() - 40 * MINUTE),
+					requestedAt: new Date(NOW.getTime() - 31 * MINUTE),
+				}),
+				// 遅れて登録された予約由来のジョブは、予約の開始日時ではなく登録した時刻から数える
+				job('scheduled-late', {
+					scheduleId: 's2',
+					scheduledAt: new Date(NOW.getTime() - 40 * MINUTE),
 					requestedAt: new Date(NOW.getTime() - MINUTE),
 				}),
 			],
@@ -81,7 +87,7 @@ describe('planQueue', () => {
 			{ id: 'instant-expired', reason: 'wait_expired' },
 			{ id: 'scheduled-expired', reason: 'wait_expired' },
 		]);
-		expect(result.launch).toEqual(['instant-boundary']);
+		expect(result.launch).toEqual(['scheduled-late', 'instant-boundary']);
 	});
 
 	it('終了時刻を過ぎたジョブは起動せず missed にする', () => {

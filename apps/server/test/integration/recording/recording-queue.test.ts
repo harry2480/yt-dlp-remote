@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
-import { recordings, schedules } from '../../../src/database/schema';
+import { events, recordings, schedules } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
 import { createRecordingWorker, type RecordingWorker } from '../../../src/workers/recording-worker';
 import { authenticatedHeaders } from '../../helpers/auth';
-import { createMockEngine, waitFor } from '../../helpers/mock-engine';
+import { createMockEngine, type MockScenario, waitFor } from '../../helpers/mock-engine';
 import { createTempDatabase } from '../../helpers/temp-database';
 
 /** 動画 ID（11 文字）を番号から作る */
@@ -33,16 +33,25 @@ describe('同時録画数の制御と待機キュー', () => {
 		t.dispose();
 	});
 
-	function setup(options: { maxConcurrent: number; missedGraceMs?: number }) {
+	function setup(options: {
+		maxConcurrent: number;
+		missedGraceMs?: number;
+		scenario?: MockScenario;
+		retryDelayMs?: number;
+	}) {
+		const { scenario = 'long', retryDelayMs, ...workerOptions } = options;
 		worker = createRecordingWorker({
 			db: t.db,
-			engine: createMockEngine('long'),
+			engine: createMockEngine(scenario),
 			logger,
 			storageRoot: t.dir,
 			pollIntervalMs: 50,
 			gracefulStopTimeoutMs: 5_000,
-			retryPolicy: { maxAttempts: 0, initialDelayMs: 10, maxDelayMs: 40 },
-			...options,
+			retryPolicy:
+				retryDelayMs === undefined
+					? { maxAttempts: 0, initialDelayMs: 10, maxDelayMs: 40 }
+					: { maxAttempts: 1, initialDelayMs: retryDelayMs, maxDelayMs: retryDelayMs },
+			...workerOptions,
 		});
 		return createApp({
 			db: t.db,
@@ -212,9 +221,66 @@ describe('同時録画数の制御と待機キュー', () => {
 		});
 	});
 
-	it('同じ動画の未終了のジョブは 1 件までしか登録できない（§9.11）', () => {
+	it('再試行を待っているジョブの枠を、待機キューのジョブに渡さない', async () => {
+		setup({ maxConcurrent: 1, scenario: 'network-error', retryDelayMs: 400 });
+		const first = enqueue(1);
+		worker?.start();
+		await waitFor(
+			() => status(first),
+			(s) => s === 'retrying',
+		);
+		const waiting = enqueue(2);
+		worker?.tick();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(status(waiting)).toBe('queued');
+		// 再試行が終わって枠が空いてから、待機中のジョブを起動する
+		await waitFor(
+			() => status(first),
+			(s) => s === 'failed',
+		);
+		await waitFor(
+			() => status(waiting),
+			(s) => s !== 'queued',
+		);
+	});
+
+	it('待機中のジョブを取り消しても、次の候補を起動する', async () => {
+		const app = setup({ maxConcurrent: 1 });
+		const first = enqueue(1);
+		worker?.start();
+		await waitFor(
+			() => status(first),
+			(s) => s === 'recording',
+		);
+		const cancelled = enqueue(2, { scheduled: true });
+		const next = enqueue(3);
+		const headers = authenticatedHeaders(t.db);
+		expect(
+			(await app.request(`/api/v1/recordings/${cancelled}/stop`, { method: 'POST', headers }))
+				.status,
+		).toBe(202);
+		expect(status(cancelled)).toBe('cancelled');
+		await app.request(`/api/v1/recordings/${first}/stop`, { method: 'POST', headers });
+		await waitFor(
+			() => status(next),
+			(s) => s === 'recording',
+		);
+	});
+
+	it('missed にしたジョブは終了イベントを記録する', async () => {
 		setup({ maxConcurrent: 1 });
-		enqueue(1);
-		expect(() => enqueue(1)).toThrow();
+		const ended = enqueue(1, { endAt: new Date(Date.now() - 1_000) });
+		worker?.tick();
+		await waitFor(
+			() => status(ended),
+			(s) => s === 'missed',
+		);
+		const finished = t.db
+			.select()
+			.from(events)
+			.where(eq(events.recordingId, ended))
+			.all()
+			.filter((e) => e.eventType === 'recording.finished');
+		expect(finished).toHaveLength(1);
 	});
 });

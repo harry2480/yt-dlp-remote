@@ -214,13 +214,24 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			errorCode: reason === 'end_passed' ? 'END_TIME_PASSED' : 'QUEUE_WAIT_EXPIRED',
 			errorMessage:
 				reason === 'end_passed'
-					? '録画を開始する前に終了時刻を過ぎました'
-					: '同時録画数の上限で待機している間に、待機期限を過ぎました',
+					? '録画を開始する前に終了時刻を過ぎたため、実行しませんでした'
+					: `待機キューに入ってから ${Math.round(missedGraceMs / 60_000)} 分以内に開始できなかったため、実行しませんでした`,
 			finishedAt: now(),
 		});
-		if (expired) {
-			logger.warn({ recordingId: id, reason }, '待機期限を過ぎた録画ジョブを missed にしました');
-		}
+		if (!expired) return;
+		// finalize で終わったジョブと同じく、終了したことを記録する
+		recordEvent(id, 'recording.finished', { status: 'missed', reason });
+		logger.warn(
+			{ recordingId: id, reason },
+			reason === 'end_passed'
+				? '終了時刻を過ぎた録画ジョブを missed にしました'
+				: '待機期限を過ぎた録画ジョブを missed にしました',
+		);
+	}
+
+	/** 起動済みの録画と再試行を待っているジョブの数。再試行を待つジョブの枠を新しいジョブに渡さない */
+	function occupiedSlots(): number {
+		return running.size + retryTimers.size + pendingRetries.length;
 	}
 
 	function tick(): void {
@@ -234,16 +245,27 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		try {
 			plan = planQueue(loadQueued(), {
 				now: now(),
-				availableSlots: maxConcurrent - running.size,
+				availableSlots: maxConcurrent - occupiedSlots(),
 				missedGraceMs,
 			});
-			for (const { id, reason } of plan.expired) expire(id, reason);
 		} catch (error) {
 			logger.error({ err: error, errorCode: 'CLAIM_FAILED' }, '録画ジョブの取得に失敗しました');
 			return;
 		}
+		// 1 件の失敗で他のジョブの判定や起動を止めない
+		for (const { id, reason } of plan.expired) {
+			try {
+				expire(id, reason);
+			} catch (error) {
+				logger.error(
+					{ err: error, recordingId: id, errorCode: 'QUEUE_EXPIRE_FAILED' },
+					'待機期限を過ぎた録画ジョブの記録に失敗しました',
+				);
+			}
+		}
+		let skipped = false;
 		for (const id of plan.launch) {
-			if (running.size >= maxConcurrent) return;
+			if (occupiedSlots() >= maxConcurrent) return;
 			let job: RecordingRow | undefined;
 			try {
 				job = claim(id);
@@ -251,9 +273,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				logger.error({ err: error, errorCode: 'CLAIM_FAILED' }, '録画ジョブの取得に失敗しました');
 				return;
 			}
-			// 取消などで状態が変わっていれば飛ばす。空いた枠は次の取得で埋める
 			if (job) launch(job);
+			else skipped = true;
 		}
+		// 取消などで取得できなかったジョブがあれば、空いた枠を次の候補ですぐに埋める。
+		// 取得できなかったジョブは queued ではなくなっているため、繰り返しても必ず終わる
+		if (skipped) queueMicrotask(tick);
 	}
 
 	function launch(job: RecordingRow): void {

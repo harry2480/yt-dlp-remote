@@ -1,5 +1,13 @@
-import type { ScheduleResponse, UpdateScheduleRequest } from '@app/shared';
-import { buildRequest, type NewRecordingForm } from '@/features/new-recording/build-request';
+import {
+	type ScheduleResponse,
+	type UpdateScheduleRequest,
+	updateScheduleRequestSchema,
+} from '@app/shared';
+import {
+	buildEndCondition,
+	type NewRecordingForm,
+	parseMinutes,
+} from '@/features/new-recording/build-request';
 import { tokyoLocalToIso, toTokyoLocal } from '@/lib/datetime';
 
 /** 予約の内容を入力欄の値にする（予約の編集、要件定義 §12.5） */
@@ -21,17 +29,53 @@ export function scheduleToForm(schedule: ScheduleResponse): NewRecordingForm {
 	};
 }
 
-/** 入力から PATCH /schedules/:id の本文を作る。URL（動画）は変えられない */
+/**
+ * 入力から PATCH /schedules/:id の本文を作る。URL（動画）は変えられない。
+ * 変えた項目だけを送る（分単位の入力に丸めた値で、手を付けていない秒単位の値を上書きしないため）
+ */
 export function buildScheduleUpdate(
 	form: NewRecordingForm,
+	initial: NewRecordingForm,
+	schedule: Pick<ScheduleResponse, 'scheduledAt'>,
 	now: Date,
 ): { ok: true; body: UpdateScheduleRequest } | { ok: false; message: string } {
-	const built = buildRequest({ ...form, mode: 'schedule' }, now);
-	if (!built.ok) return built;
-	if (built.kind !== 'schedule') return { ok: false, message: '開始日時を入力してください' };
-	const { url: _url, ...rest } = built.body;
-	// 待機時間を空にしたら既定値に戻す（null で消す）
-	return { ok: true, body: { ...rest, maxWaitSeconds: rest.maxWaitSeconds ?? null } };
+	const patch: Record<string, unknown> = {};
+	let start = Date.parse(schedule.scheduledAt);
+	if (form.scheduledAt !== initial.scheduledAt) {
+		const scheduledAt = tokyoLocalToIso(form.scheduledAt);
+		if (!scheduledAt) return { ok: false, message: '開始日時を入力してください' };
+		start = Date.parse(scheduledAt);
+		if (start <= now.getTime()) {
+			return { ok: false, message: '開始日時には未来の日時を指定してください' };
+		}
+		patch.scheduledAt = scheduledAt;
+	}
+	const endChanged =
+		form.endType !== initial.endType ||
+		form.endAt !== initial.endAt ||
+		form.durationMinutes !== initial.durationMinutes;
+	// 開始日時を動かしたときは、終了日時がその後かを確かめ直す
+	if (endChanged || (patch.scheduledAt && form.endType === 'end_at')) {
+		const end = buildEndCondition(form, start);
+		if (!end.ok) return end;
+		if (endChanged) patch.endCondition = end.value;
+	}
+	for (const key of ['quality', 'liveFromStart', 'waitForLive', 'notificationEnabled'] as const) {
+		if (form[key] !== initial[key]) patch[key] = form[key];
+	}
+	if (form.waitForLive !== initial.waitForLive || form.maxWaitMinutes !== initial.maxWaitMinutes) {
+		const minutes = form.waitForLive ? parseMinutes(form.maxWaitMinutes) : null;
+		if (minutes === 'invalid') {
+			return { ok: false, message: '配信開始を待つ時間は 1〜1440 分で入力してください' };
+		}
+		// 空にしたら既定値に戻す（null で消す）
+		patch.maxWaitSeconds = minutes === null ? null : minutes * 60;
+	}
+	if (Object.keys(patch).length === 0) return { ok: false, message: '変更された項目がありません' };
+	const parsed = updateScheduleRequestSchema.safeParse(patch);
+	return parsed.success
+		? { ok: true, body: parsed.data }
+		: { ok: false, message: '入力内容を確認してください' };
 }
 
 /** 複製の開始日時。空なら null、過去なら誤り */

@@ -23,7 +23,12 @@ import { toTokyoLocal } from '@/lib/datetime';
 import { formatDateTime } from '@/lib/format';
 import { RECORDING_STATUS_LABELS } from '@/lib/labels';
 import { cn } from '@/lib/utils';
-import { useScheduleRecording, useSchedules, useVideoTitle } from './queries';
+import {
+	usePastSchedules,
+	useScheduleRecordings,
+	useUpcomingSchedules,
+	useVideoTitle,
+} from './queries';
 import { buildDuplicate, buildScheduleUpdate, scheduleToForm } from './schedule-form';
 
 const STATUS_LABELS: Record<ScheduleResponse['status'], string> = {
@@ -97,7 +102,8 @@ function useInvalidate() {
 function EditForm({ schedule, onDone }: { schedule: ScheduleResponse; onDone: () => void }) {
 	const settings = useSettings();
 	const invalidate = useInvalidate();
-	const [form, setForm] = useState<NewRecordingForm>(() => scheduleToForm(schedule));
+	const [initial] = useState<NewRecordingForm>(() => scheduleToForm(schedule));
+	const [form, setForm] = useState<NewRecordingForm>(initial);
 	const [validation, setValidation] = useState<string | null>(null);
 	const mutation = useMutation({
 		mutationFn: (body: object) =>
@@ -117,7 +123,7 @@ function EditForm({ schedule, onDone }: { schedule: ScheduleResponse; onDone: ()
 		event.preventDefault();
 		if (mutation.isPending) return;
 		mutation.reset();
-		const built = buildScheduleUpdate(form, new Date());
+		const built = buildScheduleUpdate(form, initial, schedule, new Date());
 		if (!built.ok) {
 			setValidation(built.message);
 			return;
@@ -139,6 +145,7 @@ function EditForm({ schedule, onDone }: { schedule: ScheduleResponse; onDone: ()
 			<RecordingOptionsFields
 				form={form}
 				update={update}
+				idPrefix={`${schedule.id}-`}
 				settings={settings.data?.settings ?? DEFAULT_SETTINGS}
 			/>
 			{(validation || mutation.isError) && (
@@ -273,12 +280,25 @@ function DispatchedRecording({ recording }: { recording: RecordingResponse }) {
 	);
 }
 
-function ScheduleRow({ schedule }: { schedule: ScheduleResponse }) {
+function VideoTitle({ schedule }: { schedule: ScheduleResponse }) {
+	const title = useVideoTitle(schedule.url);
+	return <>{title.data ?? schedule.videoId}</>;
+}
+
+type RecordingState = { recording: RecordingResponse | undefined; isError: boolean };
+
+function ScheduleRow({
+	schedule,
+	recordingState,
+}: {
+	schedule: ScheduleResponse;
+	/** 実行を始めた予約の録画。これからの予約では undefined */
+	recordingState?: RecordingState;
+}) {
 	const [panel, setPanel] = useState<'edit' | 'duplicate' | null>(null);
 	const invalidate = useInvalidate();
-	const title = useVideoTitle(schedule.url);
 	const dispatched = schedule.status === 'dispatched';
-	const recording = useScheduleRecording(schedule.id, dispatched);
+	const recording = recordingState?.recording;
 	const cancel = useMutation({
 		mutationFn: () => apiSend('DELETE', `/schedules/${schedule.id}`),
 		onSuccess: invalidate,
@@ -292,7 +312,11 @@ function ScheduleRow({ schedule }: { schedule: ScheduleResponse }) {
 				<div className="min-w-0">
 					<p className="font-medium text-sm">{formatDateTime(new Date(schedule.scheduledAt))}</p>
 					<p className="break-words text-sm">
-						{recording.data?.title ?? title.data ?? schedule.videoId}
+						{schedule.status === 'scheduled' ? (
+							<VideoTitle schedule={schedule} />
+						) : (
+							(recording?.title ?? schedule.videoId)
+						)}
 					</p>
 					<p className="text-muted-foreground text-xs">
 						{QUALITY_LABELS[schedule.quality]} ・ {endConditionText(schedule)}
@@ -309,7 +333,12 @@ function ScheduleRow({ schedule }: { schedule: ScheduleResponse }) {
 				</span>
 			</div>
 
-			{dispatched && recording.data && <DispatchedRecording recording={recording.data} />}
+			{dispatched && recording && <DispatchedRecording recording={recording} />}
+			{dispatched && recordingState?.isError && (
+				<p role="alert" className="mt-2 text-destructive text-xs">
+					録画の状態を取得できませんでした。
+				</p>
+			)}
 			{notRecorded && (
 				<p className="mt-2 text-muted-foreground text-xs">
 					この予約は録画されませんでした。再実行するには、日時を指定して予約し直してください。
@@ -340,18 +369,45 @@ function ScheduleRow({ schedule }: { schedule: ScheduleResponse }) {
 					{errorMessage(cancel.error)}
 				</p>
 			)}
-			{panel === 'edit' && <EditForm schedule={schedule} onDone={() => setPanel(null)} />}
+			{panel === 'edit' && editable && (
+				<EditForm schedule={schedule} onDone={() => setPanel(null)} />
+			)}
 			{panel === 'duplicate' && <DuplicateForm schedule={schedule} onDone={() => setPanel(null)} />}
 		</li>
 	);
 }
 
-function ScheduleList({ items, empty }: { items: ScheduleResponse[]; empty: string }) {
-	if (items.length === 0) return <p className="text-muted-foreground text-sm">{empty}</p>;
+function ScheduleList({
+	query,
+	empty,
+	recordings,
+}: {
+	query: { data?: { items: ScheduleResponse[] }; isPending: boolean; isError: boolean };
+	empty: string;
+	recordings?: { data?: Map<string, RecordingResponse>; isError: boolean };
+}) {
+	if (query.isPending) return <p className="text-muted-foreground text-sm">読み込み中…</p>;
+	if (!query.data) {
+		return (
+			<p role="alert" className="text-destructive text-sm">
+				予約を取得できませんでした。
+			</p>
+		);
+	}
+	if (query.data.items.length === 0)
+		return <p className="text-muted-foreground text-sm">{empty}</p>;
 	return (
 		<ul className="divide-y rounded-card border bg-card">
-			{items.map((schedule) => (
-				<ScheduleRow key={schedule.id} schedule={schedule} />
+			{query.data.items.map((schedule) => (
+				<ScheduleRow
+					key={schedule.id}
+					schedule={schedule}
+					recordingState={
+						recordings
+							? { recording: recordings.data?.get(schedule.id), isError: recordings.isError }
+							: undefined
+					}
+				/>
 			))}
 		</ul>
 	);
@@ -359,13 +415,12 @@ function ScheduleList({ items, empty }: { items: ScheduleResponse[]; empty: stri
 
 /** 予約画面（要件定義 §12.5、FR-010） */
 export function SchedulesPage() {
-	const schedules = useSchedules();
-	const items = schedules.data?.items ?? [];
-	const upcoming = items.filter((item) => item.status === 'scheduled');
-	const past = items
-		.filter((item) => item.status !== 'scheduled')
-		.reverse()
-		.slice(0, PAST_LIMIT);
+	const upcoming = useUpcomingSchedules();
+	const past = usePastSchedules(PAST_LIMIT);
+	const dispatchedIds = (past.data?.items ?? [])
+		.filter((item) => item.status === 'dispatched')
+		.map((item) => item.id);
+	const recordings = useScheduleRecordings(dispatchedIds);
 
 	return (
 		<section>
@@ -378,20 +433,10 @@ export function SchedulesPage() {
 					予約を追加
 				</Link>
 			</PageHeader>
-			{schedules.isPending ? (
-				<p className="text-muted-foreground text-sm">読み込み中…</p>
-			) : schedules.isError && !schedules.data ? (
-				<p role="alert" className="text-destructive text-sm">
-					予約を取得できませんでした。
-				</p>
-			) : (
-				<>
-					<h2 className="mb-2 font-bold text-base">これからの予約</h2>
-					<ScheduleList items={upcoming} empty="予約はありません。" />
-					<h2 className="mt-6 mb-2 font-bold text-base">終わった予約</h2>
-					<ScheduleList items={past} empty="終わった予約はありません。" />
-				</>
-			)}
+			<h2 className="mb-2 font-bold text-base">これからの予約</h2>
+			<ScheduleList query={upcoming} empty="予約はありません。" />
+			<h2 className="mt-6 mb-2 font-bold text-base">終わった予約</h2>
+			<ScheduleList query={past} empty="終わった予約はありません。" recordings={recordings} />
 		</section>
 	);
 }

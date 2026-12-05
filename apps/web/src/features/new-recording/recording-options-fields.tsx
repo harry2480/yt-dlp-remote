@@ -72,17 +72,20 @@ export function RecordingOptionsFields({
 	form,
 	update,
 	settings,
+	idPrefix = '',
 }: {
 	form: NewRecordingForm;
 	update: Update;
 	settings: Pick<Settings, 'max_live_wait'>;
+	/** 同じ画面に複数置くときの id の接頭辞 */
+	idPrefix?: string;
 }) {
 	const waits = form.mode === 'wait' || (form.mode === 'schedule' && form.waitForLive);
 	return (
 		<>
-			<Field label="終了条件" htmlFor="endType">
+			<Field label="終了条件" htmlFor={`${idPrefix}endType`}>
 				<select
-					id="endType"
+					id={`${idPrefix}endType`}
 					value={form.endType}
 					onChange={(event) => update('endType', event.target.value as EndType)}
 					className={INPUT_CLASS}
@@ -95,9 +98,9 @@ export function RecordingOptionsFields({
 				</select>
 			</Field>
 			{form.endType === 'end_at' && (
-				<Field label="終了日時（日本時間）" htmlFor="endAt">
+				<Field label="終了日時（日本時間）" htmlFor={`${idPrefix}endAt`}>
 					<input
-						id="endAt"
+						id={`${idPrefix}endAt`}
 						type="datetime-local"
 						value={form.endAt}
 						onChange={(event) => update('endAt', event.target.value)}
@@ -106,9 +109,9 @@ export function RecordingOptionsFields({
 				</Field>
 			)}
 			{form.endType === 'duration' && (
-				<Field label="録画時間（分）" htmlFor="durationMinutes">
+				<Field label="録画時間（分）" htmlFor={`${idPrefix}durationMinutes`}>
 					<input
-						id="durationMinutes"
+						id={`${idPrefix}durationMinutes`}
 						type="number"
 						inputMode="numeric"
 						min={1}
@@ -120,9 +123,9 @@ export function RecordingOptionsFields({
 				</Field>
 			)}
 
-			<Field label="画質" htmlFor="quality">
+			<Field label="画質" htmlFor={`${idPrefix}quality`}>
 				<select
-					id="quality"
+					id={`${idPrefix}quality`}
 					value={form.quality}
 					onChange={(event) => update('quality', event.target.value as RecordingQuality)}
 					className={INPUT_CLASS}
@@ -153,9 +156,12 @@ export function RecordingOptionsFields({
 			</div>
 
 			{waits && (
-				<Field label="配信開始を待つ時間（分、空欄なら既定値）" htmlFor="maxWaitMinutes">
+				<Field
+					label="配信開始を待つ時間（分、空欄なら既定値）"
+					htmlFor={`${idPrefix}maxWaitMinutes`}
+				>
 					<input
-						id="maxWaitMinutes"
+						id={`${idPrefix}maxWaitMinutes`}
 						type="number"
 						inputMode="numeric"
 						min={1}

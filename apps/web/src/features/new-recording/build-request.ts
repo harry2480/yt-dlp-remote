@@ -41,7 +41,8 @@ export type BuiltRequest =
 
 const MAX_MINUTES = 24 * 60;
 
-function parseMinutes(value: string): number | null | 'invalid' {
+/** 分の入力を数にする。空なら null、範囲外なら 'invalid' */
+export function parseMinutes(value: string): number | null | 'invalid' {
 	if (value.trim() === '') return null;
 	const minutes = Number(value);
 	if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MINUTES) return 'invalid';
@@ -50,6 +51,33 @@ function parseMinutes(value: string): number | null | 'invalid' {
 
 function fail(message: string): BuiltRequest {
 	return { ok: false, message };
+}
+
+type EndCondition = CreateRecordingRequest['endCondition'];
+
+/** 終了条件の入力を API の値にする。start は録画の開始（ミリ秒） */
+export function buildEndCondition(
+	form: Pick<NewRecordingForm, 'endType' | 'endAt' | 'durationMinutes'>,
+	start: number,
+): { ok: true; value: EndCondition } | { ok: false; message: string } {
+	switch (form.endType) {
+		case 'end_at': {
+			const endAt = tokyoLocalToIso(form.endAt);
+			if (!endAt) return { ok: false, message: '終了日時を入力してください' };
+			if (Date.parse(endAt) <= start)
+				return { ok: false, message: '終了日時は開始より後にしてください' };
+			return { ok: true, value: { type: 'end_at', endAt } };
+		}
+		case 'duration': {
+			const minutes = parseMinutes(form.durationMinutes);
+			if (minutes === null || minutes === 'invalid') {
+				return { ok: false, message: '録画時間は 1〜1440 分で入力してください' };
+			}
+			return { ok: true, value: { type: 'duration', durationSeconds: minutes * 60 } };
+		}
+		default:
+			return { ok: true, value: { type: form.endType } };
+	}
 }
 
 export function buildRequest(form: NewRecordingForm, now: Date): BuiltRequest {
@@ -64,27 +92,9 @@ export function buildRequest(form: NewRecordingForm, now: Date): BuiltRequest {
 			return fail('開始日時には未来の日時を指定してください');
 	}
 
-	let endCondition: CreateRecordingRequest['endCondition'];
-	switch (form.endType) {
-		case 'end_at': {
-			const endAt = tokyoLocalToIso(form.endAt);
-			if (!endAt) return fail('終了日時を入力してください');
-			const start = scheduledAt ? Date.parse(scheduledAt) : now.getTime();
-			if (Date.parse(endAt) <= start) return fail('終了日時は開始より後にしてください');
-			endCondition = { type: 'end_at', endAt };
-			break;
-		}
-		case 'duration': {
-			const minutes = parseMinutes(form.durationMinutes);
-			if (minutes === null || minutes === 'invalid') {
-				return fail('録画時間は 1〜1440 分で入力してください');
-			}
-			endCondition = { type: 'duration', durationSeconds: minutes * 60 };
-			break;
-		}
-		default:
-			endCondition = { type: form.endType };
-	}
+	const end = buildEndCondition(form, scheduledAt ? Date.parse(scheduledAt) : now.getTime());
+	if (!end.ok) return end;
+	const endCondition = end.value;
 
 	const waitForLive = form.mode === 'now' ? false : form.mode === 'wait' ? true : form.waitForLive;
 	const maxWait = waitForLive ? parseMinutes(form.maxWaitMinutes) : null;

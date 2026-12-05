@@ -1,13 +1,11 @@
 import {
 	type CreateRecordingResponse,
 	DEFAULT_SETTINGS,
-	RECORDING_QUALITIES,
-	type RecordingQuality,
 	type ScheduleResponse,
 	type Settings,
 } from '@app/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
 import { useSettings, useStorageStatus } from '@/features/dashboard/queries';
@@ -19,7 +17,6 @@ import { RECORDING_STATUS_LABELS } from '@/lib/labels';
 import {
 	type BuiltRequest,
 	buildRequest,
-	type EndType,
 	type NewRecordingForm,
 	type RecordingMode,
 } from './build-request';

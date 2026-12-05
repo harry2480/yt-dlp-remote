@@ -151,7 +151,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 ### 3.3 一覧・詳細・ログ
 
 - `GET /recordings`：`{ items, total }` を返します。`total` は絞り込み後の総数です。
-  - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`scheduleId`（予約から作られた録画。予約画面で使う）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）。
+  - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`scheduleId`（予約から作られた録画。カンマ区切りで 100 件まで。予約画面で使う）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）。
   - 並び替え：`sort` は `createdAt`（既定）/ `startedAt` / `finishedAt` / `size`（削除していないファイルの合計サイズ）、`order` は `desc`（既定）/ `asc`。未開始・未終了で日時が無い録画は、向きにかかわらず末尾に置きます。
   - ページネーション：`limit`（既定 100、最大 500）と `offset` のオフセット方式です。
 - `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。
@@ -206,7 +206,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - `POST /schedules`：SQLite への保存が完了してから `201` と予約を返します（§11.7）。
   - `scheduledAt` が現在より 60 秒以上前なら `400`（`SCHEDULE_IN_PAST`）を返します。
   - 終了時刻（`end_at`）が `scheduledAt` 以前なら `400`（`INVALID_END_CONDITION`）を返します。
-- `GET /schedules`：開始日時の昇順で返します。`status`、`limit`（既定 100、最大 500）、`offset` を指定できます。
+- `GET /schedules`：開始日時の昇順で返します。`status`（カンマ区切りで複数指定）、`order`（`asc` / `desc`、既定 `asc`）、`limit`（既定 100、最大 500）、`offset` を指定できます。
 - `PATCH /schedules/:id`：`scheduled` の予約だけを変更できます。URL（動画）は変えられません。`dispatched` などの予約には `409`（`SCHEDULE_NOT_EDITABLE`）を返します。
 - `DELETE /schedules/:id`：予約を物理削除せず `cancelled` にし、予約を返します。
 - `POST /schedules/:id/duplicate`：同じ設定で新しい予約を作ります。`scheduledAt` だけを変えられます。終了時刻指定（`end_at`）の予約は、開始日時を動かした分だけ終了時刻も動かします（録画する長さを保つ）。

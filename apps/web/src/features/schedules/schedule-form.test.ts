@@ -21,37 +21,55 @@ const schedule: ScheduleResponse = {
 };
 
 describe('scheduleToForm / buildScheduleUpdate', () => {
-	it('予約の内容を日本時間の入力にし、そのまま送れば同じ内容になる', () => {
-		const form = scheduleToForm(schedule);
-		expect(form).toMatchObject({
+	const initial = scheduleToForm(schedule);
+
+	it('予約の内容を日本時間の入力にする', () => {
+		expect(initial).toMatchObject({
 			scheduledAt: '2026-12-20T18:00',
 			endType: 'end_at',
 			endAt: '2026-12-20T20:30',
 			maxWaitMinutes: '30',
 		});
-		expect(buildScheduleUpdate(form, NOW)).toEqual({
+	});
+
+	it('変えた項目だけを送る', () => {
+		expect(buildScheduleUpdate({ ...initial, quality: '1080p' }, initial, schedule, NOW)).toEqual({
 			ok: true,
-			body: {
-				scheduledAt: '2026-12-20T18:00:00+09:00',
-				quality: '720p',
-				liveFromStart: false,
-				waitForLive: true,
-				maxWaitSeconds: 1800,
-				endCondition: { type: 'end_at', endAt: '2026-12-20T20:30:00+09:00' },
-				notificationEnabled: true,
-			},
+			body: { quality: '1080p' },
+		});
+		expect(
+			buildScheduleUpdate({ ...initial, scheduledAt: '2026-12-20T19:00' }, initial, schedule, NOW),
+		).toEqual({ ok: true, body: { scheduledAt: '2026-12-20T19:00:00+09:00' } });
+		expect(buildScheduleUpdate(initial, initial, schedule, NOW).ok).toBe(false);
+	});
+
+	it('分に丸められない秒単位の値は、触らなければ送らない', () => {
+		const odd = {
+			...schedule,
+			maxWaitSeconds: 20,
+			endCondition: { type: 'duration' as const, durationSeconds: 90 },
+		};
+		const form = scheduleToForm(odd);
+		expect(buildScheduleUpdate({ ...form, notificationEnabled: false }, form, odd, NOW)).toEqual({
+			ok: true,
+			body: { notificationEnabled: false },
 		});
 	});
 
 	it('待機時間を空にすると既定値に戻す（null を送る）', () => {
-		const form = { ...scheduleToForm(schedule), maxWaitMinutes: '' };
-		const result = buildScheduleUpdate(form, NOW);
-		expect(result.ok && result.body.maxWaitSeconds).toBeNull();
+		const result = buildScheduleUpdate({ ...initial, maxWaitMinutes: '' }, initial, schedule, NOW);
+		expect(result).toEqual({ ok: true, body: { maxWaitSeconds: null } });
 	});
 
-	it('過去の日時には変更できない', () => {
-		const form = { ...scheduleToForm(schedule), scheduledAt: '2026-12-05T20:00' };
-		expect(buildScheduleUpdate(form, NOW).ok).toBe(false);
+	it('過去の日時や、開始より前の終了日時には変更できない', () => {
+		expect(
+			buildScheduleUpdate({ ...initial, scheduledAt: '2026-12-05T20:00' }, initial, schedule, NOW)
+				.ok,
+		).toBe(false);
+		expect(
+			buildScheduleUpdate({ ...initial, scheduledAt: '2026-12-20T21:00' }, initial, schedule, NOW)
+				.ok,
+		).toBe(false);
 	});
 });
 

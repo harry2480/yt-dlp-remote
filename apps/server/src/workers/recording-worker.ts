@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { type RecordingStatus, type ServerEvent, STOP_REASONS, type StopReason } from '@app/shared';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import {
 	events,
@@ -25,6 +25,7 @@ import {
 	isSameProcess,
 	type ProcessInspector,
 } from '../recording/process-identity';
+import { decideRecovery, needsInspection } from '../recording/recovery-policy';
 import { DEFAULT_RETRY_POLICY, decideRetry } from '../recording/retry-policy';
 import { assertTransition, canTransition, isTerminalStatus } from '../recording/status-transition';
 import { resolveFinalStatus } from '../recording/stop-reason';
@@ -79,13 +80,28 @@ type RecordingWorkerOptions = {
 	publish?: (event: ServerEvent) => void;
 	/** 進捗を通知する最短の間隔（progress_update_interval、既定 1 秒） */
 	progressIntervalMs?: number;
+	/**
+	 * 再起動時の復旧で、前回の録画プロセスのグループへシグナルを送る（既定は process.kill(-pgid)）。
+	 * 自分の子プロセスではないため、録画エンジンを経由できない。テストで差し替える
+	 */
+	signalProcessGroup?: (processGroupId: number, signal: 'SIGINT' | 'SIGKILL') => void;
+	/** 再起動時の復旧で、前回の録画プロセスの終了を確かめる間隔（既定 500 ミリ秒） */
+	recoveryPollIntervalMs?: number;
 	now?: () => Date;
 	newId?: () => string;
 };
 
 export type RecordingWorker = {
-	/** 定期的な取得を始める */
+	/**
+	 * 定期的な取得を始める。最初に、前回の起動で実行中だったジョブを復旧する（recover）。
+	 * 復旧が終わるまで新しいジョブは取得しない
+	 */
 	start(): void;
+	/**
+	 * 再起動時の復旧（§17.1〜17.3）。実行中として記録されたジョブの録画プロセスを照合し、
+	 * 残っていれば止め、ファイルを残したまま interrupted として確定させる
+	 */
+	recover(): Promise<void>;
 	/** 待たずに 1 回取得する（録画要求の登録直後など） */
 	tick(): void;
 	/**
@@ -148,6 +164,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	/** 保存先の空き容量を確かめられない状態か（ログを切り替わりのときだけ出すため） */
 	let storageCheckFailing = false;
 	let shuttingDown = false;
+	/** 起動時の復旧の最中か。復旧が済むまで新しいジョブを取得しない（二重起動を防ぐ、§17.2） */
+	let recovering = false;
 
 	function load(id: string): RecordingRow | undefined {
 		return db.select().from(recordings).where(eq(recordings.id, id)).get();
@@ -517,7 +535,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	}
 
 	function tick(): void {
-		if (shuttingDown) return;
+		if (shuttingDown || recovering) return;
 		enforceStopDeadlines();
 		const capacity = readCapacity();
 		// 最低空き容量を下回ったら、実行中の録画を止める（§8.5）
@@ -1102,12 +1120,203 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		return registered;
 	}
 
+	/** 前回の起動で実行中だったジョブ（queued 以外の未終了） */
+	const RECOVERABLE_STATUSES = [
+		'waiting',
+		'starting',
+		'recording',
+		'retrying',
+		'stopping',
+		'processing',
+	] as const satisfies readonly RecordingStatus[];
+
+	const signalProcessGroup =
+		options.signalProcessGroup ??
+		((processGroupId: number, signal: 'SIGINT' | 'SIGKILL') => {
+			process.kill(-processGroupId, signal);
+		});
+	const recoveryPollIntervalMs = options.recoveryPollIntervalMs ?? 500;
+
+	/** 開始時刻を照合しながら、前回の録画プロセスの終了を待つ。待ちきれなければ running（ps が失敗し続ければ unknown） */
+	async function waitForOrphanExit(
+		pid: number,
+		processStartedAt: Date,
+		timeoutMs: number,
+	): Promise<'exited' | 'running' | 'unknown'> {
+		const deadline = Date.now() + timeoutMs;
+		for (;;) {
+			const inspection = await processInspector.inspect(pid);
+			if (inspection.state === 'not_found') return 'exited';
+			// 別のプロセスに PID が再利用されていれば、前回のプロセスは終わっている
+			if (
+				inspection.state === 'running' &&
+				!isSameProcess(processStartedAt, inspection.startedAt)
+			) {
+				return 'exited';
+			}
+			if (Date.now() >= deadline) return inspection.state === 'error' ? 'unknown' : 'running';
+			await new Promise((resolve) => setTimeout(resolve, recoveryPollIntervalMs));
+		}
+	}
+
+	/**
+	 * 前回の録画プロセスへ SIGINT を送り、猶予時間内に終わらなければ SIGKILL を送る（FR-007）。
+	 * シグナルの前には毎回、開始時刻を照合する（§7.2）。終了を確かめられれば true
+	 */
+	async function terminateOrphan(
+		recordingId: string,
+		pid: number,
+		processGroupId: number,
+		processStartedAt: Date,
+	): Promise<boolean> {
+		const jobLogger = logger.child({ recordingId, pid });
+		for (const [signal, waitMs] of [
+			['SIGINT', gracefulStopTimeoutMs],
+			['SIGKILL', 5_000],
+		] as const) {
+			const inspection = await processInspector.inspect(pid);
+			if (inspection.state === 'not_found') return true;
+			if (inspection.state !== 'running') return false;
+			if (!isSameProcess(processStartedAt, inspection.startedAt)) return true;
+			try {
+				signalProcessGroup(processGroupId, signal);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+				throw error;
+			}
+			jobLogger.warn({ signal }, '前回の起動で残った録画プロセスを止めます');
+			const result = await waitForOrphanExit(pid, processStartedAt, waitMs);
+			if (result === 'exited') return true;
+			if (result === 'unknown') return false;
+		}
+		return false;
+	}
+
+	/** 前回の試行のファイルを登録し、partial/ などへ移す（削除しない、§7.6） */
+	function salvageFiles(recordingId: string, attempt: { id: string; attemptNumber: number }) {
+		const directory = temporaryAttemptDirectory(storageRoot, recordingId, attempt.attemptNumber);
+		if (existsSync(directory)) registerFiles(recordingId, attempt.id, directory);
+		placeFiles(recordingId, { completed: false });
+	}
+
+	async function recoverJob(job: RecordingRow): Promise<void> {
+		const jobLogger = logger.child({ recordingId: job.id });
+		const attempt = db
+			.select()
+			.from(recordingAttempts)
+			.where(eq(recordingAttempts.recordingId, job.id))
+			.orderBy(desc(recordingAttempts.attemptNumber))
+			.limit(1)
+			.get();
+		// 再試行の待機中だったジョブの最後の試行は終わっている。プロセスは調べない
+		const runningAttempt = attempt?.status === 'running' ? attempt : undefined;
+		const inspection =
+			runningAttempt && needsInspection(runningAttempt)
+				? await processInspector.inspect(runningAttempt.processId)
+				: undefined;
+		const decision = decideRecovery(runningAttempt, inspection);
+		let moveFiles = decision.action !== 'interrupt_without_files';
+		if (decision.action === 'terminate' && runningAttempt?.processStartedAt) {
+			const stopped = await terminateOrphan(
+				job.id,
+				decision.pid,
+				runningAttempt.processGroupId ?? decision.pid,
+				runningAttempt.processStartedAt,
+			);
+			// 止まったことを確かめられなければ、書き込み中かもしれないファイルを動かさない
+			if (!stopped) {
+				moveFiles = false;
+				jobLogger.error(
+					{ pid: decision.pid, errorCode: 'ORPHAN_PROCESS_NOT_STOPPED' },
+					'前回の録画プロセスの終了を確かめられませんでした',
+				);
+			}
+		}
+		if (decision.action === 'interrupt' && decision.reason === 'process_mismatch') {
+			jobLogger.error(
+				{ pid: runningAttempt?.processId, errorCode: 'PROCESS_MISMATCH' },
+				'プロセス開始時刻が一致しないため、シグナルを送りません',
+			);
+		}
+		if (decision.action === 'interrupt_without_files') {
+			jobLogger.warn(
+				{ pid: runningAttempt?.processId, reason: decision.reason },
+				'前回の録画プロセスを照合できないため、ファイルを一時ディレクトリに残します',
+			);
+		}
+
+		if (attempt?.status === 'running') {
+			db.update(recordingAttempts)
+				.set({ status: 'interrupted', finishedAt: now() })
+				.where(eq(recordingAttempts.id, attempt.id))
+				.run();
+		}
+		if (moveFiles && attempt) salvageFiles(job.id, attempt);
+		const current = load(job.id);
+		if (!current || !canTransition(current.status, 'interrupted')) return;
+		if (
+			transition(job.id, 'interrupted', {
+				stopReason: current.stopReason ?? 'host_shutdown',
+				errorCode: 'INTERRUPTED_BY_RESTART',
+				errorMessage: 'サーバーの再起動で録画が中断されました',
+				finishedAt: now(),
+			})
+		) {
+			recordEvent(
+				job.id,
+				'recording.recovered',
+				{ from: job.status, to: 'interrupted', action: decision.action, filesMoved: moveFiles },
+				'warning',
+			);
+			recordEvent(job.id, 'recording.finished', {
+				status: 'interrupted',
+				stopReason: current.stopReason ?? 'host_shutdown',
+			});
+			jobLogger.warn(
+				{ from: job.status, action: decision.action },
+				'前回の起動で実行中だった録画を中断として記録しました',
+			);
+		}
+	}
+
+	async function recover(): Promise<void> {
+		const jobs = db
+			.select()
+			.from(recordings)
+			.where(inArray(recordings.status, [...RECOVERABLE_STATUSES]))
+			.all()
+			// この起動で動かしているジョブは対象にしない
+			.filter((job) => !running.has(job.id) && !activeJobIds().has(job.id));
+		// 1 件の失敗で残りの復旧を止めない
+		await Promise.all(
+			jobs.map((job) =>
+				recoverJob(job).catch((error) => {
+					logger.error(
+						{ err: error, recordingId: job.id, errorCode: 'RECOVERY_FAILED' },
+						'録画ジョブの復旧に失敗しました',
+					);
+					failUnexpectedly(job.id);
+				}),
+			),
+		);
+	}
+
 	return {
 		start() {
-			if (pollTimer || shuttingDown) return;
-			pollTimer = setInterval(tick, pollIntervalMs);
-			tick();
+			if (pollTimer || recovering || shuttingDown) return;
+			recovering = true;
+			void recover()
+				.catch((error) => {
+					logger.error({ err: error, errorCode: 'RECOVERY_FAILED' }, '起動時の復旧に失敗しました');
+				})
+				.finally(() => {
+					recovering = false;
+					if (shuttingDown || pollTimer) return;
+					pollTimer = setInterval(tick, pollIntervalMs);
+					tick();
+				});
 		},
+		recover,
 		tick,
 		requestStop: stopJob,
 		activeRecordingIds: () => [...activeJobIds()],

@@ -13,6 +13,7 @@ import type { RequestIdVariables } from '../middleware/request-id';
 import { readSettings } from '../services/settings-service';
 import type { CapacityStatus } from '../storage/capacity';
 import type { DependencyChecker } from '../system/dependencies';
+import { sleepActivity } from '../system/sleep-activity';
 import { errorResponse } from './errors';
 
 /**
@@ -88,8 +89,16 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 	});
 
 	app.get('/dependencies', async (c) => {
-		const items = deps.dependencies ? await deps.dependencies.check() : [];
-		return c.json<DependenciesResponse>({ items });
+		// ?refresh=true で、使い回さずに確かめ直す（GET のまま。外部への送信や状態の変更はしない）
+		const refresh = c.req.query('refresh') === 'true';
+		const items = deps.dependencies ? await deps.dependencies.check(refresh) : [];
+		const checkedAt = deps.dependencies?.checkedAt() ?? null;
+		return c.json<DependenciesResponse>({
+			items,
+			checkedAt: checkedAt === null ? null : new Date(checkedAt).toISOString(),
+			// 録画中に yt-dlp や FFmpeg を入れ替えると、動いている録画が壊れうる
+			updateAllowed: !sleepActivity(deps.db).hasActiveRecordings,
+		});
 	});
 
 	return app;

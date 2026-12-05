@@ -8,7 +8,7 @@ import {
 	type StorageStatusResponse,
 	type SystemInfoResponse,
 } from '@app/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	RECORDINGS_KEY,
 	SCHEDULES_KEY,
@@ -85,11 +85,22 @@ export function useStorageStatus() {
 	});
 }
 
+const DEPENDENCIES_KEY = ['system', 'dependencies'] as const;
+
 export function useDependencies() {
 	return useQuery({
-		queryKey: ['system', 'dependencies'],
+		queryKey: DEPENDENCIES_KEY,
 		queryFn: () => apiFetch<DependenciesResponse>('/system/dependencies'),
 		staleTime: 60_000,
+	});
+}
+
+/** 依存ツールを確かめ直す（サーバーの使い回しを使わない） */
+export function useRecheckDependencies() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: () => apiFetch<DependenciesResponse>('/system/dependencies?refresh=true'),
+		onSuccess: (data) => queryClient.setQueryData(DEPENDENCIES_KEY, data),
 	});
 }
 

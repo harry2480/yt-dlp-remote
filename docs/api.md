@@ -265,16 +265,16 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 
 ## 5. システムAPI
 
-| Method | Endpoint               | 用途                                           |
-| ------ | ---------------------- | ---------------------------------------------- |
-| GET    | `/system`              | システム情報                                   |
-| GET    | `/health`              | ヘルスチェック                                 |
-| GET    | `/system/storage`      | ストレージ情報                                 |
-| GET    | `/system/dependencies` | 依存ツール情報（バージョン・実行ファイルパス） |
-| GET    | `/settings`            | 設定取得                                       |
-| PATCH  | `/settings`            | 設定変更（Web UIから変更不可の項目は除く）     |
-| GET    | `/events`              | SSE（録画・予約・システムの状態通知）          |
-| POST   | `/metadata/resolve`    | YouTubeメタデータ取得                          |
+| Method | Endpoint               | 用途                                                     |
+| ------ | ---------------------- | -------------------------------------------------------- |
+| GET    | `/system`              | システム情報                                             |
+| GET    | `/health`              | ヘルスチェック                                           |
+| GET    | `/system/storage`      | ストレージ情報                                           |
+| GET    | `/system/dependencies` | 依存ツール情報（バージョン・実行ファイルパス・更新案内） |
+| GET    | `/settings`            | 設定取得                                                 |
+| PATCH  | `/settings`            | 設定変更（Web UIから変更不可の項目は除く）               |
+| GET    | `/events`              | SSE（録画・予約・システムの状態通知）                    |
+| POST   | `/metadata/resolve`    | YouTubeメタデータ取得                                    |
 
 `/metadata/resolve` は利用者が指定した任意URLを取得しません。動画IDを検証し、許可された形式のURLを再構築してから取得します（[security.md](security.md) §6）。
 
@@ -293,7 +293,12 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 - `GET /system/storage`：保存先ルート（`root`）、`freeBytes`、`minimumFreeBytes`、`requiredBytes`、`workingBytes`、`canStartRecording`、`belowMinimum` を返します。容量を確かめられなければ `503`（`STORAGE_CHECK_FAILED`）です。
 - `GET /system/dependencies`：yt-dlp・FFmpeg・FFprobe の `name`、`path`（絶対パス）、`version`、`status`（`available` / `not_configured` / `unavailable`）を返します。
   - バージョンはシェルを介さずに調べます。yt-dlp には `--ignore-config` を付けます。利用者の環境変数は引き継ぎません。
-  - 返すのは出力の 1 行目から取り出したバージョンだけです。ビルド構成やエラー出力は返しません。結果は 60 秒間使い回します。
+  - 返すのは出力の 1 行目から取り出したバージョンだけです。ビルド構成やエラー出力は返しません。結果は 60 秒間使い回します。`?refresh=true` を付けると、使い回さずに確かめ直します（画面の「実行できるか確かめ直す」）。
+  - バージョンの表示（`--version` など）を実行できたかで、実行できるかを判定します（`status`）。
+  - `managedBy`：実行ファイルの実体が Homebrew の Cellar にあるか、Homebrew の既定の場所（`/opt/homebrew/`）にあれば `homebrew`、それ以外は `other`、パスが無ければ `null`。
+  - `updateCommand`：Homebrew 管理のときだけ更新のコマンド（`brew upgrade yt-dlp`、FFmpeg・FFprobe は `brew upgrade ffmpeg`）。画面で案内するだけで、サーバーからは実行しません（自動更新は対象外）。
+  - `updateAllowed`：録画中（`queued`・`waiting`・`starting`・`recording` など未終了の録画がある）なら `false`。画面は更新しないよう警告し、更新の案内を出しません（§22.5）。
+  - `checkedAt`：確かめた時刻。
 
 ### 5.2 設定 API
 

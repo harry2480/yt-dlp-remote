@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDependencyChecker, parseVersion } from './dependencies';
+import { createDependencyChecker, isHomebrewManaged, parseVersion } from './dependencies';
 
 describe('parseVersion', () => {
 	it('yt-dlp・FFmpeg・FFprobe のバージョンを 1 行目から取り出す', () => {
@@ -29,7 +29,7 @@ describe('createDependencyChecker', () => {
 				return '2026.11.30\n';
 			},
 		});
-		expect(await checker.check()).toEqual([
+		expect(await checker.check()).toMatchObject([
 			{ name: 'yt-dlp', path: '/opt/bin/yt-dlp', version: '2026.11.30', status: 'available' },
 			{ name: 'ffmpeg', path: 'ffmpeg', version: null, status: 'unavailable' },
 			{ name: 'ffprobe', path: null, version: null, status: 'not_configured' },
@@ -67,5 +67,16 @@ describe('createDependencyChecker', () => {
 		time = 1_000;
 		await checker.check();
 		expect(runs).toBe(2);
+	});
+});
+
+describe('isHomebrewManaged', () => {
+	it('実体が Homebrew の Cellar にあるか、Homebrew の既定の場所なら Homebrew 管理とみなす', () => {
+		expect(
+			isHomebrewManaged('/usr/local/bin/yt-dlp', '/usr/local/Cellar/yt-dlp/2026.11.30/bin/yt-dlp'),
+		).toBe(true);
+		expect(isHomebrewManaged('/opt/homebrew/bin/ffmpeg', null)).toBe(true);
+		expect(isHomebrewManaged('/usr/local/bin/yt-dlp', '/usr/local/bin/yt-dlp')).toBe(false);
+		expect(isHomebrewManaged('/Users/me/bin/yt-dlp', null)).toBe(false);
 	});
 });

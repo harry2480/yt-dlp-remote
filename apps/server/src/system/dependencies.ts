@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { inheritedEnv } from '../recording/engine';
 
@@ -20,7 +21,39 @@ type DependencyInfo = {
 	/** バージョン。調べられなければ null */
 	version: string | null;
 	status: 'available' | 'not_configured' | 'unavailable';
+	/** 管理しているもの。Homebrew で入れたものは Homebrew で更新する（§22.5）。パスが無ければ null */
+	managedBy: 'homebrew' | 'other' | null;
+	/** 更新のコマンド（Homebrew 管理のときだけ）。サーバーからは実行しない */
+	updateCommand: string | null;
 };
+
+/** Homebrew のパッケージ名（FFprobe は FFmpeg に含まれる） */
+const HOMEBREW_FORMULAE: Record<DependencyName, string> = {
+	'yt-dlp': 'yt-dlp',
+	ffmpeg: 'ffmpeg',
+	ffprobe: 'ffmpeg',
+};
+
+/**
+ * Homebrew で入れたものか。実体（シンボリックリンクの先）が Homebrew の Cellar にあるかで判定する。
+ * 実体を読めなければ、置き場所が Homebrew の既定のディレクトリかで判定する
+ */
+export function isHomebrewManaged(file: string, realPath: string | null): boolean {
+	const target = realPath ?? file;
+	return (
+		/\/Cellar\//.test(target) ||
+		target.startsWith('/opt/homebrew/') ||
+		(realPath === null && file.startsWith('/usr/local/Cellar/'))
+	);
+}
+
+function defaultRealPath(file: string): string | null {
+	try {
+		return realpathSync(file);
+	} catch {
+		return null;
+	}
+}
 
 /** バージョンを調べる引数。yt-dlp は利用者の設定ファイルを読まないようにする */
 const VERSION_ARGS: Record<DependencyName, string[]> = {
@@ -63,32 +96,62 @@ const defaultRunVersion: RunVersion = (file, args) =>
 export function createDependencyChecker(options: {
 	paths: DependencyPaths;
 	runVersion?: RunVersion;
+	realPath?: (file: string) => string | null;
 	cacheMs?: number;
 	now?: () => number;
 }) {
 	const runVersion = options.runVersion ?? defaultRunVersion;
+	const realPath = options.realPath ?? defaultRealPath;
 	const cacheMs = options.cacheMs ?? 60_000;
 	const now = options.now ?? Date.now;
 	let cached: { at: number; value: Promise<DependencyInfo[]> } | undefined;
 
 	async function inspect(name: DependencyName): Promise<DependencyInfo> {
 		const file = options.paths[name];
-		if (!file) return { name, path: null, version: null, status: 'not_configured' };
-		if (!path.isAbsolute(file)) return { name, path: file, version: null, status: 'unavailable' };
+		if (!file) {
+			return {
+				name,
+				path: null,
+				version: null,
+				status: 'not_configured',
+				managedBy: null,
+				updateCommand: null,
+			};
+		}
+		const homebrew = path.isAbsolute(file) && isHomebrewManaged(file, realPath(file));
+		const management = {
+			managedBy: homebrew ? ('homebrew' as const) : ('other' as const),
+			updateCommand: homebrew ? `brew upgrade ${HOMEBREW_FORMULAE[name]}` : null,
+		};
+		if (!path.isAbsolute(file)) {
+			return { name, path: file, version: null, status: 'unavailable', ...management };
+		}
+		// バージョンを表示させるだけの短いコマンドで、実行できるかを確かめる
 		try {
 			const version = parseVersion(name, await runVersion(file, VERSION_ARGS[name]));
-			return { name, path: file, version, status: version ? 'available' : 'unavailable' };
+			return {
+				name,
+				path: file,
+				version,
+				status: version ? 'available' : 'unavailable',
+				...management,
+			};
 		} catch {
-			return { name, path: file, version: null, status: 'unavailable' };
+			return { name, path: file, version: null, status: 'unavailable', ...management };
 		}
 	}
 
 	return {
-		check(): Promise<DependencyInfo[]> {
-			if (!cached || now() - cached.at >= cacheMs) {
+		/** refresh なら使い回さずに確かめ直す（画面の「再確認」） */
+		check(refresh = false): Promise<DependencyInfo[]> {
+			if (refresh || !cached || now() - cached.at >= cacheMs) {
 				cached = { at: now(), value: Promise.all(DEPENDENCY_NAMES.map(inspect)) };
 			}
 			return cached.value;
+		},
+		/** 最後に確かめた時刻（ミリ秒）。まだ確かめていなければ null */
+		checkedAt(): number | null {
+			return cached?.at ?? null;
 		},
 	};
 }

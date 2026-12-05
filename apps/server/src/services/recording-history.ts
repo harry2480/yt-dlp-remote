@@ -151,7 +151,12 @@ export function listRecordings(
 		.select({ recording: recordings, size: totalFileSize })
 		.from(recordings)
 		.where(where)
-		.orderBy(asc(nullsLast), direction(sortColumn), direction(recordings.id))
+		.orderBy(
+			// 合計サイズは null にならないため、null を末尾に置く並びは使わない
+			...(query.sort === 'size' ? [] : [asc(nullsLast)]),
+			direction(sortColumn),
+			direction(recordings.id),
+		)
 		.limit(query.limit)
 		.offset(query.offset)
 		.all();
@@ -185,24 +190,34 @@ export function getRecordingDetail(
 type RetryResult =
 	| { ok: true; status: RecordingStatus }
 	| { ok: false; error: 'not_found' | 'conflict' }
-	| { ok: false; error: 'not_retryable'; status: RecordingStatus };
+	| { ok: false; error: 'not_retryable'; status: RecordingStatus }
+	| { ok: false; error: 'end_passed' };
 
-function retryability(row: Pick<RecordingRow, 'status'> | undefined): RetryResult | undefined {
+function retryability(
+	row: Pick<RecordingRow, 'status' | 'endType' | 'endAt'> | undefined,
+	now: Date,
+): RetryResult | undefined {
 	if (!row) return { ok: false, error: 'not_found' };
 	if (!(RETRYABLE_STATUSES as readonly RecordingStatus[]).includes(row.status)) {
 		return { ok: false, error: 'not_retryable', status: row.status };
+	}
+	// 終了時刻を過ぎた録画は、待機キューへ戻してもすぐ missed になるため受け付けない
+	if (row.endType === 'end_at' && row.endAt && row.endAt.getTime() <= now.getTime()) {
+		return { ok: false, error: 'end_passed' };
 	}
 	return undefined;
 }
 
 /** 再実行できるかを、容量の確認などの前に調べる。できるなら undefined */
 export function checkRetryable(deps: ServiceDeps, id: string): RetryResult | undefined {
+	const now = (deps.now ?? (() => new Date()))();
 	return retryability(
 		deps.db
-			.select({ status: recordings.status })
+			.select({ status: recordings.status, endType: recordings.endType, endAt: recordings.endAt })
 			.from(recordings)
 			.where(eq(recordings.id, id))
 			.get(),
+		now,
 	);
 }
 
@@ -217,7 +232,7 @@ export function retryRecording(deps: ServiceDeps, id: string): RetryResult {
 	try {
 		return deps.db.transaction((tx): RetryResult => {
 			const current = tx.select().from(recordings).where(eq(recordings.id, id)).get();
-			const refused = retryability(current);
+			const refused = retryability(current, now);
 			if (refused || !current) return refused ?? { ok: false, error: 'not_found' };
 			const changed = tx
 				.update(recordings)
@@ -226,6 +241,9 @@ export function retryRecording(deps: ServiceDeps, id: string): RetryResult {
 					requestedAt: now,
 					startedAt: null,
 					finishedAt: null,
+					// 前回の録画で決まった値。次の録画で改めて記録する
+					actualQuality: null,
+					outputDirectory: null,
 					stopReason: null,
 					stopRequestedAt: null,
 					retryCount: 0,
@@ -346,7 +364,13 @@ export function deleteRecordingFile(
 			assertWithinRoot(path.join(deps.storageRoot, directory), file.filePath);
 			return true;
 		} catch (error) {
-			if (error instanceof PathOutsideRootError) return false;
+			// 保存先のディレクトリが無い場合も、その場所のファイルではないとみなす
+			if (
+				error instanceof PathOutsideRootError ||
+				(error as NodeJS.ErrnoException).code === 'ENOENT'
+			) {
+				return false;
+			}
 			throw error;
 		}
 	});

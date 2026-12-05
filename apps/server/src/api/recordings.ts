@@ -231,6 +231,14 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 						'RECORDING_CONFLICT',
 						'同じ動画の録画または予約が既に登録されています',
 					);
+				case 'end_passed':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_NOT_RETRYABLE',
+						'終了時刻を過ぎた録画は再実行できません',
+						{ reason: 'end_passed' },
+					);
 				case 'not_retryable':
 					return errorResponse(
 						c,

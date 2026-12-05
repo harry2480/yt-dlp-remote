@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type {
 	RecordingDetailResponse,
@@ -369,6 +369,23 @@ describe('録画の一覧・再実行・削除 API', () => {
 			expect(recording(failed)?.status).toBe('failed');
 		});
 
+		it('終了時刻を過ぎた録画は再実行を受け付けない', async () => {
+			const app = setup();
+			const id = insertRecording(1, { status: 'failed' });
+			t.db
+				.update(recordings)
+				.set({ endType: 'end_at', endAt: new Date(Date.now() - 1_000) })
+				.where(eq(recordings.id, id))
+				.run();
+			const res = await send(app, 'POST', `/api/v1/recordings/${id}/retry`);
+			expect(res.status).toBe(409);
+			expect(res.body.error).toMatchObject({
+				code: 'RECORDING_NOT_RETRYABLE',
+				details: { reason: 'end_passed' },
+			});
+			expect(recording(id)?.status).toBe('failed');
+		});
+
 		it('空き容量が不足していれば 507 を返し、状態を変えない', async () => {
 			const app = setup({ freeBytes: 1 * GB });
 			const id = insertRecording(1, { status: 'failed' });
@@ -515,6 +532,17 @@ describe('録画の一覧・再実行・削除 API', () => {
 			const res = await send(app, 'DELETE', `/api/v1/recordings/${id}/files/${file.id}`);
 			expect(res.status).toBe(200);
 			expect(res.body.availabilityStatus).toBe('deleted');
+		});
+
+		it('保存先のディレクトリが欠けていても、ほかの場所のファイルは削除できる', async () => {
+			const app = setup();
+			const id = insertRecording(1);
+			const file = insertFile(id, { directory: 'partial' });
+			const recordingsDir = path.join(root, 'recordings');
+			rmSync(recordingsDir, { recursive: true });
+			const res = await send(app, 'DELETE', `/api/v1/recordings/${id}/files/${file.id}`);
+			expect(res.status).toBe(200);
+			expect(existsSync(file.filePath)).toBe(false);
 		});
 
 		it('保存先が設定されていなければ 503 を返す', async () => {

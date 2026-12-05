@@ -142,7 +142,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
   - 停止理由は `user_requested` として記録し、自動で再試行しません（§7.5）。停止後に有効なファイルがあれば `completed` になります。
   - 既に `stopping` のジョブには同じ応答を返します。終了済みのジョブと、後処理中（`processing`）のジョブには `409`（`RECORDING_NOT_STOPPABLE`）、存在しないジョブには `404`（`RECORDING_NOT_FOUND`）を返します。
 - `POST /recordings/:id/retry`：失敗（`failed`）・中断（`interrupted`）した録画ジョブを、同じ設定のまま `queued` に戻し、`202` と `{ "id", "status" }` を返します。
-  - 対象は状態遷移表で `queued` へ戻せる `failed` / `interrupted` だけです。`partial` / `missed` / `completed` / `cancelled` と未終了のジョブには `409`（`RECORDING_NOT_RETRYABLE`、`details.status`）を返します。`partial` と `missed` を対象に加えるかは未決です（§7）。
+  - 対象は状態遷移表で `queued` へ戻せる `failed` / `interrupted` だけです。`partial` / `missed` / `completed` / `cancelled` と未終了のジョブには `409`（`RECORDING_NOT_RETRYABLE`、`details.status`）を返します。終了時刻（`end_at`）を過ぎた録画も、すぐ `missed` になるため `409`（`RECORDING_NOT_RETRYABLE`、`details.reason: "end_passed"`）を返します。`partial` と `missed` を対象に加えるかは未決です（§7）。
   - 自動リトライの回数（`retryCount`）、前回のエラー、停止理由、開始・終了日時を消します。待機期限は再実行した時刻から数えます。試行番号は前回の続きから振ります。
   - 同じ動画の未終了の録画があれば `409`（`RECORDING_CONFLICT`）を返します（§9.11）。空き容量が不足していれば `507`（`STORAGE_FULL`）を返します。
   - 手動停止済みのジョブは自動リトライしません（§7.5）。利用者がこの API で再実行することはできます。

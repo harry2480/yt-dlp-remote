@@ -3,6 +3,8 @@
 // 動作は環境変数で指定する。
 //   MOCK_YTDLP_SCENARIO: normal | delayed-start | crash | network-error | long | ignore-sigint | silent
 //     silent: 進捗行（[download]）を出さずにファイルを書き、正常終了する
+//     fragments: 断片ファイル（.f137.mp4.part-FragN）を残して異常終了する
+//     flaky: 1 回目の試行だけ動画を書いてからネットワークエラーで終了し、2 回目以降は正常終了する
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
 //   MOCK_YTDLP_DELAY_MS: delayed-start での配信開始までの待機（既定 200）
 //   MOCK_YTDLP_ARGS_LOG: 受け取った引数を JSON で書き出すファイル
@@ -89,6 +91,28 @@ switch (scenario) {
 		writeFileSync(outputPath, Buffer.alloc(2048));
 		await sleep(50);
 		finish(0);
+		break;
+	case 'fragments':
+		for (const n of [1, 2]) {
+			writeFileSync(outputPath.replace(/\.mp4$/, `.f137.mp4.part-Frag${n}`), Buffer.alloc(512));
+		}
+		process.stdout.write('[download] Downloading fragment 2\n');
+		await sleep(50);
+		process.stderr.write('ERROR: mock: 断片の取得中に異常終了しました\n');
+		finish(1);
+		break;
+	case 'flaky':
+		if (outputPath.includes('/attempt-1/')) {
+			writeFileSync(outputPath, Buffer.alloc(1024));
+			process.stdout.write('[download] 1024 bytes\n');
+			await sleep(50);
+			process.stderr.write('ERROR: Unable to download: HTTP Error 503 (network)\n');
+			finish(1);
+		} else {
+			startRecording();
+			await sleep(100);
+			finish(0);
+		}
 		break;
 	case 'long':
 	case 'ignore-sigint':

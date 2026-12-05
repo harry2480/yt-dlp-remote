@@ -64,7 +64,7 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 				c,
 				409,
 				'RECORDING_NOT_STOPPABLE',
-				'この録画は既に終了しているため停止できません',
+				'この録画は現在停止できない状態です',
 				{ status: result.status },
 			);
 		}

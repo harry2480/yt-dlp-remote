@@ -137,11 +137,13 @@ describe('録画停止 API', () => {
 		const real = createPsProcessInspector();
 		let calls = 0;
 		const inspector: ProcessInspector = {
-			async startTime(pid) {
+			async inspect(pid) {
 				calls++;
-				const actual = await real.startTime(pid);
+				const actual = await real.inspect(pid);
 				// 起動時の記録の後は、PID が別のプロセスに再利用されたように見せる
-				return calls === 1 || !actual ? actual : new Date(actual.getTime() + 60_000);
+				return calls === 1 || actual.state !== 'running'
+					? actual
+					: { state: 'running', startedAt: new Date(actual.startedAt.getTime() + 60_000) };
 			},
 		};
 		const app = setup('long', { processInspector: inspector, gracefulStopTimeoutMs: 200 });
@@ -181,8 +183,8 @@ describe('録画停止 API', () => {
 			() => recording(id),
 			(r) => r?.status !== 'stopping' && r?.status !== 'retrying',
 		);
-		expect(done?.stopReason).toBe('user_requested');
-		expect(['failed', 'partial', 'completed']).toContain(done?.status);
+		// 部分ファイル（.part）しか無いため failed になる
+		expect(done).toMatchObject({ status: 'failed', stopReason: 'user_requested' });
 		expect(attempts(id)).toHaveLength(1);
 	});
 
@@ -218,5 +220,48 @@ describe('録画停止 API', () => {
 		const [a, b] = await Promise.all([stop(app, id), stop(app, id)]);
 		expect([a.status, b.status]).toEqual([202, 202]);
 		await waitStatus(id, 'completed');
+	});
+
+	it('ps で開始時刻を調べられない場合も、子プロセスのハンドルを根拠に停止できる', async () => {
+		const inspector: ProcessInspector = { inspect: async () => ({ state: 'error' }) };
+		const app = setup('long', { processInspector: inspector });
+		const id = await create(app);
+		await waitStatus(id, 'recording');
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		await stop(app, id);
+		await waitStatus(id, 'completed');
+		expect(attempts(id)[0]).toMatchObject({ status: 'stopped', processStartedAt: null });
+		expect(JSON.stringify(log.lines())).toContain('PROCESS_START_TIME_UNKNOWN');
+	});
+
+	it('起動直後に終了処理をしても、録画プロセスを止める', async () => {
+		let release: (() => void) | undefined;
+		const real = createPsProcessInspector();
+		let first = true;
+		const inspector: ProcessInspector = {
+			async inspect(pid) {
+				if (first) {
+					first = false;
+					// 起動時の開始時刻の取得を遅らせ、その間に終了処理を始める
+					await new Promise<void>((resolve) => {
+						release = resolve;
+					});
+				}
+				return real.inspect(pid);
+			},
+		};
+		const app = setup('long', { processInspector: inspector, gracefulStopTimeoutMs: 2_000 });
+		const id = await create(app);
+		await waitFor(
+			() => release,
+			(value) => value !== undefined,
+		);
+		const shutdown = worker?.shutdown();
+		release?.();
+		await shutdown;
+		worker = undefined;
+		const after = recording(id);
+		expect(after?.stopReason).toBe('host_shutdown');
+		expect(['partial', 'interrupted']).toContain(after?.status);
 	});
 });

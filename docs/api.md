@@ -124,9 +124,10 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - `POST /recordings/:id/stop`：停止要求を記録し、`202` と `{ "id", "status" }` を返します（§FR-007）。
   - 実行中のジョブは `stopping` にし、録画ワーカーが録画プロセスへ SIGINT を送ります。`graceful_stop_timeout`（既定 30 秒）以内に終了しなければ、プロセスグループへ SIGKILL を送ります。
   - シグナルを送る前に、PID と OS 上のプロセス開始時刻（`ps -o lstart`）を照合します。一致しなければシグナルを送らず、`PROCESS_MISMATCH` をログに残します（§7.2）。
+  - ps 自体が失敗して開始時刻を調べられない場合は、まだ回収していない子プロセスのハンドルを根拠にシグナルを送ります。子プロセスは回収されるまで PID が再利用されないためです。開始時刻による照合は、再起動後の復旧（#38）で前回のプロセスを扱うときに必須になります。
   - 実行前（`queued`）のジョブは、そのまま `cancelled` にします。
   - 停止理由は `user_requested` として記録し、自動で再試行しません（§7.5）。停止後に有効なファイルがあれば `completed` になります。
-  - 既に `stopping` のジョブには同じ応答を返します。終了済みのジョブには `409`（`RECORDING_NOT_STOPPABLE`）、存在しないジョブには `404`（`RECORDING_NOT_FOUND`）を返します。
+  - 既に `stopping` のジョブには同じ応答を返します。終了済みのジョブと、後処理中（`processing`）のジョブには `409`（`RECORDING_NOT_STOPPABLE`）、存在しないジョブには `404`（`RECORDING_NOT_FOUND`）を返します。
 - `POST /recordings/:id/retry`：再実行の対象状態は未決です（案：`failed` / `partial` / `interrupted` / `missed`）。手動停止済みのジョブは自動リトライしません（§7.5）。
 
 ## 4. 予約API

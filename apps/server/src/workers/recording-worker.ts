@@ -251,13 +251,17 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	 */
 	async function signalStop(id: string): Promise<boolean> {
 		const process = processes.get(id);
+		// 開始時刻の記録前は送らない（記録の直後に runAttempt が停止要求と終了処理を確かめて送る）
+		if (!process || !processStartTimes.has(id)) return false;
 		// 照合を待つ間に届いた重複の停止要求で、シグナルを二重に送らない
-		if (!process || stopSignaled.has(process)) return false;
+		if (stopSignaled.has(process)) return false;
 		stopSignaled.add(process);
 		if (!(await verifyProcess(id, process))) {
 			stopSignaled.delete(process);
 			return false;
 		}
+		// 照合の間にプロセスが終了していれば何もしない
+		if (processes.get(id) !== process) return false;
 		process.signal('SIGINT');
 		const timer = setTimeout(async () => {
 			if (processes.get(id) !== process) return;
@@ -270,14 +274,46 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		return true;
 	}
 
+	/**
+	 * シグナルを送ってよいプロセスかを確かめる（§7.2）。
+	 * - 開始時刻を取得できた場合は、起動時に記録した開始時刻と照合し、一致しなければ送らない
+	 * - プロセスが無ければ送らない
+	 * - ps 自体が失敗した場合は、回収前の ChildProcess を根拠にする。
+	 *   子プロセスは回収（wait）されるまで PID が再利用されず、エンジンは回収済みのプロセスにシグナルを送らない
+	 */
 	async function verifyProcess(id: string, process: RecordingProcess): Promise<boolean> {
-		const actual = process.pid === null ? null : await processInspector.startTime(process.pid);
-		if (isSameProcess(processStartTimes.get(id) ?? null, actual)) return true;
-		logger.error(
-			{ recordingId: id, pid: process.pid, errorCode: 'PROCESS_MISMATCH' },
-			'録画プロセスを照合できないため、シグナルを送りません',
+		if (process.pid === null) return false;
+		const recorded = processStartTimes.get(id) ?? null;
+		const inspection = await processInspector.inspect(process.pid);
+		if (inspection.state === 'not_found') return false;
+		if (inspection.state === 'running' && recorded) {
+			if (isSameProcess(recorded, inspection.startedAt)) return true;
+			logger.error(
+				{ recordingId: id, pid: process.pid, errorCode: 'PROCESS_MISMATCH' },
+				'プロセス開始時刻が一致しないため、シグナルを送りません',
+			);
+			return false;
+		}
+		logger.warn(
+			{ recordingId: id, pid: process.pid, errorCode: 'PROCESS_START_TIME_UNKNOWN' },
+			'プロセス開始時刻を照合できないため、子プロセスのハンドルで同一性を確かめます',
 		);
-		return false;
+		return true;
+	}
+
+	/** 起動直後のプロセス開始時刻を記録する。ps が一時的に失敗した場合は数回やり直す */
+	async function recordStartTime(pid: number): Promise<Date | null> {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const inspection = await processInspector.inspect(pid);
+			if (inspection.state === 'running') return inspection.startedAt;
+			if (inspection.state === 'not_found') return null;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		logger.warn(
+			{ pid, errorCode: 'PROCESS_INSPECTION_FAILED' },
+			'プロセス開始時刻を取得できません',
+		);
+		return null;
 	}
 
 	/** 再試行の待機中など、プロセスが無い状態で停止要求を受けたジョブを確定させる */
@@ -291,12 +327,13 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			.orderBy(desc(recordingAttempts.attemptNumber))
 			.limit(1)
 			.get();
+		// 通常の終了と同じく、最後の試行のファイルで判定する（placeFiles が recordings/ に置く対象と揃える）
 		const hasValidFile = db
 			.select()
 			.from(recordingFiles)
 			.where(eq(recordingFiles.recordingId, id))
 			.all()
-			.some((file) => file.fileType === 'video');
+			.some((file) => file.fileType === 'video' && file.attemptId === lastAttempt?.id);
 		finalize(job, 'user_requested', {
 			attemptId: lastAttempt?.id ?? '',
 			hasValidFile,
@@ -357,15 +394,15 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			});
 			if (process.pid !== null) {
 				// 停止時の照合に使うため、OS 上のプロセス開始時刻を記録する（§7.2）
-				const processStartedAt = await processInspector.startTime(process.pid);
+				const processStartedAt = await recordStartTime(process.pid);
 				processStartTimes.set(job.id, processStartedAt);
 				db.update(recordingAttempts)
 					.set({ processId: process.pid, processGroupId: process.pid, processStartedAt })
 					.where(eq(recordingAttempts.id, attemptId))
 					.run();
 				jobLogger.info({ pid: process.pid, attemptNumber }, '録画プロセスを起動しました');
-				// 起動準備中に停止要求が届いていれば、ここで止める
-				if (load(job.id)?.status === 'stopping') void signalStop(job.id);
+				// 起動準備中に停止要求や終了処理が始まっていれば、ここで止める
+				if (shuttingDown || load(job.id)?.status === 'stopping') void signalStop(job.id);
 			}
 			exit = await process.exited;
 		} catch (error) {
@@ -387,13 +424,15 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		const stopReason = classifyExit(exit, { hostShutdown: shuttingDown });
 		const errorMessage =
 			stopReason === 'stream_ended' ? null : maskString(summarizeStderr(exit.stderrTail) ?? '');
+		// 利用者の停止で終わった試行は失敗として記録しない
+		const stopRequested = (load(job.id)?.stopRequestedAt ?? null) !== null;
 		db.update(recordingAttempts)
 			.set({
 				finishedAt: now(),
 				exitCode: exit.exitCode,
 				exitSignal: exit.signal,
-				status: stopReason === 'stream_ended' ? 'succeeded' : 'failed',
-				errorMessage,
+				status: stopRequested ? 'stopped' : stopReason === 'stream_ended' ? 'succeeded' : 'failed',
+				errorMessage: stopRequested ? null : errorMessage,
 			})
 			.where(eq(recordingAttempts.id, attemptId))
 			.run();

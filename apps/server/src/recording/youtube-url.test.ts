@@ -16,6 +16,10 @@ describe('normalizeYouTubeUrl', () => {
 		['スキーム省略', `youtube.com/watch?v=${ID}`],
 		['前後の空白', `  https://youtu.be/${ID}  `],
 		['プレイリスト付きの動画 URL', `https://www.youtube.com/watch?v=${ID}&list=PL1234567890`],
+		[
+			'クエリのパーセントエンコード（デコード後に検証）',
+			'https://www.youtube.com/watch?v=%64Qw4w9WgXcQ',
+		],
 		['大文字のホスト', `https://WWW.YOUTUBE.COM/watch?v=${ID}`],
 	])('%s から動画 ID を抽出して正規化する', (_label, input) => {
 		expect(normalizeYouTubeUrl(input)).toEqual({ ok: true, videoId: ID, url: CANONICAL });
@@ -53,6 +57,16 @@ describe('normalizeYouTubeUrl', () => {
 		['file スキーム', 'file:///etc/passwd', 'invalid_url'],
 		['認証情報付き', `https://user:pass@www.youtube.com/watch?v=${ID}`, 'invalid_url'],
 		['独自ポート', `https://www.youtube.com:8443/watch?v=${ID}`, 'invalid_url'],
+		[
+			'バックスラッシュでホストを偽装',
+			`https://www.youtube.com\\@evil.example/watch?v=${ID}`,
+			'unsupported_path',
+		],
+		[
+			'パス中のパーセントエンコード ID',
+			'https://www.youtube.com/live/%64Qw4w9WgXcQ',
+			'invalid_video_id',
+		],
 		['途中に空白', `https://youtu.be/${ID} --exec x`, 'invalid_url'],
 	])('%s は拒否する', (_label, input, error) => {
 		expect(normalizeYouTubeUrl(input)).toEqual({ ok: false, error });

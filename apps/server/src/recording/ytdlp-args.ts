@@ -25,7 +25,10 @@ type SpawnCommand = {
 	args: string[];
 };
 
-/** 音声以外では、MP4 に格納できる場合は MP4、できない場合は MKV で結合する（§7.7） */
+/**
+ * 音声以外では、MP4 に格納できる場合は MP4、できない場合は MKV で結合する（§7.7）。
+ * yt-dlp は `/` 区切りの候補を先頭から順に、選択した形式のコーデックと照合して決める。
+ */
 const MERGE_OUTPUT_FORMAT = 'mp4/mkv';
 
 function assertAbsolutePath(value: string, label: string): void {

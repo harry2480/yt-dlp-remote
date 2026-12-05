@@ -49,7 +49,7 @@ describe('buildYtDlpCommand', () => {
 
 	it('音声のみは m4a を指定し、映像の結合形式を付けない', () => {
 		const { args } = buildYtDlpCommand({ ...base, quality: 'audio_only' });
-		expect(args[args.indexOf('-f') + 1]).toBe('ba[ext=m4a]/ba');
+		expect(args[args.indexOf('-f') + 1]).toBe('ba[ext=m4a]');
 		expect(args).not.toContain('--merge-output-format');
 	});
 

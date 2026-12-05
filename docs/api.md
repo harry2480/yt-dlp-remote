@@ -297,9 +297,16 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 
 ### 5.1 システム API の動作
 
-- `GET /health`：認証なしで応答します（監視・起動確認のため）。DB を読めれば `200` と `{ "status": "ok" }`、読めなければ `503` と `{ "status": "error" }` を返します。構成や内部の情報は含めません。
+- `GET /health`：認証なしで応答します（監視・起動確認のため）。DB を読めれば `200` と `{ "status": "ok" }`、読めなければ `503` と `{ "status": "error" }` を返します。構成や内部の情報は含めません（Tailscale の接続状態・保存先のパス・依存ツールの状態も含めません）。
 - `GET /system`：`version`、`serverTime`（UTC）、`timezone`、`startedAt`、`uptimeSeconds`、`nodeVersion`、`platform`、`activeRecordings`（未終了の録画数）、`power` を返します。
   - `power` は電源とスリープ防止の状態（§16.3）です：`{ onBattery, batteryPercent, mode, preventOnBattery, active }`。`onBattery`・`batteryPercent` は調べられなければ `null` です。`active` は caffeinate でスリープを防いでいるかどうかです。スリープ防止を動かしていない場合（テストなど）は `power: null` です。
+  - `tailscale` は Tailscale の状態（要件定義 §11.5・§22.3）です：`{ state, backendState, cliFound, serve, funnel, dnsName, serveCommand, checkedAt }`。Tailscale を調べない構成（テストなど）では `tailscale: null` です。
+    - `state`：`connected`（接続中）・`disconnected`（ログインしていない・停止中など）・`unknown`（CLI が無い、実行に失敗した、出力を読めない）。`backendState` は CLI が返した状態名（例：`Running`、`NeedsLogin`、`Stopped`）で、読めなければ `null` です。`cliFound` は tailscale の CLI が決まった場所に見つかったかどうかです。
+    - `serve`：Tailscale Serve がこのサーバーのポートへ転送しているか（`configured` / `not_configured` / `unknown`）。`funnel`：Tailscale Funnel が有効か（`off` / `on` / `unknown`）。接続していないときは、どちらも `unknown` です。
+    - `dnsName`：この Mac の Tailnet 上の名前（例：`mac.example.ts.net`）。アクセス URL と `YTLR_PUBLIC_ORIGIN` の案内に使います。読めなければ `null` です。Tailnet 名を含むため、認証の無い `/health` には出しません。
+    - `serveCommand`：Serve を設定するコマンド（例：`tailscale serve --bg 3000`）。画面で案内するだけで、サーバーからは実行しません。
+    - CLI（`tailscale status --json`・`tailscale serve status --json`）はシェルを介さず絶対パスで起動し、3 秒で打ち切ります。結果は 30 秒間使い回します。CLI の出力（IP アドレス・認証 URL など）はそのまま返さず、上の項目だけを取り出します。CLI の失敗で応答を失敗にはしません。
+    - macOS 版の CLI の出力形式（`BackendState`・`Self.DNSName`・Serve 設定の `Web`・`AllowFunnel`）は公開されている CLI の JSON に合わせたもので、実機では確かめていません。【未検証】（#58）
 - `GET /system/storage`：保存先ルート（`root`）、`freeBytes`、`minimumFreeBytes`、`requiredBytes`、`workingBytes`、`canStartRecording`、`belowMinimum` を返します。容量を確かめられなければ `503`（`STORAGE_CHECK_FAILED`）です。
 - `GET /system/dependencies`：yt-dlp・FFmpeg・FFprobe の `name`、`path`（絶対パス）、`version`、`status`（`available` / `not_configured` / `unavailable`）を返します。
   - バージョンはシェルを介さずに調べます。yt-dlp には `--ignore-config` を付けます。利用者の環境変数は引き継ぎません。

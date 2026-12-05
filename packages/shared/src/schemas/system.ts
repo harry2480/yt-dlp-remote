@@ -12,6 +12,31 @@ export type SystemInfoResponse = {
 	activeRecordings: number;
 	/** 電源とスリープ防止の状態（§16.3）。スリープ防止を動かしていなければ null */
 	power: PowerStatusResponse | null;
+	/** Tailscale の状態（§11.5・§22.3）。調べない構成では null */
+	tailscale: TailscaleStatusResponse | null;
+};
+
+/**
+ * Tailscale の状態。CLI の出力はそのまま返さず、必要な項目だけを取り出す。
+ * 認証の無い /health には出さない（Tailnet 名を含むため）
+ */
+export type TailscaleStatusResponse = {
+	/** 接続中・未接続（ログイン前・停止中など）・不明（CLI が無い・失敗した・出力を読めない） */
+	state: 'connected' | 'disconnected' | 'unknown';
+	/** CLI が返した状態名（例: Running、NeedsLogin）。読めなければ null */
+	backendState: string | null;
+	/** tailscale の CLI が決まった場所に見つかったか */
+	cliFound: boolean;
+	/** Tailscale Serve がこのサーバーのポートへ転送しているか */
+	serve: 'configured' | 'not_configured' | 'unknown';
+	/** Tailscale Funnel（インターネットへの公開）が有効か。使わない（§15.1） */
+	funnel: 'off' | 'on' | 'unknown';
+	/** この Mac の Tailnet 上の名前（例: mac.example.ts.net）。読めなければ null */
+	dnsName: string | null;
+	/** Serve を設定するコマンド。案内として表示し、サーバーからは実行しない */
+	serveCommand: string;
+	/** 確かめた時刻（ISO 8601） */
+	checkedAt: string;
 };
 
 /** 電源とスリープ防止の状態 */

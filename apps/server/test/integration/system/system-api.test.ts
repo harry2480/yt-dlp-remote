@@ -7,6 +7,7 @@ import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
 import { evaluateCapacity } from '../../../src/storage/capacity';
 import { createDependencyChecker } from '../../../src/system/dependencies';
+import { createTailscaleChecker } from '../../../src/system/tailscale';
 import { authenticatedHeaders } from '../../helpers/auth';
 import { createTempDatabase } from '../../helpers/temp-database';
 
@@ -49,8 +50,38 @@ describe('システム・設定 API', () => {
 		t.dispose();
 	});
 
+	/** 模擬の CLI 出力で Tailscale の状態を返す（実際の tailscale は呼ばない） */
+	function fakeTailscale() {
+		return createTailscaleChecker({
+			port: 3100,
+			exists: (file) => file === '/opt/homebrew/bin/tailscale',
+			run: async (_file, args) =>
+				args[0] === 'status'
+					? {
+							ok: true,
+							stdout: JSON.stringify({
+								BackendState: 'Running',
+								AuthURL: 'https://login.tailscale.com/a/AUTHSECRET',
+								TailscaleIPs: ['100.64.0.9'],
+								Self: { DNSName: 'mac.example.ts.net.' },
+							}),
+						}
+					: {
+							ok: true,
+							stdout: JSON.stringify({
+								Web: {
+									'mac.example.ts.net:443': {
+										Handlers: { '/': { Proxy: 'http://127.0.0.1:3100' } },
+									},
+								},
+							}),
+						},
+		});
+	}
+
 	function setup(options: { storage?: boolean } = {}) {
 		return createApp({
+			tailscale: fakeTailscale(),
 			db: t.db,
 			logger,
 			appVersion: '0.1.0',
@@ -107,6 +138,12 @@ describe('システム・設定 API', () => {
 			const res = await request(setup(), 'GET', '/api/v1/health', undefined, false);
 			expect(res).toEqual({ status: 200, body: { status: 'ok' } });
 		});
+
+		it('Tailscale の状態や Tailnet 名を含めない', async () => {
+			const res = await setup().request('/api/v1/health');
+			const text = await res.text();
+			expect(text).not.toMatch(/tailscale|ts\.net|Running/i);
+		});
 	});
 
 	describe('GET /system', () => {
@@ -143,6 +180,33 @@ describe('システム・設定 API', () => {
 				serverTime: expect.any(String),
 			});
 			expect(res.body.uptimeSeconds).toBeGreaterThanOrEqual(90);
+		});
+
+		it('Tailscale の接続・Serve・Funnel の状態と設定コマンドを返し、CLI の出力はそのまま返さない', async () => {
+			const res = await request(setup(), 'GET', '/api/v1/system');
+			expect(res.status).toBe(200);
+			expect(res.body.tailscale).toEqual({
+				state: 'connected',
+				backendState: 'Running',
+				cliFound: true,
+				serve: 'configured',
+				funnel: 'off',
+				dnsName: 'mac.example.ts.net',
+				serveCommand: 'tailscale serve --bg 3100',
+				checkedAt: expect.any(String),
+			});
+			expect(JSON.stringify(res.body)).not.toMatch(/AUTHSECRET|100\.64\.0\.9/);
+		});
+
+		it('Tailscale の CLI が無ければ不明として返し、応答は失敗にしない', async () => {
+			const app = createApp({
+				db: t.db,
+				logger,
+				tailscale: createTailscaleChecker({ port: 3100, exists: () => false }),
+			});
+			const res = await request(app as ReturnType<typeof setup>, 'GET', '/api/v1/system');
+			expect(res.status).toBe(200);
+			expect(res.body.tailscale).toMatchObject({ state: 'unknown', cliFound: false });
 		});
 	});
 

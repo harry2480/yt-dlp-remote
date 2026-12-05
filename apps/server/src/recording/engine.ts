@@ -27,7 +27,8 @@ export type RecordingExit = {
 };
 
 export type RecordingProcess = {
-	pid: number;
+	/** 起動に失敗した場合は null */
+	pid: number | null;
 	/** 実際の録画（ダウンロード）が始まったら呼ばれる */
 	onRecordingStarted(listener: () => void): void;
 	/** 進捗行。解析に失敗しても録画は継続する（§7.4） */
@@ -55,6 +56,21 @@ type SpawnRecordingEngineOptions = {
 
 const STDERR_TAIL_LIMIT = 4_000;
 
+/**
+ * 子プロセスへ引き継ぐ環境変数。サーバーの秘密情報（セッション鍵、Webhook URL など）を
+ * yt-dlp に渡さないよう、動作に必要なものだけを許可する（§15）。
+ */
+const INHERITED_ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ'] as const;
+
+function inheritedEnv(): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const key of INHERITED_ENV_KEYS) {
+		const value = process.env[key];
+		if (value !== undefined) env[key] = value;
+	}
+	return env;
+}
+
 /** yt-dlp がダウンロードを始めたことを示す出力 */
 const DOWNLOAD_STARTED = /^\[download\]/;
 
@@ -75,7 +91,7 @@ export function createSpawnRecordingEngine(options: SpawnRecordingEngineOptions)
 				detached: true,
 				cwd: spec.workingDirectory,
 				stdio: ['ignore', 'pipe', 'pipe'],
-				env: { ...process.env, ...options.env },
+				env: { ...inheritedEnv(), ...options.env },
 			});
 			return wrapChildProcess(child);
 		},
@@ -114,7 +130,7 @@ function wrapChildProcess(child: ChildProcess): RecordingProcess {
 	}
 
 	return {
-		pid: child.pid ?? -1,
+		pid: child.pid ?? null,
 		onRecordingStarted: (listener) => {
 			if (recordingStarted) listener();
 			else startedListeners.push(listener);

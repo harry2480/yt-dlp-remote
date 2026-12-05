@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // 模擬録画エンジン（要件定義 §24.5）。yt-dlp と同じ引数を受け取り、実際の YouTube へはアクセスしない。
 // 動作は環境変数で指定する。
-//   MOCK_YTDLP_SCENARIO: normal | delayed-start | crash | network-error | long | ignore-sigint
+//   MOCK_YTDLP_SCENARIO: normal | delayed-start | crash | network-error | long | ignore-sigint | silent
+//     silent: 進捗行（[download]）を出さずにファイルを書き、正常終了する
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
 //   MOCK_YTDLP_DELAY_MS: delayed-start での配信開始までの待機（既定 200）
 //   MOCK_YTDLP_ARGS_LOG: 受け取った引数を JSON で書き出すファイル
@@ -83,6 +84,11 @@ switch (scenario) {
 			'ERROR: Unable to download: HTTP Error 503: Service Unavailable (network)\n',
 		);
 		finish(1);
+		break;
+	case 'silent':
+		writeFileSync(outputPath, Buffer.alloc(2048));
+		await sleep(50);
+		finish(0);
 		break;
 	case 'long':
 	case 'ignore-sigint':

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
 import {
@@ -11,11 +11,20 @@ import {
 } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
+import { createSpawnRecordingEngine } from '../../../src/recording/engine';
 import { createRecordingWorker, type RecordingWorker } from '../../../src/workers/recording-worker';
 import { createMockEngine, type MockScenario, waitFor } from '../../helpers/mock-engine';
 import { createTempDatabase } from '../../helpers/temp-database';
 
 const VIDEO = 'dQw4w9WgXcQ';
+/** 録画中に終了処理をした場合の確定状態（ファイルが残るため partial） */
+const SHUTDOWN_STATUS = 'partial';
+
+function isTerminal(status: string | undefined) {
+	return ['completed', 'partial', 'failed', 'cancelled', 'interrupted', 'missed'].includes(
+		status ?? '',
+	);
+}
 const URL_INPUT = `https://youtu.be/${VIDEO}?si=share`;
 
 describe('即時録画 API と録画ワーカー', () => {
@@ -37,7 +46,10 @@ describe('即時録画 API と録画ワーカー', () => {
 	function setup(
 		scenario: MockScenario,
 		env: Record<string, string> = {},
-		retry = { maxAttempts: 0 },
+		retry: { maxAttempts: number; initialDelayMs?: number; maxDelayMs?: number } = {
+			maxAttempts: 0,
+		},
+		extra: Partial<Parameters<typeof createRecordingWorker>[0]> = {},
 	) {
 		worker = createRecordingWorker({
 			db: t.db,
@@ -46,6 +58,7 @@ describe('即時録画 API と録画ワーカー', () => {
 			workDirectory: path.join(t.dir, 'temporary'),
 			pollIntervalMs: 50,
 			retryPolicy: { initialDelayMs: 10, maxDelayMs: 40, ...retry },
+			...extra,
 		});
 		const app = createApp({ db: t.db, logger, onRecordingQueued: () => worker?.tick() });
 		return app;
@@ -68,7 +81,7 @@ describe('即時録画 API と録画ワーカー', () => {
 			.select()
 			.from(events)
 			.where(eq(events.recordingId, id))
-			.orderBy(asc(events.createdAt))
+			.orderBy(asc(events.createdAt), sql`rowid`)
 			.all()
 			.filter((e) => e.eventType === 'recording.status_changed')
 			.map((e) => (JSON.parse(e.payload ?? '{}') as { to: string }).to);
@@ -243,10 +256,123 @@ describe('即時録画 API と録画ワーカー', () => {
 				() => recording(id),
 				(r) => r?.status === 'recording',
 			);
+			// 録画ファイルにデータが書き込まれてから止める
+			await new Promise((resolve) => setTimeout(resolve, 100));
 			await worker?.shutdown();
 			const after = recording(id);
 			expect(after?.stopReason).toBe('host_shutdown');
-			expect(['partial', 'interrupted']).toContain(after?.status);
+			expect(after?.status).toBe(SHUTDOWN_STATUS);
+		});
+
+		it('SIGINT で止まらないプロセスは猶予時間の後に SIGKILL で止める', async () => {
+			const app = setup('ignore-sigint', {}, { maxAttempts: 0 }, { gracefulStopTimeoutMs: 200 });
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'recording',
+			);
+			const startedAt = Date.now();
+			await worker?.shutdown();
+			expect(Date.now() - startedAt).toBeLessThan(3_000);
+			const [attempt] = t.db
+				.select()
+				.from(recordingAttempts)
+				.where(eq(recordingAttempts.recordingId, id))
+				.all();
+			expect(attempt?.exitSignal).toBe('SIGKILL');
+			expect(isTerminal(recording(id)?.status)).toBe(true);
+		});
+
+		it('再試行の待機中に終了したジョブは interrupted として確定する', async () => {
+			const app = setup(
+				'network-error',
+				{},
+				{ maxAttempts: 3, initialDelayMs: 5_000, maxDelayMs: 5_000 },
+			);
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'retrying',
+			);
+			await worker?.shutdown();
+			expect(recording(id)).toMatchObject({ status: 'interrupted', stopReason: 'host_shutdown' });
+		});
+
+		it('進捗行を出さずにファイルを書き終えた録画も完了として確定する', async () => {
+			const app = setup('silent');
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'completed',
+			);
+			expect(statusHistory(id)).toEqual(['starting', 'recording', 'processing', 'completed']);
+		});
+
+		it('再試行の起動も同時実行数の上限を守る', async () => {
+			const app = setup(
+				'network-error',
+				{},
+				{ maxAttempts: 1, initialDelayMs: 300, maxDelayMs: 300 },
+				{ maxConcurrent: 1 },
+			);
+			const first = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(first.id),
+				(r) => r?.status === 'retrying',
+			);
+			// 再試行の待機中に別の動画を登録する
+			const second = (await (
+				await post(app, { url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', waitForLive: false })
+			).json()) as { id: string };
+			let maxActive = 0;
+			await waitFor(
+				() => {
+					const active = t.db
+						.select()
+						.from(recordings)
+						.all()
+						.filter((r) => ['starting', 'recording'].includes(r.status)).length;
+					maxActive = Math.max(maxActive, active);
+					return [recording(first.id)?.status, recording(second.id)?.status];
+				},
+				(statuses) => statuses.every((status) => isTerminal(status)),
+			);
+			expect(maxActive).toBeLessThanOrEqual(1);
+		});
+
+		it('実行ファイルを起動できない場合は再試行せず failed にする', async () => {
+			worker = createRecordingWorker({
+				db: t.db,
+				engine: createSpawnRecordingEngine({ executablePath: path.join(t.dir, 'missing-yt-dlp') }),
+				logger,
+				workDirectory: path.join(t.dir, 'temporary'),
+				pollIntervalMs: 50,
+				retryPolicy: { maxAttempts: 3, initialDelayMs: 10, maxDelayMs: 40 },
+			});
+			const app = createApp({ db: t.db, logger, onRecordingQueued: () => worker?.tick() });
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			const failed = await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'failed',
+			);
+			expect(failed?.retryCount).toBe(0);
+			const attempts = t.db
+				.select()
+				.from(recordingAttempts)
+				.where(eq(recordingAttempts.recordingId, id))
+				.all();
+			expect(attempts).toHaveLength(1);
+			expect(attempts[0]?.processId).toBeNull();
 		});
 	});
 });

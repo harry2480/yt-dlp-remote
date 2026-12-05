@@ -10,7 +10,7 @@ import { maskString } from '../logging/mask';
 import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
 import { classifyExit, summarizeStderr } from '../recording/exit-classifier';
 import { DEFAULT_RETRY_POLICY, decideRetry } from '../recording/retry-policy';
-import { assertTransition, canTransition } from '../recording/status-transition';
+import { assertTransition, canTransition, isTerminalStatus } from '../recording/status-transition';
 import { resolveFinalStatus } from '../recording/stop-reason';
 
 /**
@@ -34,6 +34,8 @@ type RecordingWorkerOptions = {
 	/** 同時に実行する録画の上限（max_concurrent_recordings、既定 3） */
 	maxConcurrent?: number;
 	retryPolicy?: RetryPolicyOptions;
+	/** SIGINT を送ってから SIGKILL に切り替えるまでの時間（graceful_stop_timeout、既定 30 秒） */
+	gracefulStopTimeoutMs?: number;
 	now?: () => Date;
 	newId?: () => string;
 };
@@ -53,12 +55,15 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const pollIntervalMs = options.pollIntervalMs ?? 1_000;
 	const maxConcurrent = options.maxConcurrent ?? 3;
 	const retryPolicy = options.retryPolicy ?? DEFAULT_RETRY_POLICY;
+	const gracefulStopTimeoutMs = options.gracefulStopTimeoutMs ?? 30_000;
 	const now = options.now ?? (() => new Date());
 	const newId = options.newId ?? randomUUID;
 
 	const running = new Map<string, Promise<void>>();
 	const processes = new Map<string, RecordingProcess>();
 	const retryTimers = new Map<string, NodeJS.Timeout>();
+	/** 待機時間が過ぎたが、同時実行数の上限で起動を見送った再試行（古い順） */
+	const pendingRetries: string[] = [];
 	let pollTimer: NodeJS.Timeout | undefined;
 	let shuttingDown = false;
 
@@ -122,6 +127,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				.get();
 			if (!job) return undefined;
 			// 配信開始待ちは yt-dlp の待機機能を使うため、待機中も子プロセスとして起動する（§29.4）
+			// yt-dlp への待機オプション（--wait-for-video）と最大待機時間の制御は #37（実機検証後）で追加する
 			const next: RecordingStatus = job.waitForLive ? 'waiting' : 'starting';
 			assertTransition(job.status, next);
 			const changed = tx
@@ -146,6 +152,11 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 	function tick(): void {
 		if (shuttingDown) return;
+		// 再試行を新しいジョブより先に起動する
+		while (running.size < maxConcurrent && pendingRetries.length > 0) {
+			const id = pendingRetries.shift();
+			if (id) restart(id);
+		}
 		while (running.size < maxConcurrent) {
 			let job: RecordingRow | undefined;
 			try {
@@ -166,12 +177,41 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 					{ err: error, recordingId: job.id, errorCode: 'WORKER_ERROR' },
 					'録画処理で例外が発生しました',
 				);
+				failUnexpectedly(job.id);
 			})
 			.finally(() => {
 				running.delete(job.id);
 				tick();
 			});
 		running.set(job.id, promise);
+	}
+
+	/**
+	 * 想定外の例外で処理が中断したジョブを failed に確定させる。
+	 * 中間状態のまま残すと、同じ動画を再登録できなくなるため（§9.11）。
+	 */
+	function failUnexpectedly(id: string): void {
+		try {
+			const current = load(id);
+			if (!current || isTerminalStatus(current.status)) return;
+			if (canTransition(current.status, 'failed')) {
+				transition(id, 'failed', {
+					stopReason: current.stopReason ?? 'process_error',
+					errorCode: 'WORKER_ERROR',
+					errorMessage: '録画処理で内部エラーが発生しました',
+					finishedAt: now(),
+				});
+			}
+			db.update(recordingAttempts)
+				.set({ status: 'failed', finishedAt: now() })
+				.where(and(eq(recordingAttempts.recordingId, id), eq(recordingAttempts.status, 'running')))
+				.run();
+		} catch (error) {
+			logger.error(
+				{ err: error, recordingId: id, errorCode: 'WORKER_ERROR' },
+				'録画ジョブを failed に確定できませんでした',
+			);
+		}
 	}
 
 	async function runAttempt(job: RecordingRow): Promise<void> {
@@ -195,6 +235,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			.run();
 
 		let recordingStarted = job.startedAt !== null;
+		let spawnFailed = false;
 		let exit: RecordingExit;
 		try {
 			const process = engine.start({
@@ -206,22 +247,35 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				workingDirectory: outputDirectory,
 			});
 			processes.set(job.id, process);
-			db.update(recordingAttempts)
-				.set({ processId: process.pid, processGroupId: process.pid, processStartedAt: now() })
-				.where(eq(recordingAttempts.id, attemptId))
-				.run();
-			jobLogger.info({ pid: process.pid, attemptNumber }, '録画プロセスを起動しました');
+			if (process.pid !== null) {
+				// processStartedAt は OS 上の開始時刻で照合する（#25 で置き換える）
+				db.update(recordingAttempts)
+					.set({ processId: process.pid, processGroupId: process.pid, processStartedAt: now() })
+					.where(eq(recordingAttempts.id, attemptId))
+					.run();
+				jobLogger.info({ pid: process.pid, attemptNumber }, '録画プロセスを起動しました');
+			}
 
+			// readline のイベントから同期的に呼ばれるため、例外を外へ投げない（投げるとサーバーが落ちる）
 			process.onRecordingStarted(() => {
 				recordingStarted = true;
-				const current = load(job.id);
-				if (current && canTransition(current.status, 'recording')) {
-					transition(job.id, 'recording', { startedAt: current.startedAt ?? now() });
-					jobLogger.info('録画を開始しました');
+				try {
+					const current = load(job.id);
+					if (current && canTransition(current.status, 'recording')) {
+						transition(job.id, 'recording', { startedAt: current.startedAt ?? now() });
+						jobLogger.info('録画を開始しました');
+					}
+				} catch (error) {
+					jobLogger.error(
+						{ err: error, errorCode: 'STATUS_UPDATE_FAILED' },
+						'録画開始の記録に失敗しました',
+					);
 				}
 			});
 			exit = await process.exited;
 		} catch (error) {
+			// 実行ファイルが無いなど、起動自体に失敗した。再試行しても直らない
+			spawnFailed = true;
 			exit = {
 				exitCode: null,
 				signal: null,
@@ -253,7 +307,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		const latest = load(job.id);
 		if (!latest) return;
 
-		if (!shuttingDown) {
+		if (!shuttingDown && !spawnFailed) {
 			const decision = decideRetry(
 				{
 					retryCount: latest.retryCount,
@@ -292,14 +346,31 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		const timer = setTimeout(() => {
 			retryTimers.delete(job.id);
 			if (shuttingDown) return;
-			const latest = load(job.id);
-			if (latest?.status !== 'retrying') return;
-			// 再試行では待機の有無にかかわらず starting から起動し直す
-			if (!transition(job.id, 'starting')) return;
-			const restarted = load(job.id);
-			if (restarted) launch(restarted);
+			if (running.size >= maxConcurrent) {
+				// 上限に空きができたら tick で起動する（FR-008）
+				pendingRetries.push(job.id);
+				return;
+			}
+			restart(job.id);
 		}, delayMs);
 		retryTimers.set(job.id, timer);
+	}
+
+	/** retrying のジョブを起動し直す。再試行では待機の有無にかかわらず starting から起動する */
+	function restart(id: string): void {
+		try {
+			const latest = load(id);
+			if (latest?.status !== 'retrying') return;
+			if (!transition(id, 'starting')) return;
+			const restarted = load(id);
+			if (restarted) launch(restarted);
+		} catch (error) {
+			logger.error(
+				{ err: error, recordingId: id, errorCode: 'RETRY_FAILED' },
+				'再試行の起動に失敗しました',
+			);
+			failUnexpectedly(id);
+		}
 	}
 
 	function finalize(
@@ -308,25 +379,51 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		result: { hasValidFile: boolean; recordingStarted: boolean; errorMessage: string | null },
 	): void {
 		const reason = job.stopReason ?? stopReason;
+		// 進捗行を出さずにファイルを書き終えた場合も、ファイルがあれば録画したとみなす
+		const recordingStarted = result.recordingStarted || result.hasValidFile;
 		const finalStatus = resolveFinalStatus({
 			reason,
 			hasValidFile: result.hasValidFile,
-			recordingStarted: result.recordingStarted,
+			recordingStarted,
 		});
+		const completed = finalStatus === 'completed';
 		const patch: Partial<RecordingRow> = {
 			stopReason: reason,
 			finishedAt: now(),
-			errorCode: finalStatus === 'completed' ? null : reason.toUpperCase(),
-			errorMessage: finalStatus === 'completed' ? null : result.errorMessage,
+			errorCode: completed ? null : reason.toUpperCase(),
+			errorMessage: completed
+				? null
+				: result.errorMessage ||
+					(result.hasValidFile ? null : '有効な録画ファイルが作成されませんでした'),
 		};
-		// ファイルの検証（FFprobe）は processing で行う。現時点ではファイルの有無だけを確認する（#30 で拡張）
-		if (!canTransition(job.status, finalStatus) && canTransition(job.status, 'processing')) {
-			transition(job.id, 'processing');
+		let current = load(job.id);
+		if (!current) return;
+		// waiting / starting のまま終わった録画は、ファイルがあれば recording を経由させる
+		if (
+			(finalStatus === 'completed' || finalStatus === 'partial') &&
+			!canTransition(current.status, finalStatus) &&
+			!canTransition(current.status, 'processing') &&
+			canTransition(current.status, 'recording')
+		) {
+			transition(job.id, 'recording', { startedAt: current.startedAt ?? now() });
+			current = load(job.id);
 		}
-		const current = load(job.id);
+		// ファイルの検証（FFprobe）は processing で行う。現時点ではファイルの有無だけを確認する（#30 で拡張）
+		if (
+			current &&
+			!canTransition(current.status, finalStatus) &&
+			canTransition(current.status, 'processing')
+		) {
+			transition(job.id, 'processing');
+			current = load(job.id);
+		}
 		if (current && canTransition(current.status, finalStatus)) {
-			transition(job.id, finalStatus, patch);
-		} else if (current) {
+			if (transition(job.id, finalStatus, patch)) {
+				recordEvent(job.id, 'recording.finished', { status: finalStatus, stopReason: reason });
+				return;
+			}
+		}
+		if (current) {
 			logger.error(
 				{
 					recordingId: job.id,
@@ -336,8 +433,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				},
 				'録画の最終状態を記録できませんでした',
 			);
+			failUnexpectedly(job.id);
 		}
-		recordEvent(job.id, 'recording.finished', { status: finalStatus, stopReason: reason });
 	}
 
 	/** 出力ディレクトリのファイルを登録する。部分ファイル（.part）も削除せず記録する（§7.6） */
@@ -347,7 +444,9 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			const filePath = path.join(directory, name);
 			const stat = statSync(filePath);
 			if (!stat.isFile() || stat.size === 0) continue;
-			const fileType = name.endsWith('.part') || name.includes('.part-') ? 'partial' : 'video';
+			const fileType = classifyOutputFile(name);
+			// yt-dlp の中間ファイル（結合前の .fNNN、.ytdl など）は登録しない。削除もしない（§7.6）
+			if (!fileType) continue;
 			db.insert(recordingFiles)
 				.values({
 					id: newId(),
@@ -379,10 +478,46 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		async shutdown() {
 			shuttingDown = true;
 			if (pollTimer) clearInterval(pollTimer);
+			// 再試行の待機中のジョブは起動せず、中断として確定させる（再起動時の復旧で扱う）
+			const waitingRetries = [...retryTimers.keys(), ...pendingRetries];
 			for (const timer of retryTimers.values()) clearTimeout(timer);
 			retryTimers.clear();
-			for (const process of processes.values()) process.signal('SIGINT');
+			pendingRetries.length = 0;
+			for (const id of waitingRetries) {
+				try {
+					const current = load(id);
+					if (current && canTransition(current.status, 'interrupted')) {
+						transition(id, 'interrupted', { stopReason: 'host_shutdown', finishedAt: now() });
+					}
+				} catch (error) {
+					logger.error(
+						{ err: error, recordingId: id, errorCode: 'SHUTDOWN_FAILED' },
+						'再試行待ちのジョブを中断として記録できませんでした',
+					);
+				}
+			}
+			// SIGINT で止まらないプロセスは、猶予時間の後に SIGKILL で止める（FR-007、§29.4）
+			const killTimers = [...processes.values()].map((process) => {
+				process.signal('SIGINT');
+				return setTimeout(() => process.signal('SIGKILL'), gracefulStopTimeoutMs);
+			});
 			await Promise.allSettled([...running.values()]);
+			for (const timer of killTimers) clearTimeout(timer);
 		},
 	};
+}
+
+/** 録画で使うコンテナ形式（§7.7） */
+const RECORDING_EXTENSIONS = new Set(['mp4', 'mkv', 'webm', 'm4a', 'mp3', 'opus']);
+
+/**
+ * 出力ディレクトリのファイルを分類する。録画結果として扱わないファイルは undefined を返す。
+ * 有効性の検証（FFprobe）は #30 で追加する。
+ */
+function classifyOutputFile(name: string): 'video' | 'partial' | undefined {
+	if (name.endsWith('.part') || /\.part-Frag\d+/.test(name)) return 'partial';
+	// 結合前の形式別ファイル（例: video.f137.mp4）や一時ファイル（.temp.mp4）は結果ではない
+	if (/\.f\d+(-\d+)?\.\w+$/.test(name) || /\.temp\.\w+$/.test(name)) return undefined;
+	const extension = path.extname(name).slice(1).toLowerCase();
+	return RECORDING_EXTENSIONS.has(extension) ? 'video' : undefined;
 }

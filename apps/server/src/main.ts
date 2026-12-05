@@ -1,8 +1,9 @@
 import { mkdirSync } from 'node:fs';
+import type { Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { API_BASE_PATH } from '@app/shared';
-import { serve } from '@hono/node-server';
+import { createAdaptorServer } from '@hono/node-server';
 import { createApp } from './app';
 import { resolveServerConfig } from './config/server-config';
 import { openDatabase, runMigrations } from './database/client';
@@ -106,6 +107,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		progressIntervalMs: settings.progress_update_interval * 1_000,
 	});
 	const recordingWorker = worker;
+	let workerStarted = false;
 	const scheduler = createScheduler({
 		db,
 		logger,
@@ -118,7 +120,10 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	const app = createApp({
 		db,
 		logger,
-		onRecordingQueued: () => recordingWorker.tick(),
+		// 起動時の復旧が始まる前に録画を起動しない（受け付けたジョブは復旧後の tick で拾う）
+		onRecordingQueued: () => {
+			if (workerStarted) recordingWorker.tick();
+		},
 		onRecordingStopRequested: (id) => void recordingWorker.requestStop(id),
 		allowedOrigins: config.allowedOrigins,
 		eventBus,
@@ -135,21 +140,44 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		appLogger.warn('Web UI のビルド結果が見つからないため、API だけを提供します（pnpm build）');
 	}
 
+	// ポートを確保できてから録画ワーカーを動かす。二重起動した側が、動いている側の録画を
+	// 「前回の残り」と見なして止めないようにする
+	const server = createAdaptorServer({ fetch: app.fetch }) as Server;
+	try {
+		await new Promise<void>((resolve, reject) => {
+			server.once('error', reject);
+			server.listen(config.port, config.host, () => {
+				server.off('error', reject);
+				resolve();
+			});
+		});
+	} catch (error) {
+		database.close();
+		throw error;
+	}
+	server.on('error', (error) =>
+		appLogger.error(
+			{ err: error, errorCode: 'HTTP_SERVER_ERROR' },
+			'HTTP サーバーでエラーが起きました',
+		),
+	);
+	appLogger.info({ host: config.host, port: config.port }, 'サーバーを起動しました');
+
 	storage.start();
 	recordingWorker.start();
+	workerStarted = true;
 	scheduler.start();
-	const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) =>
-		appLogger.info({ host: config.host, port: info.port }, 'サーバーを起動しました'),
-	);
 
 	let stopping: Promise<void> | undefined;
 	function stop(signal: string): Promise<void> {
 		stopping ??= (async () => {
 			appLogger.info({ signal }, 'サーバーを停止します');
-			await new Promise<void>((resolve) => server.close(() => resolve()));
+			const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+			// SSE など開いたままの接続が残ると close が終わらないため、接続を切る
+			server.closeAllConnections();
 			scheduler.stop();
 			storage.stop();
-			await recordingWorker.shutdown();
+			await Promise.all([closed, recordingWorker.shutdown()]);
 			database.close();
 			appLogger.info('サーバーを停止しました');
 		})();

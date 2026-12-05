@@ -74,6 +74,8 @@ export function spaStaticMiddleware(options: { root: string }): MiddlewareHandle
 				file = resolveWithinRoot(root, relative);
 			} catch (error) {
 				if (error instanceof PathOutsideRootError) return next();
+				// 再ビルドの途中などで配信ディレクトリが無い場合は 404 にする
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT') return next();
 				throw error;
 			}
 		}

@@ -46,20 +46,21 @@ scripts/setup/setup.sh --load   # 登録・起動・ヘルスチェックまで�
 
 スクリプトは要件定義 §22.2 の手順を次のように行います。【利用者の操作】と表示された手順は、利用者が行います。
 
-| §22.2 の手順                            | スクリプトの処理                                                                                                                                                         |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1. macOS・CPU の確認                    | `uname` で macOS（Apple シリコン・Intel）かを確かめる。それ以外では止まる                                                                                                |
-| 2. 依存ツールの確認                     | node・pnpm・git・yt-dlp・ffmpeg・ffprobe・tailscale を探す（環境変数 `YTLR_*_PATH` → `PATH` → `/opt/homebrew/bin`・`/usr/local/bin`）                                    |
-| 3. 依存ツールの導入案内                 | 足りなければ `brew install ...` を表示して止まる。**自動では入れない**。Tailscale が無い場合は案内だけで続ける                                                           |
-| 4. pnpm 依存パッケージ                  | `pnpm install --frozen-lockfile`                                                                                                                                         |
-| 5. フロントエンドのビルド               | `pnpm run build`                                                                                                                                                         |
-| 6. バックエンドのビルド                 | バックエンドは tsx で TypeScript を直接実行するため成果物は作らず、`pnpm --filter server typecheck` で型を検査する                                                       |
-| 7. ディレクトリ作成                     | アプリケーションデータ・ログ・録画データのディレクトリを 0700 で作る                                                                                                     |
-| 8〜10. SQLite・マイグレーション・管理者 | DB が無ければ `pnpm --filter server admin:set-password` を実行する（DB の作成とマイグレーションを含む）。DB があれば、パスワードを設定し直すかを確かめる（既定はしない） |
-| 11. LaunchAgent 登録                    | `scripts/install/install-launchagent.sh` で plist を生成する。`--load` のときだけ `launchctl bootstrap` で登録する                                                       |
-| 12〜13. 起動・ヘルスチェック            | `--load` のときは、LaunchAgent が起動したサーバーの `/api/v1/health` を 30 秒まで待つ。付けないときは、登録と確認のコマンドを表示する                                    |
-| 14. Tailscale Serve の案内              | `tailscale serve --bg <ポート>` などのコマンドを表示する。**自動では実行しない**（§22.3）                                                                                |
-| 15. アクセス URL                        | `tailscale status --json` の自分の名前（DNSName）だけを読み、`https://<名前>` を表示する                                                                                 |
+| §22.2 の手順                            | スクリプトの処理                                                                                                                                                                                          |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. macOS・CPU の確認                    | `uname` で macOS（Apple シリコン・Intel）かを確かめる。それ以外では止まる                                                                                                                                 |
+| 2. 依存ツールの確認                     | node・pnpm・git・yt-dlp・ffmpeg・ffprobe・tailscale を探す（環境変数 `YTLR_*_PATH` → `PATH` → `/opt/homebrew/bin`・`/usr/local/bin`）                                                                     |
+| 3. 依存ツールの導入案内                 | 足りなければ `brew install ...` を表示して止まる。**自動では入れない**。Tailscale が無い場合は案内だけで続ける                                                                                            |
+| （稼働状態の確認）                      | サーバーが動いていれば（ヘルスチェックに応答する、または `runtime/server-<PID>.json` の PID のプロセスが生きている）、何も変更せずに止まる。録画中に依存パッケージやビルド結果を入れ替えないため（§22.4） |
+| 4. pnpm 依存パッケージ                  | `pnpm install --frozen-lockfile`                                                                                                                                                                          |
+| 5. フロントエンドのビルド               | `pnpm run build`                                                                                                                                                                                          |
+| 6. バックエンドのビルド                 | バックエンドは tsx で TypeScript を直接実行するため成果物は作らず、`pnpm --filter server typecheck` で型を検査する                                                                                        |
+| 7. ディレクトリ作成                     | アプリケーションデータ・ログ・録画データのディレクトリを 0700 で作る                                                                                                                                      |
+| 8〜10. SQLite・マイグレーション・管理者 | DB が無ければ `pnpm --filter server admin:set-password` を実行する（DB の作成とマイグレーションを含む）。DB があれば、パスワードを設定し直すかを確かめる（既定はしない）                                  |
+| 11. LaunchAgent 登録                    | `scripts/install/install-launchagent.sh` で plist を生成する。`--load` のときだけ `launchctl bootstrap` で登録する                                                                                        |
+| 12〜13. 起動・ヘルスチェック            | `--load` のときは、LaunchAgent が起動したサーバーの `/api/v1/health` を 30 秒まで待つ。付けないときは、登録と確認のコマンドを表示する                                                                     |
+| 14. Tailscale Serve の案内              | `tailscale serve --bg <ポート>` などのコマンドを表示する。**自動では実行しない**（§22.3）                                                                                                                 |
+| 15. アクセス URL                        | `tailscale status --json` の自分の名前（DNSName）だけを読み、`https://<名前>` を表示する                                                                                                                  |
 
 - 管理者パスワードは、管理者設定のコマンドが端末から直接読みます（入力は表示しません）。セットアップスクリプトは値を受け取らず、ログにも出しません。
 - 公開オリジン `YTLR_PUBLIC_ORIGIN` を指定しなかった場合は、Tailscale の名前から `https://<名前>` を決めて plist に書きます。Tailscale にログインしていないと決められないため、ログインしてからもう一度実行するか、`YTLR_PUBLIC_ORIGIN=https://... scripts/setup/setup.sh` のように指定します。
@@ -212,7 +213,9 @@ scripts/uninstall/uninstall.sh --delete-data   # 設定・DB・ログを確認�
 1. 録画中・ファイル処理中でないことを確かめるよう表示し、続けるかを確かめる（`--yes` で省く）
 2. LaunchAgent を停止し（`launchctl bootout`。登録されている場合だけ）、plist を削除する
 3. Tailscale Serve の設定を解除するコマンドを表示する。他の用途の設定や Tailscale 本体を消さないよう、**自動では解除しない**（§22.6）。このアプリだけで Serve を使っている場合は `tailscale serve reset` でも解除できます
-4. 設定・DB（バックアップを含む）・ログを削除するかを確かめる。**既定は残す**。削除を選んでも、サーバーがまだ応答する場合は削除しない
+4. 設定・DB（バックアップを含む）・ログを削除するかを確かめる。**既定は残す**。削除を選んでも、次の場合は削除しない
+   - サーバーがまだ動いている（LaunchAgent を停止した場合は、止まるまで 70 秒まで待つ）
+   - 削除する場所が、ルート・ホーム・リポジトリ・録画データの保存先そのものか、それらを含む（「.」「..」・シンボリックリンクを解決してから判定する）
 5. 録画動画（`~/Movies/YouTubeLiveRecorder/`）は削除しない
 6. Keychain の Discord Webhook URL（サービス名 `com.local.youtube-live-recorder`）を削除するコマンドを表示する
 7. アプリケーション（リポジトリのディレクトリ）は削除しない。不要なら利用者が削除する

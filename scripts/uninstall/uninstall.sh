@@ -49,8 +49,10 @@ if [ "$ASSUME_YES" != "1" ] && ! ytlr_confirm '続けますか'; then
 fi
 
 ytlr_step '1. LaunchAgent の停止と削除'
+BOOTED_OUT=0
 if "$YTLR_LAUNCHCTL_PATH" print "$YTLR_GUI_DOMAIN/$YTLR_LABEL" >/dev/null 2>&1; then
 	"$YTLR_LAUNCHCTL_PATH" bootout "$YTLR_GUI_DOMAIN/$YTLR_LABEL"
+	BOOTED_OUT=1
 	ytlr_info "LaunchAgent を停止しました（$YTLR_GUI_DOMAIN/${YTLR_LABEL}）"
 else
 	ytlr_info 'LaunchAgent は登録されていません。'
@@ -61,11 +63,19 @@ if [ -f "$YTLR_PLIST_PATH" ]; then
 else
 	ytlr_info "plist はありません: $YTLR_PLIST_PATH"
 fi
+# 停止の合図の後、録画の正常終了を待ってから止まる（plist の ExitTimeOut は 60 秒）。止まるまで待つ
 SERVER_RUNNING=0
-if /usr/bin/curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then
-	SERVER_RUNNING=1
-	ytlr_warn "サーバーがまだ動いています（ポート ${PORT}）。端末で pnpm start を動かしている場合は Ctrl-C で止めてください"
-fi
+WAIT_SECONDS=0
+if [ "$BOOTED_OUT" = "1" ]; then WAIT_SECONDS=70; fi
+while ytlr_server_running "$PORT"; do
+	if [ "$WAIT_SECONDS" -le 0 ]; then
+		SERVER_RUNNING=1
+		ytlr_warn "サーバーがまだ動いています（ポート ${PORT}）。端末で pnpm start を動かしている場合は Ctrl-C で止めてください"
+		break
+	fi
+	sleep 1
+	WAIT_SECONDS=$((WAIT_SECONDS - 1))
+done
 
 ytlr_step '2. Tailscale Serve の設定の解除'
 ytlr_info '【利用者の操作】Tailscale Serve は自動では解除しません。他の用途の設定まで消さないよう、確かめてから解除してください:'
@@ -82,14 +92,21 @@ if [ "$DELETE_DATA" != "1" ] && [ "$ASSUME_YES" != "1" ]; then
 	fi
 fi
 
-# 削除してよい場所かを確かめる（空・ルート・ホームそのものは消さない）
+# 削除してよい場所かを確かめる。正規のパス（「.」「..」・シンボリックリンクを解決したもの）で判定し、
+# ルート、ホーム・リポジトリ・録画データの保存先そのもの、またはそれらを含む場所は削除しない
+HOME_CANONICAL="$(ytlr_canonical_dir "$HOME")"
+RECORDINGS_CANONICAL="$(ytlr_canonical_dir "$YTLR_RECORDINGS_PATH")"
 safe_to_delete() {
-	local target="$1"
+	local target="$1" protected
 	case "$target" in
-	'' | / | "$HOME" | "$HOME/") return 1 ;;
-	/*) return 0 ;;
+	'' | /) return 1 ;;
+	/*) ;;
 	*) return 1 ;;
 	esac
+	for protected in "$HOME_CANONICAL" "$YTLR_REPO_DIR" "$RECORDINGS_CANONICAL"; do
+		if [ -n "$protected" ] && ytlr_path_within "$protected" "$target"; then return 1; fi
+	done
+	return 0
 }
 
 if [ "$DELETE_DATA" = "1" ] && [ "$SERVER_RUNNING" = "1" ]; then
@@ -98,11 +115,14 @@ elif [ "$DELETE_DATA" = "1" ]; then
 	for target in "$YTLR_DATA_PATH" "$YTLR_LOG_PATH"; do
 		if [ ! -e "$target" ]; then
 			ytlr_info "  ありません: $target"
-		elif safe_to_delete "$target"; then
-			rm -rf -- "$target"
+			continue
+		fi
+		canonical="$(ytlr_canonical_dir "$target")"
+		if [ -n "$canonical" ] && safe_to_delete "$canonical"; then
+			rm -rf -- "$canonical"
 			ytlr_info "  削除しました: $target"
 		else
-			ytlr_warn "削除しない場所です: $target"
+			ytlr_warn "ホーム・リポジトリ・録画データの保存先を含むか、ディレクトリでないため削除しません: $target"
 		fi
 	done
 else

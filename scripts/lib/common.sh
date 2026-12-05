@@ -168,6 +168,43 @@ ytlr_render_template() {
 	done
 }
 
+# 実在するディレクトリの正規の絶対パス（シンボリックリンク・「.」・「..」を解決したもの）。
+# ディレクトリでなければ空
+ytlr_canonical_dir() {
+	(cd -P -- "$1" 2>/dev/null && pwd -P) || true
+}
+
+# $1 が $2 と同じ場所か、$2 の下にあるか（どちらも正規のパスを渡す）
+ytlr_path_within() {
+	local child="$1" parent="$2"
+	if [ "$parent" = "/" ]; then return 0; fi
+	case "$child/" in
+	"$parent"/*) return 0 ;;
+	esac
+	return 1
+}
+
+# サーバーが動いているか。ヘルスチェックに応答するか、サーバーが起動時に書く
+# runtime/server-<PID>.json の PID のプロセスが生きていれば、動いているとみなす。
+# PID が再利用されている場合も「動いている」に倒す（録画中の変更を防ぐ側）
+#   $1: ポート
+ytlr_server_running() {
+	local port="$1" file pid
+	if /usr/bin/curl -fsS --max-time 2 "http://127.0.0.1:$port/api/v1/health" >/dev/null 2>&1; then
+		return 0
+	fi
+	for file in "$YTLR_DATA_PATH"/runtime/server-*.json; do
+		[ -f "$file" ] || continue
+		pid="${file##*/server-}"
+		pid="${pid%.json}"
+		case "$pid" in
+		'' | *[!0-9]*) continue ;;
+		esac
+		if kill -0 "$pid" 2>/dev/null; then return 0; fi
+	done
+	return 1
+}
+
 # y/N の確認。既定は「いいえ」。入力が無い（EOF）ときも「いいえ」
 ytlr_confirm() {
 	local answer=''

@@ -104,6 +104,18 @@ else
 	ytlr_info '依存ツールはそろっています。'
 fi
 
+ytlr_step 'サーバーの稼働状態の確認'
+# 録画中に依存パッケージやビルド結果を入れ替えないよう、サーバーが動いていれば止める（§22.4）
+if ytlr_server_running "$PORT"; then
+	ytlr_error 'サーバーが動いているため、中止しました。何も変更していません'
+	ytlr_info '録画・ファイル処理が無いことを確かめ、サーバーを止めてから、もう一度実行してください:'
+	ytlr_info "  launchctl bootout $YTLR_GUI_DOMAIN/$YTLR_LABEL   # LaunchAgent で動かしている場合"
+	ytlr_info '  （端末で pnpm start を動かしている場合は Ctrl-C で止めます）'
+	ytlr_info "止めても続く場合は、$YTLR_DATA_PATH/runtime/server-<PID>.json の PID のプロセスを確かめてください。"
+	exit 1
+fi
+ytlr_info 'サーバーは動いていません。'
+
 cd "$YTLR_REPO_DIR"
 
 ytlr_step '4. pnpm 依存パッケージのインストール'

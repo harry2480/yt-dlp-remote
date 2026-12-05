@@ -295,6 +295,18 @@ describe('scripts/setup/setup.sh（初期セットアップ）', () => {
 		expect(calls().some((line) => line.startsWith('pnpm'))).toBe(false);
 	});
 
+	it('サーバーが動いていれば、依存パッケージやビルド結果を入れ替える前に止まる', () => {
+		// サーバーが起動時に書く印。PID はこのテストのプロセス（生きている）
+		mkdirSync(path.join(dataDir(), 'runtime'), { recursive: true });
+		writeFileSync(path.join(dataDir(), 'runtime', `server-${process.pid}.json`), '{}');
+		const result = run('scripts/setup/setup.sh');
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain('サーバーが動いているため、中止しました');
+		expect(result.stdout).toContain(`launchctl bootout gui/${UID}/${LABEL}`);
+		expect(calls().some((line) => line.startsWith('pnpm'))).toBe(false);
+		expect(existsSync(plistFile())).toBe(false);
+	});
+
 	it('DB があれば、管理者パスワードの設定し直しを確かめる（既定はしない）', () => {
 		mkdirSync(path.join(dataDir(), 'database'), { recursive: true });
 		writeFileSync(path.join(dataDir(), 'database', 'app.sqlite'), '');
@@ -353,6 +365,43 @@ describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 		const result = run('scripts/uninstall/uninstall.sh', ['--yes']);
 		expect(result.status).toBe(0);
 		expect(existsSync(plistFile())).toBe(false);
+		expect(existsSync(path.join(dataDir(), 'database', 'app.sqlite'))).toBe(true);
+	});
+
+	it('録画データの保存先を含む場所は、削除を選んでも削除しない', () => {
+		env.YTLR_RECORDINGS_DIR = path.join(dataDir(), 'videos');
+		mkdirSync(path.join(dataDir(), 'videos'));
+		writeFileSync(path.join(dataDir(), 'videos', 'video.mp4'), 'video');
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(0);
+		expect(result.stderr).toContain('削除しません');
+		expect(existsSync(path.join(dataDir(), 'videos', 'video.mp4'))).toBe(true);
+		expect(existsSync(path.join(dataDir(), 'database', 'app.sqlite'))).toBe(true);
+		// 重ならないログは削除する
+		expect(existsSync(logDir())).toBe(false);
+	});
+
+	it.each([
+		['ホームそのもの（末尾が /.）', () => `${env.HOME}/.`],
+		['ホームを含む場所（..）', () => `${env.HOME}/..`],
+		['リポジトリ', () => REPO_DIR],
+	])('%s は削除しない', (_label, dataPath) => {
+		writeFileSync(path.join(env.HOME as string, 'keep.txt'), 'keep');
+		env.YTLR_DATA_DIR = dataPath();
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(0);
+		expect(result.stderr).toContain('削除しません');
+		expect(existsSync(path.join(env.HOME as string, 'keep.txt'))).toBe(true);
+		expect(existsSync(path.join(REPO_DIR, 'package.json'))).toBe(true);
+	});
+
+	it('サーバーが動いていれば、設定・DB・ログを削除しない', () => {
+		env.FAKE_LAUNCHCTL_PRINT_STATUS = '113';
+		mkdirSync(path.join(dataDir(), 'runtime'), { recursive: true });
+		writeFileSync(path.join(dataDir(), 'runtime', `server-${process.pid}.json`), '{}');
+		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
+		expect(result.status).toBe(0);
+		expect(result.stderr).toContain('サーバーが動いているため');
 		expect(existsSync(path.join(dataDir(), 'database', 'app.sqlite'))).toBe(true);
 	});
 

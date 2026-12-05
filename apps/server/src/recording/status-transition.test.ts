@@ -19,10 +19,14 @@ const EXPECTED: ReadonlySet<string> = new Set([
 	'waiting>retrying',
 	'waiting>stopping',
 	'waiting>cancelled',
+	// 最大待機時間を過ぎても配信が始まらない（FR-003、§10.3）
+	'waiting>missed',
 	'waiting>failed',
 	'waiting>interrupted',
 	'starting>recording',
 	'starting>retrying',
+	// 配信開始前の再試行で起動し直した待機が、最大待機時間を過ぎた（FR-003）
+	'starting>missed',
 	'starting>stopping',
 	'starting>failed',
 	'starting>interrupted',

@@ -19,7 +19,7 @@ import { type AppLogger, categoryLogger } from '../logging/logger';
 import { maskString } from '../logging/mask';
 import { resolveStopDeadline, type StopDeadline } from '../recording/end-condition';
 import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
-import { classifyExit, summarizeStderr } from '../recording/exit-classifier';
+import { classifyExit, isAccessRestricted, summarizeStderr } from '../recording/exit-classifier';
 import type { MediaPostProcessor } from '../recording/media-post-process';
 import {
 	createPsProcessInspector,
@@ -61,8 +61,15 @@ type RecordingWorkerOptions = {
 	storageRoot: string;
 	/** DB を確認する間隔（scheduler_interval、既定 1 秒） */
 	pollIntervalMs?: number;
-	/** 同時に実行する録画の上限（max_concurrent_recordings、既定 3） */
+	/** 同時に実行する録画の上限（max_concurrent_recordings、既定 3）。配信開始を待っている間は数えない */
 	maxConcurrent?: number;
+	/** 配信開始を待つ yt-dlp の同時実行数の上限（max_concurrent_waiting_jobs、既定 5。FR-003） */
+	maxConcurrentWaiting?: number;
+	/**
+	 * 配信開始を待つ最大時間（max_live_wait、既定 2 時間）。録画ごとの max_wait_seconds があればそちらを使う。
+	 * waiting に入った時点から数え、過ぎても配信が始まらなければ missed にする（FR-003）
+	 */
+	maxLiveWaitMs?: number;
 	/**
 	 * 待機キューで待てる時間（missed_schedule_grace、既定 30 分）。
 	 * 予約由来は予約の開始日時から、即時録画は登録日時から数え、超えたら missed にする（FR-008、§6.4）
@@ -131,6 +138,17 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const logger = categoryLogger(options.logger, 'recording');
 	const pollIntervalMs = options.pollIntervalMs ?? 1_000;
 	const maxConcurrent = options.maxConcurrent ?? 3;
+	const maxConcurrentWaiting = options.maxConcurrentWaiting ?? 5;
+	const maxLiveWaitMs = options.maxLiveWaitMs ?? 2 * 60 * 60_000;
+	/** 配信開始を待っている（yt-dlp が待機中で、まだ録画を始めていない）ジョブ。録画の枠ではなく待機の枠で数える */
+	const waitingJobs = new Set<string>();
+	/** 最大待機時間を過ぎたため止めたジョブ。終了後に missed にする */
+	const liveWaitExpired = new Set<string>();
+	/**
+	 * 配信開始を待つ期限（ミリ秒の時刻）。最初に waiting に入った時点から数え、
+	 * 配信開始前に再試行で起動し直しても引き継ぐ（FR-003）
+	 */
+	const liveWaitDeadlines = new Map<string, number>();
 	const missedGraceMs = options.missedGraceMs ?? 30 * 60_000;
 	const maxRecordingDurationMs = options.maxRecordingDurationMs ?? 24 * 60 * 60_000;
 	const retryPolicy = options.retryPolicy ?? DEFAULT_RETRY_POLICY;
@@ -242,6 +260,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				requestedAt: recordings.requestedAt,
 				endType: recordings.endType,
 				endAt: recordings.endAt,
+				waitForLive: recordings.waitForLive,
 			})
 			.from(recordings)
 			.leftJoin(schedules, eq(recordings.scheduleId, schedules.id))
@@ -314,7 +333,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 	/** 起動済みの録画と再試行を待っているジョブの数。再試行を待つジョブの枠を新しいジョブに渡さない */
 	function occupiedSlots(): number {
-		return running.size + retryTimers.size + pendingRetries.length;
+		return recordingCount() + retryTimers.size + pendingRetries.length;
+	}
+
+	/** 録画の枠を使っている起動済みのジョブの数（配信開始を待っているジョブは除く） */
+	function recordingCount(): number {
+		return running.size - waitingJobs.size;
 	}
 
 	/**
@@ -557,15 +581,20 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		if (capacity?.belowMinimum) stopAllForDiskFull();
 		const canStart = canStartRecording(capacity);
 		// 再試行を新しいジョブより先に起動する
-		while (canStart && running.size < maxConcurrent && pendingRetries.length > 0) {
+		while (canStart && recordingCount() < maxConcurrent && pendingRetries.length > 0) {
 			const id = pendingRetries.shift();
 			if (id) restart(id);
 		}
 		let plan: ReturnType<typeof planQueue>;
+		let waitForLiveById: Map<string, boolean>;
 		try {
-			plan = planQueue(loadQueued(), {
+			const queued = loadQueued();
+			waitForLiveById = new Map(queued.map((job) => [job.id, job.waitForLive]));
+			plan = planQueue(queued, {
 				now: now(),
 				availableSlots: maxConcurrent - occupiedSlots(),
+				// 待機の枠を超えた配信開始待ちのジョブは queued のまま待つ（FR-003）
+				availableWaitingSlots: maxConcurrentWaiting - waitingJobs.size,
 				missedGraceMs,
 			});
 		} catch (error) {
@@ -587,7 +616,10 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		if (!canStart) return;
 		let skipped = false;
 		for (const id of plan.launch) {
-			if (occupiedSlots() >= maxConcurrent) return;
+			const full = waitForLiveById.get(id)
+				? waitingJobs.size >= maxConcurrentWaiting
+				: occupiedSlots() >= maxConcurrent;
+			if (full) continue;
 			let job: RecordingRow | undefined;
 			try {
 				job = claim(id);
@@ -604,6 +636,18 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	}
 
 	function launch(job: RecordingRow): void {
+		// 配信開始を待つジョブは、録画を始めるまで待機の枠で数える（同期的に数え、続く起動の判定に反映する）
+		// 配信開始前の再試行（starting で起動し直す）も、録画を始めるまでは待機として扱う
+		const stillWaiting =
+			job.status === 'waiting' ||
+			(job.waitForLive && job.startedAt === null && liveWaitDeadlines.has(job.id));
+		if (stillWaiting) {
+			waitingJobs.add(job.id);
+			if (!liveWaitDeadlines.has(job.id)) {
+				const limitMs = job.maxWaitSeconds !== null ? job.maxWaitSeconds * 1_000 : maxLiveWaitMs;
+				liveWaitDeadlines.set(job.id, now().getTime() + limitMs);
+			}
+		}
 		const promise = runAttempt(job)
 			.catch((error) => {
 				logger.error(
@@ -614,6 +658,10 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			})
 			.finally(() => {
 				running.delete(job.id);
+				waitingJobs.delete(job.id);
+				liveWaitExpired.delete(job.id);
+				// 再試行を待つ間は期限を残し、それ以外（確定・録画開始後）は消す
+				if (load(job.id)?.status !== 'retrying') liveWaitDeadlines.delete(job.id);
 				tick();
 			});
 		running.set(job.id, promise);
@@ -787,16 +835,30 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		let recordingStarted = job.startedAt !== null;
 		let spawnFailed = false;
 		let exit: RecordingExit;
+		let liveWaitTimer: NodeJS.Timeout | undefined;
 		try {
 			const process = engine.start({
 				recordingId: job.id,
 				videoId: job.videoId,
 				quality: job.requestedQuality,
 				liveFromStart: job.liveFromStart,
+				// 配信開始待ちは yt-dlp の待機機能を使い、アプリ側でポーリングしない（FR-003、§29.4）
+				waitForLive: job.waitForLive,
 				outputTemplate: path.join(outputDirectory, '%(id)s.%(ext)s'),
 				workingDirectory: outputDirectory,
 			});
 			processes.set(job.id, process);
+			if (waitingJobs.has(job.id)) {
+				const limitMs = Math.max(0, (liveWaitDeadlines.get(job.id) ?? 0) - now().getTime());
+				liveWaitTimer = setTimeout(() => {
+					if (recordingStarted || !waitingJobs.has(job.id)) return;
+					// 最大待機時間までに配信が始まらなかった。待機をやめ、終了後に missed にする（FR-003）
+					liveWaitExpired.add(job.id);
+					jobLogger.warn({ limitMs }, '最大待機時間を過ぎたため、配信開始の待機をやめます');
+					// 利用者の停止と同じ手順（プロセスの照合、SIGINT、猶予後の SIGKILL）で止める（§7.2）
+					void signalStop(job.id);
+				}, limitMs);
+			}
 			// 出力行には保存先のパスや URL が含まれるため、進捗行だけを通し、念のためマスクもする
 			process.onProgress((line) => {
 				try {
@@ -810,6 +872,11 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			// readline のイベントから同期的に呼ばれるため、例外を外へ投げない（投げるとサーバーが落ちる）
 			process.onRecordingStarted(() => {
 				recordingStarted = true;
+				// 録画を始めたら待機の枠を空け、録画の枠で数える
+				// 待機中の配信が始まった場合は、録画の上限を超えても録画を続ける（配信の取り逃しを避ける。FR-003）
+				waitingJobs.delete(job.id);
+				liveWaitDeadlines.delete(job.id);
+				clearTimeout(liveWaitTimer);
 				try {
 					const current = load(job.id);
 					if (current && canTransition(current.status, 'recording')) {
@@ -838,7 +905,9 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 					.run();
 				jobLogger.info({ pid: process.pid, attemptNumber }, '録画プロセスを起動しました');
 				// 起動準備中に停止要求や終了処理が始まっていれば、ここで止める
-				if (shuttingDown || load(job.id)?.status === 'stopping') void signalStop(job.id);
+				if (shuttingDown || load(job.id)?.status === 'stopping' || liveWaitExpired.has(job.id)) {
+					void signalStop(job.id);
+				}
 			}
 			exit = await process.exited;
 		} catch (error) {
@@ -850,6 +919,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				stderrTail: error instanceof Error ? error.message : String(error),
 			};
 		} finally {
+			clearTimeout(liveWaitTimer);
+			waitingJobs.delete(job.id);
 			progress.clear(job.id);
 			processes.delete(job.id);
 			processStartTimes.delete(job.id);
@@ -883,7 +954,37 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		if (!latest) return;
 		const exitReason = effectiveExitReason(latest, stopReason);
 
-		if (!shuttingDown && !spawnFailed) {
+		// 最大待機時間で止めたジョブは、止める間際に録画が始まっていても再試行しない
+		const stoppedForLiveWait = liveWaitExpired.delete(job.id);
+		// 最大待機時間を過ぎて止めたジョブは、録画を始めていなければ missed にする（FR-003）
+		if (
+			stoppedForLiveWait &&
+			!recordingStarted &&
+			!files.some((file) => file.fileType === 'video') &&
+			canTransition(latest.status, 'missed')
+		) {
+			const limitSeconds = latest.maxWaitSeconds ?? Math.round(maxLiveWaitMs / 1_000);
+			if (
+				transition(job.id, 'missed', {
+					errorCode: 'LIVE_WAIT_EXPIRED',
+					errorMessage: `最大待機時間（${Math.round(limitSeconds / 60)} 分）までに配信が始まらなかったため、録画しませんでした`,
+					finishedAt: now(),
+				})
+			) {
+				placeFiles(job.id, { completed: false });
+				recordEvent(job.id, 'recording.finished', {
+					status: 'missed',
+					reason: 'live_wait_expired',
+				});
+				return;
+			}
+		}
+
+		// 認証要求・アクセス制限・削除・非公開は、回避せず再試行もしない（§7.5、FR-003）
+		const accessRestricted = isAccessRestricted(exit.stderrTail);
+		if (accessRestricted) jobLogger.warn('認証要求またはアクセス制限のため、再試行しません');
+
+		if (!shuttingDown && !spawnFailed && !accessRestricted && !stoppedForLiveWait) {
 			const decision = decideRetry(
 				{
 					retryCount: latest.retryCount,
@@ -925,7 +1026,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		const timer = setTimeout(() => {
 			retryTimers.delete(job.id);
 			if (shuttingDown) return;
-			if (running.size >= maxConcurrent) {
+			if (recordingCount() >= maxConcurrent) {
 				// 上限に空きができたら tick で起動する（FR-008）
 				pendingRetries.push(job.id);
 				return;

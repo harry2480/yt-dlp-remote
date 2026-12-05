@@ -7,6 +7,8 @@ import type { EndConditionType } from '../database/schema';
  * - 待機期限を過ぎたジョブは起動せず missed にする。待機期限は待機キューに入った時刻（requested_at）から数える。
  *   予約由来のジョブは、スケジューラーが遅延実行の許容時間（§6.4）を判定してから登録する。
  *   失敗した録画を再実行する場合（§11.3）は、待機キューに戻す時に requested_at を更新すること
+ * - 配信開始を待つジョブ（wait_for_live）は、録画の枠ではなく待機の枠（max_concurrent_waiting_jobs）で数える。
+ *   待機の枠が空いていなければ queued のまま待つ（FR-003）
  * 実行中の録画には関与しない（自動的に中断しない）。
  */
 
@@ -20,6 +22,8 @@ export type QueuedJob = {
 	requestedAt: Date;
 	endType: EndConditionType;
 	endAt: Date | null;
+	/** 配信開始を待つ（yt-dlp の待機機能で待つため、待機の枠で数える） */
+	waitForLive: boolean;
 };
 
 type QueueExpiry = {
@@ -45,7 +49,8 @@ function expiryOf(job: QueuedJob, now: Date, missedGraceMs: number): QueueExpiry
 	if (job.endType === 'end_at' && job.endAt && job.endAt.getTime() <= now.getTime()) {
 		return { id: job.id, reason: 'end_passed' };
 	}
-	if (now.getTime() - job.requestedAt.getTime() > missedGraceMs) {
+	// 配信開始待ちのジョブは、待機の枠が空くまで queued で待つ（FR-003）。待機キューの期限では missed にしない
+	if (!job.waitForLive && now.getTime() - job.requestedAt.getTime() > missedGraceMs) {
 		return { id: job.id, reason: 'wait_expired' };
 	}
 	return null;
@@ -63,7 +68,14 @@ function compareJobs(a: QueuedJob, b: QueuedJob): number {
 
 export function planQueue(
 	jobs: readonly QueuedJob[],
-	options: { now: Date; availableSlots: number; missedGraceMs: number },
+	options: {
+		now: Date;
+		/** 録画の空き枠 */
+		availableSlots: number;
+		/** 配信開始待ちの空き枠。省略すると録画の空き枠を使う */
+		availableWaitingSlots?: number;
+		missedGraceMs: number;
+	},
 ): QueuePlan {
 	const expired: QueueExpiry[] = [];
 	const candidates: QueuedJob[] = [];
@@ -72,10 +84,20 @@ export function planQueue(
 		if (expiry) expired.push(expiry);
 		else candidates.push(job);
 	}
-	const slots = Math.max(0, Math.floor(options.availableSlots));
-	const launch = candidates
-		.sort(compareJobs)
-		.slice(0, slots)
-		.map((job) => job.id);
+	const slots = { record: Math.max(0, Math.floor(options.availableSlots)), wait: 0 };
+	slots.wait =
+		options.availableWaitingSlots === undefined
+			? slots.record
+			: Math.max(0, Math.floor(options.availableWaitingSlots));
+	const separate = options.availableWaitingSlots !== undefined;
+	const launch: string[] = [];
+	for (const job of candidates.sort(compareJobs)) {
+		const kind = separate && job.waitForLive ? 'wait' : 'record';
+		if (slots[kind] <= 0) continue;
+		slots[kind] -= 1;
+		// 枠を分けない場合は、どちらの種類も同じ枠を使う
+		if (!separate) slots.wait = slots.record;
+		launch.push(job.id);
+	}
 	return { expired, launch };
 }

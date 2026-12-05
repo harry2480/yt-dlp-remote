@@ -113,7 +113,7 @@ describe('診断（doctor）', () => {
 			exists: (file) =>
 				file === storageRoot || file === '/usr/local/bin/tailscale' || file === plist,
 			readPowerSource: async () => ({ onBattery: false, batteryPercent: null }),
-			runningServerPids: async () => [4321],
+			runningServers: async () => ({ pids: [4321], uncertain: false }),
 			uid: 501,
 			home,
 			...overrides,
@@ -189,11 +189,25 @@ describe('診断（doctor）', () => {
 		});
 		expect(results.find((result) => result.label === 'スリープ防止')?.status).toBe('skip');
 		expect(results).toHaveLength(12);
+		// DB を読めなくても、既定の最低空き容量（10 GB）で空き容量を判定する
+		const low = await runDoctor(
+			makeDeps({
+				openDatabase: () => null,
+				volumeStats: () => ({ totalBytes: 500 * 1024 ** 3, freeBytes: 1024 ** 3 }),
+			}),
+		);
+		expect(low.find((result) => result.label === 'ディスク空き容量')?.status).toBe('fail');
 	});
 
 	it('サーバーが止まっていればスリープ防止は省略し、防ぐべきなのに防いでいなければ注意にする', async () => {
-		const stopped = await runDoctor(makeDeps({ runningServerPids: async () => [] }));
+		const stopped = await runDoctor(
+			makeDeps({ runningServers: async () => ({ pids: [], uncertain: false }) }),
+		);
 		expect(stopped.find((result) => result.label === 'スリープ防止')?.status).toBe('skip');
+		const unknown = await runDoctor(
+			makeDeps({ runningServers: async () => ({ pids: [], uncertain: true }) }),
+		);
+		expect(unknown.find((result) => result.label === 'スリープ防止')?.status).toBe('warn');
 
 		const base = makeDeps();
 		const missing = await runDoctor({
@@ -216,7 +230,10 @@ describe('診断（doctor）', () => {
 				},
 			}),
 		);
-		expect(results.find((result) => result.label === 'ディスク空き容量')?.status).toBe('fail');
+		expect(results.find((result) => result.label === 'ディスク空き容量')).toMatchObject({
+			status: 'fail',
+			hint: expect.any(String),
+		});
 		expect(results.find((result) => result.label === 'Web サーバー')?.status).toBe('ok');
 	});
 });

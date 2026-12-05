@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Settings } from '@app/shared';
+import { DEFAULT_SETTINGS, type Settings } from '@app/shared';
 import type { resolveServerConfig } from '../config/server-config';
 import { type DatabaseHandle, hasPendingMigrations } from '../database/client';
 import { maskString } from '../logging/mask';
@@ -72,8 +72,8 @@ export type DoctorDeps = {
 	writable: (directory: string) => boolean;
 	exists: (file: string) => boolean;
 	readPowerSource: () => Promise<PowerSource>;
-	/** 開始時刻まで照合した、動いているサーバーの PID */
-	runningServerPids: () => Promise<number[]>;
+	/** 開始時刻まで照合した、動いているサーバーの PID と、調べられなかった印があるか */
+	runningServers: () => Promise<{ pids: number[]; uncertain: boolean }>;
 	uid: number;
 	home: string;
 };
@@ -85,7 +85,14 @@ function formatGb(bytes: number): string {
 export function checkNode(version: string): CheckResult {
 	const major = Number(/^v?(\d+)\./.exec(version)?.[1]);
 	const label = 'Node.js';
-	if (!Number.isInteger(major)) return { label, status: 'fail', detail: '版を読めません' };
+	if (!Number.isInteger(major)) {
+		return {
+			label,
+			status: 'fail',
+			detail: '版を読めません',
+			hint: 'node -v で版を確かめ、LTS 版（22 以降）を入れ直してください',
+		};
+	}
 	if (major < 22) {
 		return {
 			label,
@@ -256,10 +263,10 @@ function existingAncestor(deps: DoctorDeps, directory: string): string {
 
 function checkDisk(deps: DoctorDeps, settings: Settings | null): CheckResult {
 	const label = 'ディスク空き容量';
-	const minimum = settings?.minimum_free_disk ?? null;
+	// DB を読めなければ既定の最低空き容量で判定する
+	const minimum = settings?.minimum_free_disk ?? DEFAULT_SETTINGS.minimum_free_disk;
 	const stats = deps.volumeStats(existingAncestor(deps, deps.config.storageRoot));
 	const detail = `空き ${formatGb(stats.freeBytes)} / 全体 ${formatGb(stats.totalBytes)}`;
-	if (minimum === null) return { label, status: 'ok', detail };
 	const withMinimum = `${detail}（最低空き容量 ${formatGb(minimum)}）`;
 	if (stats.freeBytes < minimum) {
 		return {
@@ -375,9 +382,10 @@ export function parseLaunchctlPrint(output: string): {
 	pid: number | null;
 	lastExitCode: string | null;
 } {
-	const state = /^\s*state = (\w+)\s*$/m.exec(output)?.[1] ?? null;
+	const state = /^\s*state = ([a-z][a-z ]{0,31}?)\s*$/m.exec(output)?.[1] ?? null;
 	const pid = /^\s*pid = (\d+)\s*$/m.exec(output)?.[1];
-	const lastExitCode = /^\s*last exit code = ([\w() -]{1,40})\s*$/m.exec(output)?.[1] ?? null;
+	// 例: "last exit code = 78: EX_CONFIG"・"(never exited)"。数値の部分だけを読む
+	const lastExitCode = /^\s*last exit code = (-?\d+|\(never exited\))/m.exec(output)?.[1] ?? null;
 	return { state, pid: pid === undefined ? null : Number(pid), lastExitCode };
 }
 
@@ -445,7 +453,15 @@ async function checkSleepPrevention(
 				? '電源アダプタ'
 				: '電源不明';
 	const summary = `設定 ${mode}、${powerLabel}`;
-	const pids = await deps.runningServerPids();
+	const { pids, uncertain } = await deps.runningServers();
+	if (pids.length === 0 && uncertain) {
+		return {
+			label,
+			status: 'warn',
+			detail: `${summary}（サーバーが動いているかを調べられません）`,
+			hint: 'しばらくしてから再度実行してください。続く場合は runtime/ の server-*.json を確認してください',
+		};
+	}
 	if (pids.length === 0) {
 		return {
 			label,
@@ -478,7 +494,14 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
 		try {
 			return await check();
 		} catch {
-			return [{ label, status: 'fail', detail: '確認中にエラーが起きました' } as CheckResult];
+			return [
+				{
+					label,
+					status: 'fail',
+					detail: '確認中にエラーが起きました',
+					hint: 'もう一度実行し、続く場合はアプリケーションログ（docs/operations.md §8.3）を確認してください',
+				} as CheckResult,
+			];
 		}
 	};
 	const results: CheckResult[] = [checkNode(deps.nodeVersion)];
@@ -532,7 +555,7 @@ export function defaultDoctorDeps(
 	config: ServerConfig,
 	overrides: Pick<
 		DoctorDeps,
-		'dependencies' | 'openDatabase' | 'readPowerSource' | 'runningServerPids'
+		'dependencies' | 'openDatabase' | 'readPowerSource' | 'runningServers'
 	>,
 ): DoctorDeps {
 	return {

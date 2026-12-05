@@ -102,11 +102,14 @@ export async function serverLockHeld(
 	return states.some((lock) => lock.state !== 'stopped');
 }
 
-/** 開始時刻まで一致した、動いているサーバーの PID（診断で使う） */
-export async function runningServerPids(
+/** 開始時刻まで一致した、動いているサーバーの PID と、調べられなかった印があるか（診断で使う） */
+export async function runningServers(
 	runtimeDirectory: string,
 	inspector: ProcessInspector = createPsProcessInspector(),
-): Promise<number[]> {
+): Promise<{ pids: number[]; uncertain: boolean }> {
 	const states = await inspectLocks(runtimeDirectory, inspector);
-	return states.filter((lock) => lock.state === 'running').map((lock) => lock.pid);
+	return {
+		pids: states.filter((lock) => lock.state === 'running').map((lock) => lock.pid),
+		uncertain: states.some((lock) => lock.state === 'unknown'),
+	};
 }

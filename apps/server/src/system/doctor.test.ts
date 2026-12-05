@@ -13,6 +13,7 @@ describe('診断', () => {
 		expect(checkNode('v22.1.0').status).toBe('ok');
 		expect(checkNode('v25.0.0').status).toBe('warn');
 		expect(checkNode('v20.11.0')).toMatchObject({ status: 'fail', hint: expect.any(String) });
+		expect(checkNode('不明')).toMatchObject({ status: 'fail', hint: expect.any(String) });
 	});
 
 	it('Tailscale Serve の設定から、このポートへの転送を見つける', () => {
@@ -41,6 +42,13 @@ describe('診断', () => {
 			state: 'running',
 			pid: 4321,
 			lastExitCode: '(never exited)',
+		});
+		expect(
+			parseLaunchctlPrint('\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n'),
+		).toEqual({
+			state: 'not running',
+			pid: null,
+			lastExitCode: '78',
 		});
 	});
 

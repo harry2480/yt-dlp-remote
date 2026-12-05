@@ -3,7 +3,7 @@ import { resolveServerConfig } from '../config/server-config';
 import { openDatabaseReadOnly } from '../database/client';
 import { createDependencyChecker } from '../system/dependencies';
 import { defaultDoctorDeps, formatReport, runDoctor } from '../system/doctor';
-import { runningServerPids } from '../system/server-lock';
+import { runningServers } from '../system/server-lock';
 import { readPowerSourceWithPmset } from '../system/sleep-prevention';
 
 /**
@@ -20,7 +20,7 @@ async function main(): Promise<number> {
 		dependencies: createDependencyChecker({ paths: config.executables }),
 		openDatabase: (file) => (existsSync(file) ? openDatabaseReadOnly(file) : null),
 		readPowerSource: readPowerSourceWithPmset,
-		runningServerPids: () => runningServerPids(config.paths.runtimeDirectory),
+		runningServers: () => runningServers(config.paths.runtimeDirectory),
 	});
 	const results = await runDoctor(deps);
 	process.stdout.write(formatReport(results));
@@ -32,7 +32,9 @@ main().then(
 		process.exitCode = code;
 	},
 	() => {
-		process.stderr.write('診断を実行できませんでした。\n');
+		process.stderr.write(
+			'診断を実行できませんでした。YTLR_ で始まる環境変数（ポート・パスの指定）が正しいかを確かめてください。\n',
+		);
 		process.exitCode = 2;
 	},
 );

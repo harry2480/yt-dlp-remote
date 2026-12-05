@@ -42,7 +42,8 @@
 			"!**/dist",
 			"!**/coverage",
 			"!**/prisma/generated",
-			"!**/.claude"
+			"!**/.claude",
+			"!**/database/migrations"
 		]
 	}
 }

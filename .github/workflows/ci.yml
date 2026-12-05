@@ -28,6 +28,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
+      - run: pnpm test:integration
       - run: pnpm build
 
   ci-status:

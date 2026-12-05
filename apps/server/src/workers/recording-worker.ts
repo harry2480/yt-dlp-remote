@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { RecordingStatus, StopReason } from '@app/shared';
-import { and, asc, eq, like } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { events, recordingAttempts, recordingFiles, recordings } from '../database/schema';
 import { type AppLogger, categoryLogger } from '../logging/logger';
@@ -13,7 +13,11 @@ import { DEFAULT_RETRY_POLICY, decideRetry } from '../recording/retry-policy';
 import { assertTransition, canTransition, isTerminalStatus } from '../recording/status-transition';
 import { resolveFinalStatus } from '../recording/stop-reason';
 import { buildRecordingFileName } from '../storage/file-name';
-import { ensureStorageLayout, moveIntoStorage, temporaryAttemptDirectory } from '../storage/layout';
+import {
+	ensureStorageLayout,
+	placeIntoStorage,
+	temporaryAttemptDirectory,
+} from '../storage/layout';
 
 /**
  * 録画ワーカー（要件定義 §7.3、§7.5、§10.3）。
@@ -213,6 +217,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				.set({ status: 'failed', finishedAt: now() })
 				.where(and(eq(recordingAttempts.recordingId, id), eq(recordingAttempts.status, 'running')))
 				.run();
+			placeFiles(id, { completed: false });
 		} catch (error) {
 			logger.error(
 				{ err: error, recordingId: id, errorCode: 'WORKER_ERROR' },
@@ -332,6 +337,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 
 		finalize(latest, stopReason, {
+			attemptId,
 			hasValidFile: files.some((file) => file.fileType === 'video'),
 			recordingStarted,
 			errorMessage,
@@ -383,7 +389,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	function finalize(
 		job: RecordingRow,
 		stopReason: StopReason,
-		result: { hasValidFile: boolean; recordingStarted: boolean; errorMessage: string | null },
+		result: {
+			attemptId: string;
+			hasValidFile: boolean;
+			recordingStarted: boolean;
+			errorMessage: string | null;
+		},
 	): void {
 		const reason = job.stopReason ?? stopReason;
 		// 進捗行を出さずにファイルを書き終えた場合も、ファイルがあれば録画したとみなす
@@ -394,7 +405,6 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			recordingStarted,
 		});
 		const completed = finalStatus === 'completed';
-		placeFiles(job, completed);
 		const patch: Partial<RecordingRow> = {
 			stopReason: reason,
 			finishedAt: now(),
@@ -425,6 +435,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			transition(job.id, 'processing');
 			current = load(job.id);
 		}
+		// 状態を確定する前に、temporary/ のファイルを保存先へ移す
+		placeFiles(job.id, { completed, finalAttemptId: result.attemptId });
 		if (current && canTransition(current.status, finalStatus)) {
 			if (transition(job.id, finalStatus, patch)) {
 				recordEvent(job.id, 'recording.finished', { status: finalStatus, stopReason: reason });
@@ -447,53 +459,90 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 
 	/**
 	 * 終了した録画のファイルを temporary/ から移す（§8.2、§8.3）。
-	 * 完了した録画の動画は recordings/、それ以外（部分ファイル、異常終了時の動画）は partial/ へ置く。
+	 * 完了した録画の最後の試行の動画は recordings/、それ以外（部分ファイル、失敗した試行の動画）は partial/ へ置く。
+	 * yt-dlp の断片ファイル（.part-FragN、形式別の .fNNN）は、並び順や形式が分かるよう
+	 * 元の名前のまま partial/<録画ジョブID>/attempt-N/ に置く。
+	 * 配置先を DB に記録してから一時ファイル側を外すので、途中で落ちても DB は実在するファイルを指す。
 	 * 移せなかったファイルは temporary/ に残し、削除しない（§7.6）。
 	 */
-	function placeFiles(job: RecordingRow, completed: boolean): void {
-		const temporaryPrefix = `${path.join(storageRoot, 'temporary', job.id)}${path.sep}`;
+	function placeFiles(
+		recordingId: string,
+		options: { completed: boolean; finalAttemptId?: string },
+	): void {
+		const job = load(recordingId);
+		if (!job) return;
+		const temporaryRoot = path.join(storageRoot, 'temporary');
+		const temporaryPrefix = `${path.join(temporaryRoot, job.id)}${path.sep}`;
 		const files = db
 			.select()
 			.from(recordingFiles)
-			.where(
-				and(
-					eq(recordingFiles.recordingId, job.id),
-					like(recordingFiles.filePath, `${temporaryPrefix.replace(/[%_\\]/g, '\\$&')}%`),
-				),
-			)
+			.where(eq(recordingFiles.recordingId, job.id))
 			.orderBy(asc(recordingFiles.createdAt))
 			.all()
-			// LIKE の ESCAPE を使わない代わりに、前方一致を改めて確かめる
 			.filter((file) => file.filePath.startsWith(temporaryPrefix));
+		const placedDirectories = new Set<string>();
 		for (const file of files) {
 			try {
-				const destination = completed && file.fileType === 'video' ? 'recordings' : 'partial';
-				const fileName = buildRecordingFileName({
-					title: job.title,
-					videoId: job.videoId,
-					startedAt: job.startedAt ?? job.requestedAt,
-					extension: outputExtension(file.filePath),
-				});
-				const target = moveIntoStorage({
-					root: storageRoot,
-					sourcePath: file.filePath,
-					destination,
-					fileName,
-				});
+				const name = path.basename(file.filePath);
+				const isFinalVideo =
+					options.completed &&
+					file.fileType === 'video' &&
+					file.attemptId === options.finalAttemptId;
+				const placed = PLAIN_OUTPUT_NAME.test(name)
+					? placeIntoStorage({
+							root: storageRoot,
+							sourcePath: file.filePath,
+							destination: isFinalVideo ? 'recordings' : 'partial',
+							fileName: buildRecordingFileName({
+								title: job.title,
+								videoId: job.videoId,
+								startedAt: job.startedAt ?? job.requestedAt,
+								extension: outputExtension(name),
+							}),
+						})
+					: placeIntoStorage({
+							root: storageRoot,
+							sourcePath: file.filePath,
+							destination: 'partial',
+							fileName: name,
+							subdirectory: path.relative(temporaryRoot, path.dirname(file.filePath)),
+						});
 				db.update(recordingFiles)
-					.set({ filePath: target, updatedAt: now() })
+					.set({ filePath: placed.target, updatedAt: now() })
 					.where(eq(recordingFiles.id, file.id))
 					.run();
-				db.update(recordings)
-					.set({ outputDirectory: path.dirname(target), updatedAt: now() })
-					.where(eq(recordings.id, job.id))
-					.run();
+				placedDirectories.add(isFinalVideo ? 'recordings' : 'partial');
+				try {
+					placed.releaseSource();
+				} catch (error) {
+					logger.warn(
+						{
+							err: error,
+							recordingId: job.id,
+							fileId: file.id,
+							errorCode: 'FILE_SOURCE_RELEASE_FAILED',
+						},
+						'一時ファイルを外せませんでした。保存先には配置済みです',
+					);
+				}
 			} catch (error) {
 				logger.error(
 					{ err: error, recordingId: job.id, fileId: file.id, errorCode: 'FILE_PLACEMENT_FAILED' },
 					'録画ファイルを保存先へ移せませんでした',
 				);
 			}
+		}
+		// 録画の保存先は、完成ファイルがあれば recordings/、無ければ partial/ とする
+		const outputDirectory = placedDirectories.has('recordings')
+			? 'recordings'
+			: placedDirectories.has('partial')
+				? 'partial'
+				: undefined;
+		if (outputDirectory) {
+			db.update(recordings)
+				.set({ outputDirectory: path.join(storageRoot, outputDirectory), updatedAt: now() })
+				.where(eq(recordings.id, job.id))
+				.run();
 		}
 	}
 
@@ -549,6 +598,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 					if (current && canTransition(current.status, 'interrupted')) {
 						transition(id, 'interrupted', { stopReason: 'host_shutdown', finishedAt: now() });
 					}
+					placeFiles(id, { completed: false });
 				} catch (error) {
 					logger.error(
 						{ err: error, recordingId: id, errorCode: 'SHUTDOWN_FAILED' },
@@ -581,6 +631,9 @@ function classifyOutputFile(name: string): 'video' | 'partial' | undefined {
 	const extension = path.extname(name).slice(1).toLowerCase();
 	return RECORDING_EXTENSIONS.has(extension) ? 'video' : undefined;
 }
+
+/** yt-dlp が出力テンプレート（%(id)s.%(ext)s）どおりに作るファイル名。断片や形式別のファイルは含まない */
+const PLAIN_OUTPUT_NAME = /^[A-Za-z0-9_-]{11}\.[a-z0-9]{1,5}(\.part)?$/i;
 
 /** 一時ファイル名から保存時の拡張子を取り出す（例: mp4、mp4.part） */
 function outputExtension(filePath: string): string {

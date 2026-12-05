@@ -11,7 +11,9 @@ export type MockScenario =
 	| 'network-error'
 	| 'long'
 	| 'ignore-sigint'
-	| 'silent';
+	| 'silent'
+	| 'fragments'
+	| 'flaky';
 
 export function createMockEngine(scenario: MockScenario, env: Record<string, string> = {}) {
 	return createSpawnRecordingEngine({

@@ -5,6 +5,7 @@ import {
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -12,7 +13,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
 	ensureStorageLayout,
-	moveIntoStorage,
+	placeIntoStorage,
 	resolveStorageRoot,
 	temporaryAttemptDirectory,
 } from './layout';
@@ -30,6 +31,13 @@ describe('resolveStorageRoot', () => {
 		expect(() => resolveStorageRoot({ YTLR_RECORDINGS_DIR: 'rec' }, '/Users/a')).toThrow();
 	});
 });
+
+/** 配置して、一時ファイル側を外すところまで行う */
+function moveIntoStorage(input: Parameters<typeof placeIntoStorage>[0]): string {
+	const placed = placeIntoStorage(input);
+	placed.releaseSource();
+	return placed.target;
+}
 
 describe('保存先のディレクトリ構成とファイルの配置', () => {
 	let root: string;
@@ -116,5 +124,58 @@ describe('保存先のディレクトリ構成とファイルの配置', () => {
 				fileName: '../../escape.mp4',
 			}),
 		).toThrow(PathOutsideRootError);
+	});
+
+	it('元のファイルは releaseSource を呼ぶまで残す', () => {
+		const source = temporaryFile('z.mp4', 'video');
+		const placed = placeIntoStorage({
+			root,
+			sourcePath: source,
+			destination: 'recordings',
+			fileName: 'z.mp4',
+		});
+		expect(existsSync(source)).toBe(true);
+		expect(readFileSync(placed.target, 'utf8')).toBe('video');
+		placed.releaseSource();
+		expect(existsSync(source)).toBe(false);
+	});
+
+	it('ハードリンクを作れない保存先では、上書きしないコピーに切り替える', () => {
+		writeFileSync(path.join(root, 'recordings', 'a.mp4'), 'existing');
+		const unsupported = () => {
+			throw Object.assign(new Error('not supported'), { code: 'ENOTSUP' });
+		};
+		const target = moveIntoStorage({
+			root,
+			sourcePath: temporaryFile('c.mp4', 'copied'),
+			destination: 'recordings',
+			fileName: 'a.mp4',
+			link: unsupported,
+		});
+		expect(target).toBe(path.join(root, 'recordings', 'a_2.mp4'));
+		expect(readFileSync(target, 'utf8')).toBe('copied');
+		expect(readFileSync(path.join(root, 'recordings', 'a.mp4'), 'utf8')).toBe('existing');
+	});
+
+	it('サブディレクトリの下に元の名前のまま置ける', () => {
+		const target = moveIntoStorage({
+			root,
+			sourcePath: temporaryFile('v.f137.mp4.part-Frag12', 'frag'),
+			destination: 'partial',
+			fileName: 'v.f137.mp4.part-Frag12',
+			subdirectory: 'rec-1/attempt-1',
+		});
+		expect(target).toBe(path.join(root, 'partial', 'rec-1', 'attempt-1', 'v.f137.mp4.part-Frag12'));
+	});
+
+	it('保存先のディレクトリがシンボリックリンクなら、構成の準備でエラーにする', () => {
+		const other = mkdtempSync(path.join(os.tmpdir(), 'ytlr-layout-other-'));
+		try {
+			rmSync(path.join(root, 'partial'), { recursive: true });
+			symlinkSync(other, path.join(root, 'partial'));
+			expect(() => ensureStorageLayout(root)).toThrow();
+		} finally {
+			rmSync(other, { recursive: true, force: true });
+		}
 	});
 });

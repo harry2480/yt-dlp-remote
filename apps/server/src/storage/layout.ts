@@ -1,4 +1,12 @@
-import { linkSync, mkdirSync, unlinkSync } from 'node:fs';
+import {
+	constants,
+	copyFileSync,
+	linkSync,
+	lstatSync,
+	mkdirSync,
+	statSync,
+	unlinkSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { withSequenceNumber } from './file-name';
@@ -34,10 +42,18 @@ export function resolveStorageRoot(
 	return path.join(home, 'Movies', 'YouTubeLiveRecorder');
 }
 
-/** 保存先ルートと各ディレクトリを作る（所有者のみ読み書き可） */
+/**
+ * 保存先ルートと各ディレクトリを作る（所有者のみ読み書き可）。
+ * 各ディレクトリがシンボリックリンクなどになっている場合は、録画を始める前にエラーにする（§15.7）。
+ */
 export function ensureStorageLayout(root: string): void {
 	for (const directory of STORAGE_DIRECTORIES) {
-		mkdirSync(path.join(root, directory), { recursive: true, mode: 0o700 });
+		const fullPath = path.join(root, directory);
+		mkdirSync(fullPath, { recursive: true, mode: 0o700 });
+		const stat = lstatSync(fullPath);
+		if (stat.isSymbolicLink() || !stat.isDirectory()) {
+			throw new Error(`保存先の ${directory}/ がディレクトリではありません`);
+		}
 	}
 }
 
@@ -54,33 +70,70 @@ export function temporaryAttemptDirectory(
 	return resolveWithinRoot(root, path.join('temporary', recordingId, `attempt-${attemptNumber}`));
 }
 
+/** ハードリンクを作れないファイルシステム（exFAT、SMB など）で返るエラー */
+const LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'ENOSYS', 'EMLINK']);
+
+type LinkFunction = (source: string, target: string) => void;
+
+type PlacedFile = {
+	/** 配置先の絶対パス */
+	target: string;
+	/**
+	 * 一時ファイル側を外す。DB に配置先を記録してから呼ぶ。
+	 * 失敗しても配置先のファイルは残るので、呼び出し側は警告を残すだけでよい
+	 */
+	releaseSource(): void;
+};
+
 /**
- * 終了した録画の一時ファイルを recordings/ または partial/ へ移す。
- * 同名のファイルがあれば連番を付け、既存のファイルを上書きしない。移した先の絶対パスを返す。
+ * 終了した録画の一時ファイルを recordings/ または partial/ に置く。
+ * 同名のファイルがあれば連番を付け、既存のファイルを上書きしない。
+ * 元のファイルはこの時点では消さない（DB の更新前に落ちてもファイルを見失わないため）。
  * 録画中のファイルには使わないこと（CLAUDE.md）。
  */
-export function moveIntoStorage(input: {
+export function placeIntoStorage(input: {
 	root: string;
 	sourcePath: string;
 	destination: Exclude<StorageDirectory, 'temporary'>;
 	fileName: string;
-}): string {
+	/** destination の下のサブディレクトリ（例: 録画ジョブ ID/attempt-1） */
+	subdirectory?: string;
+	/** テスト用の差し替え */
+	link?: LinkFunction;
+}): PlacedFile {
+	const link = input.link ?? linkSync;
 	const source = assertWithinRoot(input.root, input.sourcePath);
 	assertWithinRoot(path.join(input.root, 'temporary'), source);
+	const directory = resolveWithinRoot(
+		input.root,
+		path.join(input.destination, input.subdirectory ?? ''),
+	);
+	mkdirSync(directory, { recursive: true, mode: 0o700 });
+	const sourceSize = statSync(source).size;
 	for (let n = 1; n <= MAX_SEQUENCE; n++) {
 		const target = resolveWithinRoot(
 			input.root,
-			path.join(input.destination, withSequenceNumber(input.fileName, n)),
+			path.join(input.destination, input.subdirectory ?? '', withSequenceNumber(input.fileName, n)),
 		);
 		try {
-			// rename は既存ファイルを上書きするため、ハードリンク（既存なら EEXIST）で作ってから元を外す
-			linkSync(source, target);
+			// rename は既存ファイルを上書きするため、ハードリンク（既存なら EEXIST）で作る
+			link(source, target);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
-			throw error;
+			const code = (error as NodeJS.ErrnoException).code ?? '';
+			if (code === 'EEXIST') continue;
+			if (!LINK_UNSUPPORTED.has(code)) throw error;
+			// ハードリンクを作れない場合は、既存ファイルを上書きしないコピーに切り替える
+			try {
+				copyFileSync(source, target, constants.COPYFILE_EXCL);
+			} catch (copyError) {
+				if ((copyError as NodeJS.ErrnoException).code === 'EEXIST') continue;
+				throw copyError;
+			}
+			if (statSync(target).size !== sourceSize) {
+				throw new Error('コピーしたファイルの大きさが元と一致しません');
+			}
 		}
-		unlinkSync(source);
-		return target;
+		return { target, releaseSource: () => unlinkSync(source) };
 	}
 	throw new Error('同名のファイルが多すぎるため、保存先を決められません');
 }

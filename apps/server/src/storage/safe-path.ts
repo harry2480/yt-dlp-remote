@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -15,20 +15,31 @@ export class PathOutsideRootError extends Error {
 
 function isInside(root: string, target: string): boolean {
 	const relative = path.relative(root, target);
-	return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+	return (
+		relative === '' ||
+		(relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+	);
 }
 
-/** 存在する最も深い祖先までシンボリックリンクを解決し、残りを付け足した実パスを返す */
+/**
+ * 存在する最も深い祖先までシンボリックリンクを解決し、残りを付け足した実パスを返す。
+ * リンク先が存在しないシンボリックリンク（切れたリンク）も「存在する」ものとして扱い、
+ * 解決できなければ拒否する（検証の後にリンク先を作られて外へ書き込まれるのを防ぐ）。
+ */
 function resolveRealPath(target: string): string {
 	let existing = target;
 	const rest: string[] = [];
-	while (!existsSync(existing)) {
+	while (!lstatSync(existing, { throwIfNoEntry: false })) {
 		const parent = path.dirname(existing);
 		if (parent === existing) break;
 		rest.unshift(path.basename(existing));
 		existing = parent;
 	}
-	return path.join(realpathSync(existing), ...rest);
+	try {
+		return path.join(realpathSync(existing), ...rest);
+	} catch {
+		throw new PathOutsideRootError();
+	}
 }
 
 /**

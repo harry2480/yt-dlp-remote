@@ -55,6 +55,20 @@ describe('許可ルート配下のパス検証', () => {
 		);
 	});
 
+	it('リンク先が存在しない（切れた）シンボリックリンクも拒否する', () => {
+		symlinkSync(path.join(outside, 'not-yet'), path.join(root, 'recordings', 'dangling'));
+		expect(() => resolveWithinRoot(root, 'recordings/dangling/x.mp4')).toThrow(
+			PathOutsideRootError,
+		);
+		expect(() => resolveWithinRoot(root, 'recordings/dangling')).toThrow(PathOutsideRootError);
+	});
+
+	it('「..」で始まるだけの名前はルートの外とみなさない', () => {
+		expect(resolveWithinRoot(root, 'recordings/..video.mp4')).toBe(
+			path.join(root, 'recordings', '..video.mp4'),
+		);
+	});
+
 	it('ルート配下を指すシンボリックリンクは許可する', () => {
 		symlinkSync(path.join(root, 'recordings'), path.join(root, 'alias'));
 		expect(resolveWithinRoot(root, 'alias/a.mp4')).toBe(path.join(root, 'alias', 'a.mp4'));

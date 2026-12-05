@@ -390,4 +390,81 @@ describe('即時録画 API と録画ワーカー', () => {
 			expect(attempts[0]?.processId).toBeNull();
 		});
 	});
+
+	describe('保存先への配置', () => {
+		function filesOf(id: string) {
+			return t.db.select().from(recordingFiles).where(eq(recordingFiles.recordingId, id)).all();
+		}
+
+		it('保存先のパスに _ や % を含んでいても、完成ファイルを recordings/ へ移す', async () => {
+			const root = path.join(t.dir, 'my_drive%x');
+			const app = setup('normal', {}, { maxAttempts: 0 }, { storageRoot: root });
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'completed',
+			);
+			const [file] = filesOf(id);
+			expect(path.dirname(file?.filePath ?? '')).toBe(path.join(root, 'recordings'));
+			expect(existsSync(file?.filePath ?? '')).toBe(true);
+		});
+
+		it('断片ファイルは元の名前のまま partial/<録画ID>/attempt-N/ に置く', async () => {
+			const app = setup('fragments');
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'failed',
+			);
+			const names = filesOf(id)
+				.map((f) => path.relative(path.join(t.dir, 'partial'), f.filePath))
+				.sort();
+			expect(names).toEqual([
+				path.join(id, 'attempt-1', `${VIDEO}.f137.mp4.part-Frag1`),
+				path.join(id, 'attempt-1', `${VIDEO}.f137.mp4.part-Frag2`),
+			]);
+			for (const file of filesOf(id)) expect(existsSync(file.filePath)).toBe(true);
+		});
+
+		it('再試行のあとに完了した場合、失敗した試行の動画は partial/ に置く', async () => {
+			const app = setup('flaky', {}, { maxAttempts: 2 });
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'completed',
+			);
+			const directories = filesOf(id)
+				.map((f) => path.basename(path.dirname(f.filePath)))
+				.sort();
+			expect(directories).toEqual(['partial', 'recordings']);
+			expect(recording(id)?.outputDirectory).toBe(path.join(t.dir, 'recordings'));
+		});
+
+		it('再試行の待機中に終了した場合も、一時ファイルを partial/ へ移す', async () => {
+			const app = setup(
+				'network-error',
+				{},
+				{ maxAttempts: 3, initialDelayMs: 5_000, maxDelayMs: 5_000 },
+			);
+			const { id } = (await (await post(app, { url: URL_INPUT, waitForLive: false })).json()) as {
+				id: string;
+			};
+			await waitFor(
+				() => recording(id),
+				(r) => r?.status === 'retrying',
+			);
+			await worker?.shutdown();
+			const files = filesOf(id);
+			expect(files.length).toBeGreaterThan(0);
+			for (const file of files) {
+				expect(path.dirname(file.filePath)).toBe(path.join(t.dir, 'partial'));
+			}
+		});
+	});
 });

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { type BetterSQLite3Database, drizzle } from 'drizzle-orm/better-sqlite3';
@@ -31,6 +33,27 @@ export function openDatabase(filePath: string): DatabaseHandle {
 	sqlite.pragma('synchronous = NORMAL');
 	const db = drizzle(sqlite, { schema });
 	return { db, sqlite, close: () => sqlite.close() };
+}
+
+/**
+ * 未適用のマイグレーションがあるか。drizzle と同じく、適用済みの最新の時刻より新しいものを未適用とみなす。
+ * まだ一度も適用していない（新しい）DB は false（バックアップするものが無いため）
+ */
+export function hasPendingMigrations(
+	handle: DatabaseHandle,
+	migrationsFolder = DEFAULT_MIGRATIONS_FOLDER,
+): boolean {
+	const table = handle.sqlite
+		.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
+		.get();
+	if (!table) return false;
+	const applied = handle.sqlite
+		.prepare('SELECT MAX(created_at) AS last FROM __drizzle_migrations')
+		.get() as { last: number | null };
+	const journal = JSON.parse(
+		readFileSync(path.join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+	) as { entries: { when: number }[] };
+	return journal.entries.some((entry) => entry.when > (applied.last ?? 0));
 }
 
 /**

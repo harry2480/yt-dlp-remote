@@ -6,7 +6,8 @@ import { API_BASE_PATH } from '@app/shared';
 import { createAdaptorServer } from '@hono/node-server';
 import { createApp } from './app';
 import { resolveServerConfig } from './config/server-config';
-import { openDatabase, runMigrations } from './database/client';
+import { createBackupScheduler, runMigrationsWithBackup } from './database/backup';
+import { openDatabase } from './database/client';
 import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { categoryLogger, createLogger } from './logging/logger';
@@ -43,7 +44,13 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 
 	mkdirSync(path.dirname(config.paths.databaseFile), { recursive: true, mode: 0o700 });
 	const database = openDatabase(config.paths.databaseFile);
-	runMigrations(database);
+	const preMigration = await runMigrationsWithBackup(database, config.paths.backupsDirectory);
+	if (preMigration) {
+		appLogger.info(
+			{ backup: preMigration.name },
+			'マイグレーションの前にデータベースをバックアップしました',
+		);
+	}
 	const { db } = database;
 	ensureStorageLayout(config.storageRoot);
 
@@ -56,6 +63,14 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 				{ key, errorCode: 'INVALID_SETTING' },
 				'保存された設定値が正しくないため既定値を使います',
 			),
+	});
+
+	const backups = createBackupScheduler({
+		source: database.sqlite,
+		directory: config.paths.backupsDirectory,
+		intervalHours: settings.db_backup_interval,
+		retentionDays: settings.db_backup_retention,
+		logger: appLogger,
 	});
 
 	const eventBus = createEventBus({
@@ -192,6 +207,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	workerStarted = true;
 	scheduler.start();
 	sleepPreventer.start();
+	backups.start();
 
 	let stopping: Promise<void> | undefined;
 	function stop(signal: string): Promise<void> {
@@ -203,7 +219,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			scheduler.stop();
 			storage.stop();
 			sleepPreventer.stop();
-			await Promise.all([closed, recordingWorker.shutdown()]);
+			await Promise.all([closed, recordingWorker.shutdown(), backups.stop()]);
 			database.close();
 			appLogger.info('サーバーを停止しました');
 		})();

@@ -2,6 +2,7 @@ import { API_BASE_PATH } from '@app/shared';
 import { Hono } from 'hono';
 import { createAuthRoutes } from './api/auth';
 import { createRecordingRoutes } from './api/recordings';
+import { createScheduleRoutes } from './api/schedules';
 import { createLoginRateLimiter, type LoginRateLimiter } from './auth/login-rate-limiter';
 import type { AppDatabase } from './database/client';
 import type { AppLogger } from './logging/logger';
@@ -53,5 +54,6 @@ export function createApp(deps: AppDeps) {
 			onRecordingStopRequested: deps.onRecordingStopRequested,
 		}),
 	);
+	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db }));
 	return app;
 }

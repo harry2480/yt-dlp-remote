@@ -4,19 +4,15 @@
 	"packageManager": "pnpm@10.18.1",
 	"scripts": {
 		"dev": "pnpm --filter web dev",
-		"build": "pnpm --filter web build",
+		"build": "pnpm -r --if-present build",
 		"lint": "biome check .",
 		"lint:fix": "biome check --write .",
-		"typecheck": "pnpm --filter web typecheck",
-		"verify": "pnpm lint && pnpm --filter web prisma generate && pnpm typecheck && pnpm test:unit && pnpm depcruise",
-		"test:unit": "pnpm --filter web test:unit",
-		"test:coverage": "pnpm --filter web test:coverage",
-		"test:integration": "pnpm --filter web test:integration",
-		"depcruise": "pnpm --filter web depcruise",
+		"typecheck": "pnpm -r --if-present typecheck",
+		"verify": "pnpm lint && pnpm typecheck && pnpm test:unit && pnpm depcruise",
+		"test:unit": "pnpm -r --if-present test:unit",
+		"test:integration": "pnpm -r --if-present test:integration",
+		"depcruise": "depcruise apps packages --config .dependency-cruiser.cjs",
 		"knip": "knip",
-		"db:seed": "pnpm --filter web prisma db seed",
-		"db:reset": "pnpm --filter web prisma migrate reset",
-		"db:migrate": "pnpm --filter web prisma migrate dev",
 		"merge": "bash scripts/merge-pr.sh",
 		"prepare": "simple-git-hooks"
 	},
@@ -26,6 +22,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6",
+		"dependency-cruiser": "^18.9.0",
 		"knip": "^5.85.0",
 		"simple-git-hooks": "^2.14.0",
 		"supabase": "^2.117.0",
@@ -34,10 +31,7 @@
 	"pnpm": {
 		"onlyBuiltDependencies": [
 			"@biomejs/biome",
-			"@prisma/client",
-			"@prisma/engines",
 			"esbuild",
-			"prisma",
 			"sharp",
 			"simple-git-hooks",
 			"supabase"

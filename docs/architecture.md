@@ -182,7 +182,14 @@ PIDだけでプロセスの同一性を判断しません。再起動後に既�
 - `recording/` 以外のモジュールは yt-dlp / FFmpeg を直接呼び出しません。
 - 録画エンジンの実装はアダプターとして差し替え可能にします。
 
-これらの依存方向は `dependency-cruiser` などで機械的に検証することを推奨します（導入は未実装）。
+web・server・shared 間の依存方向と循環依存は、ルートの `.dependency-cruiser.cjs` で `pnpm depcruise`（`pnpm verify` に含む）が検証します。
+
+### 9.1 フロントエンドを React + Vite で構成する理由
+
+- 本アプリは Mac 上の Hono が API と画面を同一オリジンで配信します（§1）。画面はビルド済みの静的ファイルで足り、サーバーサイドレンダリングや Node.js の常駐サーバーを画面のために追加する必要がありません。
+- Vite の出力（`apps/web/dist`）を Hono が配信するだけで済み、常駐プロセスを Hono の1つに保てます（要件定義 §20.2）。
+- テンプレート由来の Next.js + Prisma（jokes サンプル）は要件定義 §3・§21 の構成と一致しないため削除しました。DB は server 側の Drizzle ORM + SQLite に一本化します。
+- UI の共通部品は shadcn/ui の設定（`apps/web/components.json`）とテーマ（`src/styles/globals.css`）だけを残し、部品そのものは画面の実装時（#42 以降）に必要な分だけ追加します。
 
 ## 10. 未決事項
 

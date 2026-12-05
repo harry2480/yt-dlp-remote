@@ -66,7 +66,7 @@ pnpm lint:fix          # 自動フォーマット
 pnpm knip              # 未使用コード検出
 ```
 
-現在 `apps/web` には前身のNext.jsアプリが残っており、Vite・Hono への置き換えは未着手です。そのため `pnpm verify` などの一部コマンドは、移行が終わるまで旧構成（Prisma）に依存したままです。
+`apps/web` は React + Vite、`apps/server` は Hono の構成です。ルートの各コマンドは workspace 内の全パッケージに対して実行されます。
 
 ## 状態
 

@@ -27,12 +27,9 @@ export type NotificationSource = {
 	scheduleId: string | null;
 	videoId: string | null;
 	title: string | null;
-	retryCount: number | null;
 };
 
 export type NotificationPolicy = {
-	/** retry_max_attempts。録画が失敗で終わったとき、再試行をこの回数まで使い切っていれば「リトライ上限到達」 */
-	retryMaxAttempts: number;
 	/** 予約の開始がこれ以上遅れたら「予約開始遅延」として知らせる */
 	scheduleDelayThresholdMs: number;
 };
@@ -143,7 +140,7 @@ export function buildNotification(
 				recordingKey,
 			);
 		case 'recording.finished':
-			return finished(source, payload, policy, recordingKey);
+			return finished(source, payload, recordingKey);
 		case 'storage.insufficient':
 			// 録画の受付ごとに記録されるため、録画ごとではなく全体で 1 つのキーにする
 			return build(
@@ -160,7 +157,6 @@ export function buildNotification(
 function finished(
 	source: NotificationSource,
 	payload: Record<string, unknown>,
-	policy: NotificationPolicy,
 	key: string,
 ): Notification | null {
 	switch (payload.status) {
@@ -187,10 +183,12 @@ function finished(
 				typeof payload.stopReason === 'string' && /^[a-z_]{1,40}$/.test(payload.stopReason)
 					? `理由: ${payload.stopReason}`
 					: undefined;
-			if (policy.retryMaxAttempts > 0 && (source.retryCount ?? 0) >= policy.retryMaxAttempts) {
+			// 再試行を使い切ったかは、録画ワーカーが記録した判断に従う（後の設定の変更や再実行に左右されない）
+			if (payload.retryExhausted === true) {
+				const count = typeof payload.retryCount === 'number' ? payload.retryCount : null;
 				return build(
 					'retry_exhausted',
-					`❌ 再試行の上限（${policy.retryMaxAttempts} 回）に達したため、録画に失敗しました`,
+					`❌ 再試行の上限${count === null ? '' : `（${count} 回）`}に達したため、録画に失敗しました`,
 					source,
 					key,
 					reason,

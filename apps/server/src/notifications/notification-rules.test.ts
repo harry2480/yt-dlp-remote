@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildNotification, type NotificationSource } from './notification-rules';
 
-const POLICY = { retryMaxAttempts: 3, scheduleDelayThresholdMs: 5 * 60_000 };
+const POLICY = { scheduleDelayThresholdMs: 5 * 60_000 };
 
 function source(eventType: string, payload: unknown = {}, extra: Partial<NotificationSource> = {}) {
 	return {
@@ -11,7 +11,6 @@ function source(eventType: string, payload: unknown = {}, extra: Partial<Notific
 		scheduleId: null,
 		videoId: 'dQw4w9WgXcQ',
 		title: '配信のタイトル',
-		retryCount: 0,
 		...extra,
 	} satisfies NotificationSource;
 }
@@ -31,7 +30,10 @@ describe('通知の対象（§18.2）', () => {
 			],
 			[source('recording.finished', { status: 'interrupted' }), 'recording_interrupted'],
 			[source('recording.finished', { status: 'partial' }), 'recording_partial'],
-			[source('recording.finished', { status: 'failed' }, { retryCount: 3 }), 'retry_exhausted'],
+			[
+				source('recording.finished', { status: 'failed', retryExhausted: true, retryCount: 3 }),
+				'retry_exhausted',
+			],
 			[
 				source('storage.insufficient', { freeBytes: 1 }, { recordingId: null }),
 				'storage_insufficient',

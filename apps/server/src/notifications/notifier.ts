@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { aliasedTable, and, asc, eq, gte, inArray, isNull, lte, or, type SQL } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { events, notificationOutbox, recordings, schedules } from '../database/schema';
@@ -21,6 +22,9 @@ import type { SecretReader } from './webhook-secret';
  */
 
 const DESTINATION = 'discord';
+
+/** Webhook URL が未登録のとき、確かめ直すまでの間隔 */
+const MISSING_WEBHOOK_RETRY_MS = 5 * 60_000;
 
 type OutboxStatus = 'pending' | 'sent' | 'failed' | 'suppressed' | 'skipped';
 
@@ -71,19 +75,21 @@ export function createNotifier(options: NotifierOptions) {
 	const scheduleDelayThresholdMs = options.scheduleDelayThresholdMs ?? 5 * 60_000;
 
 	/** これより前の記録は拾わない。通知を無効にしている間は進め続け、有効にしたときに過去の分を送らない */
-	let since = new Date(now().getTime() - (options.lookbackMs ?? 10 * 60_000));
+	const lookbackMs = options.lookbackMs ?? 10 * 60_000;
+	let since = new Date(now().getTime() - lookbackMs);
 	/** レート制限で送信を止める期限 */
 	let pausedUntil = 0;
 	let lastSentAt = Number.NEGATIVE_INFINITY;
 	let running: Promise<void> | null = null;
 	let timer: NodeJS.Timeout | undefined;
 	let warnedMissingWebhook = false;
+	/** 停止の要求。送信のループと送信どうしの待ちを打ち切る */
+	let stopping = false;
+	const stopController = new AbortController();
 
 	const scheduleOfRecording = aliasedTable(schedules, 'recording_schedule');
 
-	function policy(retryMaxAttempts: number): NotificationPolicy {
-		return { retryMaxAttempts, scheduleDelayThresholdMs };
-	}
+	const policy: NotificationPolicy = { scheduleDelayThresholdMs };
 
 	/** 記録の通知に必要な情報を読む。outbox: 積んだ通知と突き合わせる方法 */
 	function sourceRows(where: SQL | undefined, outbox: 'none' | 'missing' | 'existing' = 'none') {
@@ -97,7 +103,6 @@ export function createNotifier(options: NotifierOptions) {
 				scheduleId: events.scheduleId,
 				recordingVideoId: recordings.videoId,
 				recordingTitle: recordings.title,
-				retryCount: recordings.retryCount,
 				recordingNotify: recordings.notificationEnabled,
 				recordingScheduleId: recordings.scheduleId,
 				scheduleVideoId: schedules.videoId,
@@ -131,7 +136,6 @@ export function createNotifier(options: NotifierOptions) {
 			scheduleId: row.scheduleId ?? row.recordingScheduleId,
 			videoId: row.recordingVideoId ?? row.scheduleVideoId,
 			title: row.recordingTitle,
-			retryCount: row.retryCount,
 		};
 	}
 
@@ -145,7 +149,7 @@ export function createNotifier(options: NotifierOptions) {
 	}
 
 	/** 新しい記録を Outbox に積む。抑制・対象外も積んでおき、同じ記録を何度も調べない */
-	function enqueue(retryMaxAttempts: number): void {
+	function enqueue(): void {
 		const at = now();
 		const rows = sourceRows(
 			and(
@@ -157,6 +161,8 @@ export function createNotifier(options: NotifierOptions) {
 		)
 			.orderBy(asc(events.createdAt))
 			.all();
+		// 拾う範囲を進める。同期の DB 処理の間にほかの記録は書かれないため、lookback の余裕があれば取りこぼさない
+		since = new Date(Math.max(since.getTime(), at.getTime() - lookbackMs));
 		if (rows.length === 0) return;
 
 		// 抑制の期間内に積んだ（送った・送る予定の）通知の内容
@@ -169,15 +175,13 @@ export function createNotifier(options: NotifierOptions) {
 				'existing',
 			)
 				.all()
-				.map((row) => buildNotification(toSource(row), policy(retryMaxAttempts))?.dedupeKey)
+				.map((row) => buildNotification(toSource(row), policy)?.dedupeKey)
 				.filter((key): key is string => key !== undefined),
 		);
 
 		db.transaction((tx) => {
 			for (const row of rows) {
-				const notification = notifyEnabled(row)
-					? buildNotification(toSource(row), policy(retryMaxAttempts))
-					: null;
+				const notification = notifyEnabled(row) ? buildNotification(toSource(row), policy) : null;
 				let status: OutboxStatus = 'pending';
 				if (!notification) status = 'skipped';
 				else if (recent.has(notification.dedupeKey)) status = 'suppressed';
@@ -203,7 +207,7 @@ export function createNotifier(options: NotifierOptions) {
 	}
 
 	/** 送る時期が来た通知を順に送る */
-	async function deliver(retryMaxAttempts: number): Promise<void> {
+	async function deliver(): Promise<void> {
 		const due = db
 			.select({
 				id: notificationOutbox.id,
@@ -221,14 +225,16 @@ export function createNotifier(options: NotifierOptions) {
 			.orderBy(asc(notificationOutbox.nextRetryAt))
 			.limit(20)
 			.all();
-		if (due.length === 0) return;
+		// レート制限で止めている間は、Keychain も読まない
+		if (due.length === 0 || now().getTime() < pausedUntil) return;
 
 		const webhookUrl = await options.readWebhookUrl();
 		for (const item of due) {
-			if (now().getTime() < pausedUntil) return;
+			if (stopping || now().getTime() < pausedUntil) return;
 			const row = sourceRows(eq(events.id, item.eventId)).get();
-			const notification = row ? buildNotification(toSource(row), policy(retryMaxAttempts)) : null;
-			if (!notification) {
+			const notification = row ? buildNotification(toSource(row), policy) : null;
+			// 積んだ後に「通知する」を無効にした場合も送らない
+			if (!notification || !row || !notifyEnabled(row)) {
 				db.update(notificationOutbox)
 					.set({ status: 'skipped', nextRetryAt: null })
 					.where(eq(notificationOutbox.id, item.id))
@@ -243,13 +249,26 @@ export function createNotifier(options: NotifierOptions) {
 					);
 					warnedMissingWebhook = true;
 				}
-				fail(item, 'WEBHOOK_NOT_CONFIGURED', false);
+				// 登録されるまで回数に数えずに待つ（登録前に通知を打ち切らない）
+				db.update(notificationOutbox)
+					.set({
+						nextRetryAt: new Date(now().getTime() + MISSING_WEBHOOK_RETRY_MS),
+						lastError: 'WEBHOOK_NOT_CONFIGURED',
+					})
+					.where(eq(notificationOutbox.id, item.id))
+					.run();
 				continue;
 			}
 			warnedMissingWebhook = false;
 			// 送信の間隔を空ける（レート制限に掛からないように）
 			const wait = lastSentAt + minSendIntervalMs - now().getTime();
-			if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+			if (wait > 0) {
+				try {
+					await sleep(wait, undefined, { signal: stopController.signal });
+				} catch {
+					return;
+				}
+			}
 			lastSentAt = now().getTime();
 			let result: Awaited<ReturnType<DiscordClient['send']>>;
 			try {
@@ -312,15 +331,26 @@ export function createNotifier(options: NotifierOptions) {
 	/** 1 回分の処理。前の処理が終わっていなければ待つ（並行して送らない） */
 	function tick(): Promise<void> {
 		if (running) return running;
+		if (stopping) return Promise.resolve();
 		running = (async () => {
 			try {
 				const settings = readSettings({ db });
 				if (!settings.discord_notification) {
 					since = now();
+					// 無効の間は送らない。積んであった通知も、後で有効にしたときに遅れて送らない
+					db.update(notificationOutbox)
+						.set({ status: 'skipped', nextRetryAt: null })
+						.where(
+							and(
+								eq(notificationOutbox.destination, DESTINATION),
+								eq(notificationOutbox.status, 'pending'),
+							),
+						)
+						.run();
 					return;
 				}
-				enqueue(settings.retry_max_attempts);
-				await deliver(settings.retry_max_attempts);
+				enqueue();
+				await deliver();
 			} catch (error) {
 				// 通知の失敗で録画やサーバーを止めない（§18.3）
 				logger.error({ err: error, errorCode: 'NOTIFIER_FAILED' }, '通知の処理に失敗しました');
@@ -341,6 +371,8 @@ export function createNotifier(options: NotifierOptions) {
 		},
 		/** 止める。送信中の処理が終わるのを待つ */
 		async stop() {
+			stopping = true;
+			stopController.abort();
 			if (timer) clearInterval(timer);
 			timer = undefined;
 			await running;

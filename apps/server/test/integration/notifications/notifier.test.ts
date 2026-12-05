@@ -200,6 +200,35 @@ describe('Discord 通知（Outbox）', () => {
 		expect(outbox()[0]?.status).toBe('skipped');
 	});
 
+	it('無効にしたら、積んであった通知も送らない', async () => {
+		enable();
+		addEvent('recording.finished', { status: 'completed' }, addRecording());
+		const n = notifier({ readWebhookUrl: async () => null });
+		await n.tick();
+		expect(outbox()[0]?.status).toBe('pending');
+		enable(false);
+		await n.tick();
+		expect(outbox()[0]?.status).toBe('skipped');
+	});
+
+	it('停止すると、送信どうしの待ちを打ち切ってすぐに終わる', async () => {
+		enable();
+		clock = new Date();
+		addEvent('recording.finished', { status: 'completed' }, addRecording());
+		addEvent('recording.finished', { status: 'partial' }, addRecording());
+		const n = notifier({ now: () => new Date(), minSendIntervalMs: 60_000 });
+		const ticking = n.tick();
+		await waitFor(
+			() => sent.length,
+			(count) => count === 1,
+		);
+		const startedAt = Date.now();
+		await n.stop();
+		await ticking;
+		expect(Date.now() - startedAt).toBeLessThan(1_000);
+		expect(sent).toHaveLength(1);
+	});
+
 	it('無効の間の記録は、有効にしても送らない', async () => {
 		enable(false);
 		addEvent('recording.finished', { status: 'completed' }, addRecording());
@@ -220,9 +249,11 @@ describe('Discord 通知（Outbox）', () => {
 		expect(sent).toHaveLength(0);
 		expect(outbox()[0]).toMatchObject({ status: 'pending', lastError: 'WEBHOOK_NOT_CONFIGURED' });
 
+		// 未登録の間は回数に数えない
+		expect(outbox()[0]?.attemptCount).toBe(0);
 		results = [{ ok: false, permanent: false, code: 'HTTP_500' }];
 		const withUrl = notifier();
-		clock = new Date(clock.getTime() + 60_000);
+		clock = new Date(clock.getTime() + 6 * 60_000);
 		await withUrl.tick();
 		const text = JSON.stringify(log.lines());
 		expect(text).toContain('NOTIFICATION_FAILED');

@@ -8,6 +8,12 @@ import { isSameProcess, type ProcessInspection } from './process-identity';
  * 記録したプロセス開始時刻と OS 上の開始時刻が一致した場合に限ってシグナルを送る。
  */
 
+/**
+ * 前回の録画プロセスが止まったことを確かめられないまま中断としたジョブの errorCode。
+ * プロセスが動き続けているかもしれないため、再実行（retry API）で二重に起動しない
+ */
+export const ORPHAN_UNVERIFIED = 'ORPHAN_UNVERIFIED';
+
 type RecordedProcess = {
 	processId: number | null;
 	processStartedAt: Date | null;

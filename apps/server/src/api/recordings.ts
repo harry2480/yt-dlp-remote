@@ -231,6 +231,14 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 						'RECORDING_CONFLICT',
 						'同じ動画の録画または予約が既に登録されています',
 					);
+				case 'orphan_unverified':
+					return errorResponse(
+						c,
+						409,
+						'RECORDING_NOT_RETRYABLE',
+						'前回の録画プロセスが止まったことを確かめられていないため、再実行できません',
+						{ reason: 'orphan_unverified' },
+					);
 				case 'end_passed':
 					return errorResponse(
 						c,

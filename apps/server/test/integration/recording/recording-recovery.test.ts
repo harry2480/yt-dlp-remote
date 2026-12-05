@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { RecordingStatus } from '@app/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../../../src/app';
 import {
 	events,
 	recordingAttempts,
@@ -22,6 +23,7 @@ import {
 import { createScheduler } from '../../../src/scheduler/scheduler';
 import { temporaryAttemptDirectory } from '../../../src/storage/layout';
 import { createRecordingWorker, type RecordingWorker } from '../../../src/workers/recording-worker';
+import { authenticatedHeaders } from '../../helpers/auth';
 import { createMockEngine, waitFor } from '../../helpers/mock-engine';
 import { createTempDatabase } from '../../helpers/temp-database';
 
@@ -62,6 +64,7 @@ describe('再起動時の復旧', () => {
 		onSignal?: (pgid: number, signal: 'SIGINT' | 'SIGKILL') => void;
 		gracefulStopTimeoutMs?: number;
 		realSignals?: boolean;
+		groupAlive?: (pgid: number) => boolean;
 	}) {
 		worker = createRecordingWorker({
 			db: t.db,
@@ -71,8 +74,11 @@ describe('再起動時の復旧', () => {
 			pollIntervalMs: 50,
 			gracefulStopTimeoutMs: options.gracefulStopTimeoutMs ?? 300,
 			recoveryPollIntervalMs: 20,
+			orphanKillWaitMs: 100,
 			retryPolicy: { maxAttempts: 0, initialDelayMs: 10, maxDelayMs: 10 },
 			processInspector: options.inspector,
+			// 実在するプロセスグループを見ないよう、既定では残っていないものとする
+			isProcessGroupAlive: options.realSignals ? undefined : (options.groupAlive ?? (() => false)),
 			signalProcessGroup: options.realSignals
 				? undefined
 				: (pgid, signal) => {
@@ -204,6 +210,77 @@ describe('再起動時の復旧', () => {
 		expect(signals.map((s) => s.signal)).toEqual(['SIGINT', 'SIGKILL']);
 	});
 
+	it('リーダーが終わっても同じグループのプロセスが残っていれば、グループが終わるまでファイルを動かさない', async () => {
+		const job = insertActive(1);
+		const pid = 50_001;
+		let groupAlive = true;
+		const { inspector, set } = fakeInspector({
+			[pid]: { state: 'running', startedAt: PROCESS_STARTED_AT },
+		});
+		const signals: { pgid: number; signal: string }[] = [];
+		await createWorker({
+			inspector,
+			signals,
+			gracefulStopTimeoutMs: 100,
+			groupAlive: () => groupAlive,
+			onSignal: (_pgid, signal) => {
+				// SIGINT でリーダー（yt-dlp）だけが終わり、ffmpeg は SIGKILL まで残る
+				set(pid, { state: 'not_found' });
+				if (signal === 'SIGKILL') groupAlive = false;
+			},
+		}).recover();
+		expect(signals.map((s) => s.signal)).toEqual(['SIGINT', 'SIGKILL']);
+		expect(recording(job.id)).toMatchObject({
+			status: 'interrupted',
+			errorCode: 'INTERRUPTED_BY_RESTART',
+		});
+		expect(filesOf(job.id)).toHaveLength(1);
+	});
+
+	it('止まったことを確かめられなければ、ファイルを動かさず、再実行も受け付けない', async () => {
+		const job = insertActive(1);
+		const pid = 50_001;
+		const { inspector } = fakeInspector({
+			[pid]: { state: 'running', startedAt: PROCESS_STARTED_AT },
+		});
+		// シグナルを無視し続ける
+		await createWorker({ inspector, signals: [], gracefulStopTimeoutMs: 50 }).recover();
+		expect(recording(job.id)).toMatchObject({
+			status: 'interrupted',
+			errorCode: 'ORPHAN_UNVERIFIED',
+		});
+		expect(existsSync(job.tempFile ?? '')).toBe(true);
+		expect(filesOf(job.id)).toHaveLength(0);
+		const app = createApp({ db: t.db, logger });
+		const res = await app.request(`/api/v1/recordings/${job.id}/retry`, {
+			method: 'POST',
+			headers: authenticatedHeaders(t.db),
+		});
+		expect(res.status).toBe(409);
+		expect(((await res.json()) as { error: { details: unknown } }).error.details).toEqual({
+			reason: 'orphan_unverified',
+		});
+	});
+
+	it('shutdown は実行中の復旧が終わるのを待つ', async () => {
+		const job = insertActive(1);
+		const pid = 50_001;
+		const { inspector, set } = fakeInspector({
+			[pid]: { state: 'running', startedAt: PROCESS_STARTED_AT },
+		});
+		const current = createWorker({
+			inspector,
+			signals: [],
+			gracefulStopTimeoutMs: 1_000,
+			onSignal: () => setTimeout(() => set(pid, { state: 'not_found' }), 200),
+		});
+		current.start();
+		await current.shutdown();
+		worker = undefined;
+		expect(recording(job.id)?.status).toBe('interrupted');
+		expect(attemptOf(job.id)?.finishedAt).toEqual(expect.any(Date));
+	});
+
 	it('PID が別のプロセスに再利用されていれば、シグナルを送らずに interrupted にする', async () => {
 		const job = insertActive(1);
 		const { inspector } = fakeInspector({
@@ -225,7 +302,10 @@ describe('再起動時の復旧', () => {
 		const signals: { pgid: number; signal: string }[] = [];
 		await createWorker({ inspector, signals }).recover();
 		expect(signals).toEqual([]);
-		expect(recording(job.id)?.status).toBe('interrupted');
+		expect(recording(job.id)).toMatchObject({
+			status: 'interrupted',
+			errorCode: 'ORPHAN_UNVERIFIED',
+		});
 		// 書き込み中かもしれないため、一時ディレクトリに残す（削除もしない）
 		expect(filesOf(job.id)).toHaveLength(0);
 		expect(existsSync(job.tempFile ?? '')).toBe(true);

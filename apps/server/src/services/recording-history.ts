@@ -11,6 +11,7 @@ import type {
 import { and, asc, count, desc, eq, inArray, ne, type SQL, sql } from 'drizzle-orm';
 import { type AppDatabase, isActiveVideoConflict } from '../database/client';
 import { events, recordingAttempts, recordingFiles, recordings } from '../database/schema';
+import { ORPHAN_UNVERIFIED } from '../recording/recovery-policy';
 import { canTransition, isTerminalStatus } from '../recording/status-transition';
 import { assertWithinRoot, PathOutsideRootError } from '../storage/safe-path';
 import { toEndCondition } from './schedule-service';
@@ -191,10 +192,11 @@ type RetryResult =
 	| { ok: true; status: RecordingStatus }
 	| { ok: false; error: 'not_found' | 'conflict' }
 	| { ok: false; error: 'not_retryable'; status: RecordingStatus }
-	| { ok: false; error: 'end_passed' };
+	| { ok: false; error: 'end_passed' }
+	| { ok: false; error: 'orphan_unverified' };
 
 function retryability(
-	row: Pick<RecordingRow, 'status' | 'endType' | 'endAt'> | undefined,
+	row: Pick<RecordingRow, 'status' | 'endType' | 'endAt' | 'errorCode'> | undefined,
 	now: Date,
 ): RetryResult | undefined {
 	if (!row) return { ok: false, error: 'not_found' };
@@ -205,6 +207,8 @@ function retryability(
 	if (row.endType === 'end_at' && row.endAt && row.endAt.getTime() <= now.getTime()) {
 		return { ok: false, error: 'end_passed' };
 	}
+	// 前回の録画プロセスが止まったと確かめられていない。動いていれば二重に録画することになる
+	if (row.errorCode === ORPHAN_UNVERIFIED) return { ok: false, error: 'orphan_unverified' };
 	return undefined;
 }
 
@@ -213,7 +217,12 @@ export function checkRetryable(deps: ServiceDeps, id: string): RetryResult | und
 	const now = (deps.now ?? (() => new Date()))();
 	return retryability(
 		deps.db
-			.select({ status: recordings.status, endType: recordings.endType, endAt: recordings.endAt })
+			.select({
+				status: recordings.status,
+				endType: recordings.endType,
+				endAt: recordings.endAt,
+				errorCode: recordings.errorCode,
+			})
 			.from(recordings)
 			.where(eq(recordings.id, id))
 			.get(),

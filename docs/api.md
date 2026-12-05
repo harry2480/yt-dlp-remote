@@ -66,6 +66,18 @@
 
 初回の管理者設定はMac上のローカルセットアップコマンドで行い、APIからは行いません（§15.2）。
 
+```sh
+pnpm --filter server admin:set-password            # 対話入力（エコーしない）
+printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
+```
+
+- パスワードは 12〜256 文字。Argon2id（m=19456, t=2, p=1）のハッシュだけを `settings` に保存します。変更すると既存のセッションはすべて失効します。
+- `POST /auth/login`（`{ "password": "..." }`）に成功すると `__Host-ytlr_session` Cookie（HttpOnly・Secure・SameSite=Strict・Path=/、有効期限 30 日）を発行します。DB にはトークンの SHA-256 ハッシュだけを保存します。
+- 失敗が 15 分間に 5 回に達すると、`429`（`TOO_MANY_LOGIN_ATTEMPTS`、`Retry-After` 付き）を返します。単一ユーザーのため接続元を問わず合算します。
+- 管理者パスワードが未登録の場合は `503`（`ADMIN_NOT_CONFIGURED`）を返します。
+- 認証 API 以外（現時点では録画 API）は有効なセッションが無いと `401`（`UNAUTHENTICATED`）を返します。
+- 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返します（§15.4）。
+
 ## 3. 録画API
 
 | Method | Endpoint                                 | 用途                                   |

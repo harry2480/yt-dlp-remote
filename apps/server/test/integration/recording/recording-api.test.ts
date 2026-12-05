@@ -13,6 +13,7 @@ import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
 import { createSpawnRecordingEngine } from '../../../src/recording/engine';
 import { createRecordingWorker, type RecordingWorker } from '../../../src/workers/recording-worker';
+import { authenticatedHeaders } from '../../helpers/auth';
 import { createMockEngine, type MockScenario, waitFor } from '../../helpers/mock-engine';
 import { createTempDatabase } from '../../helpers/temp-database';
 
@@ -67,7 +68,7 @@ describe('即時録画 API と録画ワーカー', () => {
 	function post(app: ReturnType<typeof setup>, body: unknown) {
 		return app.request('/api/v1/recordings', {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			headers: { 'Content-Type': 'application/json', ...authenticatedHeaders(t.db) },
 			body: JSON.stringify(body),
 		});
 	}
@@ -125,7 +126,11 @@ describe('即時録画 API と録画ワーカー', () => {
 		it('入力形式が不正なら 400 を返す', async () => {
 			const app = createApp({ db: t.db, logger });
 			expect((await post(app, { url: URL_INPUT, quality: '8k' })).status).toBe(400);
-			const res = await app.request('/api/v1/recordings', { method: 'POST', body: 'not json' });
+			const res = await app.request('/api/v1/recordings', {
+				method: 'POST',
+				headers: authenticatedHeaders(t.db),
+				body: 'not json',
+			});
 			expect(res.status).toBe(400);
 		});
 	});

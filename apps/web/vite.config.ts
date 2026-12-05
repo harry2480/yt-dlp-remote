@@ -13,6 +13,18 @@ export default defineConfig({
 			'@': path.resolve(import.meta.dirname, './src'),
 		},
 	},
+	build: {
+		rollupOptions: {
+			// Service Worker は画面とは別の入口にし、スコープがサイト全体になるよう /sw.js に出力する
+			input: {
+				index: path.resolve(import.meta.dirname, 'index.html'),
+				sw: path.resolve(import.meta.dirname, 'src/pwa/sw.ts'),
+			},
+			output: {
+				entryFileNames: (chunk) => (chunk.name === 'sw' ? 'sw.js' : 'assets/[name]-[hash].js'),
+			},
+		},
+	},
 	server: {
 		host: '127.0.0.1',
 		proxy: {

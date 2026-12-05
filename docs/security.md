@@ -58,6 +58,7 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
     - インラインのスクリプト・スタイルと `eval` は許しません。
     - 外部から読むのはサムネイル画像（`i.ytimg.com`）だけです。
   - それ以外（API の JSON・SSE・アセット）：`default-src 'none'; frame-ancestors 'none'`。
+  - Service Worker（`/sw.js`）：`default-src 'none'; connect-src 'self'; frame-ancestors 'none'`。Worker にはスクリプトの応答の CSP が適用されるため、静的アセットとページを取るのに要る同一オリジンへの接続だけを許します。
   - あわせて次のヘッダーを付けます。
     - `X-Content-Type-Options: nosniff`
     - `X-Frame-Options: DENY`
@@ -69,6 +70,13 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
   - サムネイルは `https://i.ytimg.com/` の URL だけを使います。
 - 任意のHTMLを挿入しません。画面のコードで `dangerouslySetInnerHTML`・`innerHTML` などを使わないことを、テストで確かめます。
 - CORSを許可しません。`Access-Control-Allow-*` ヘッダーを返さないため、別オリジンのページからは API の応答を読めません。
+
+### 4.1 PWA のキャッシュ（§13.1）
+
+- Service Worker（`apps/web/src/pwa/`）がキャッシュするのは、ビルド結果の `assets/`（ファイル名にハッシュ付き）と、アイコン・マニフェスト・オフライン画面だけです。
+- API の応答（認証・セッション・API トークン・設定・録画動画・変更系を含む）、画面の HTML、別オリジンの画像、Range 付きの要求、`Cache-Control: no-store`・`private` の応答、Cookie を設定する応答はキャッシュしません。方針は `cache-policy.ts` にまとめ、単体テストで確かめます。
+- 画面の移動は常にネットワークから取り、つながらないときだけオフライン画面（「Macに接続できません」、§12.9）を返します。
+- Service Worker は本番のビルドだけで登録します。
 
 ## 5. コマンドインジェクション対策（yt-dlp・FFmpeg）
 

@@ -14,6 +14,7 @@ import { readSettings } from '../services/settings-service';
 import type { CapacityStatus } from '../storage/capacity';
 import type { DependencyChecker } from '../system/dependencies';
 import { sleepActivity } from '../system/sleep-activity';
+import type { TailscaleChecker } from '../system/tailscale';
 import { errorResponse } from './errors';
 
 /**
@@ -32,6 +33,8 @@ type SystemRoutesDeps = {
 	dependencies?: DependencyChecker;
 	/** スリープ防止の状態（§16.3） */
 	powerStatus?: () => PowerStatusResponse;
+	/** Tailscale の状態（§11.5・§22.3）。認証の無い /health には出さない */
+	tailscale?: TailscaleChecker;
 	now?: () => Date;
 };
 
@@ -40,7 +43,9 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 	const now = deps.now ?? (() => new Date());
 	const startedAt = deps.startedAt ?? now();
 
-	app.get('/', (c) => {
+	app.get('/', async (c) => {
+		// CLI の確認は失敗しても「不明」で返る（例外を投げない）
+		const tailscale = deps.tailscale ? await deps.tailscale.check() : null;
 		const at = now();
 		const activeRecordings =
 			deps.db
@@ -58,6 +63,7 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 			platform: process.platform,
 			activeRecordings,
 			power: deps.powerStatus?.() ?? null,
+			tailscale,
 		});
 	});
 

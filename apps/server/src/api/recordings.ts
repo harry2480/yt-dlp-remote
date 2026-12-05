@@ -440,6 +440,7 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 	}
 
 	app.get('/:id/files/:fileId/video', (c) => serveFile(c, 'play'));
+	app.get('/:id/files/:fileId/download', (c) => serveFile(c, 'download'));
 
 	return app;
 }

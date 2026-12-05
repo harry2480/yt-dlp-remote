@@ -282,4 +282,56 @@ describe('録画ファイルの再生 API（Range Request）', () => {
 		expect(body.files.find((f) => f.id === mp4.id)?.playable).toBe(true);
 		expect(body.files.find((f) => f.id === mkv.id)?.playable).toBe(false);
 	});
+
+	describe('ダウンロード（GET /recordings/:id/files/:fileId/download）', () => {
+		function downloadUrl(recordingId: string, fileId: string) {
+			return `/api/v1/recordings/${recordingId}/files/${fileId}/download`;
+		}
+
+		it('完成ファイルを attachment で返し、日本語のファイル名も渡す', async () => {
+			const id = insertRecording();
+			const file = insertFile(id, { name: '配信 "テスト".mp4' });
+			const res = await request(downloadUrl(id, file.id));
+			expect(res.status).toBe(200);
+			const disposition = res.headers.get('Content-Disposition') ?? '';
+			expect(disposition).toMatch(/^attachment; filename="[\x20-\x7e]+"; filename\*=UTF-8''/);
+			expect(disposition).toContain(encodeURIComponent('配信'));
+			expect(disposition).not.toMatch(/[\r\n]/);
+			expect(Buffer.from(await res.arrayBuffer())).toEqual(CONTENT);
+		});
+
+		it('ブラウザで再生できない形式もダウンロードでき、範囲を指定して再開できる', async () => {
+			const id = insertRecording();
+			const file = insertFile(id, { name: 'a.mkv', containerFormat: 'mkv' });
+			const res = await request(downloadUrl(id, file.id), { range: 'bytes=50-' });
+			expect(res.status).toBe(206);
+			expect(res.headers.get('Content-Type')).toBe('video/x-matroska');
+			expect(Buffer.from(await res.arrayBuffer())).toEqual(CONTENT.subarray(50));
+		});
+
+		it('録画中・後処理中の録画のファイルはダウンロードできない', async () => {
+			for (const status of ['recording', 'stopping', 'processing'] as const) {
+				const id = insertRecording(status);
+				const file = insertFile(id, { directory: 'partial' });
+				const res = await request(downloadUrl(id, file.id));
+				expect(res.status).toBe(409);
+			}
+		});
+
+		it('部分ファイル・一時ディレクトリ・保存先の外のファイルは返さない', async () => {
+			const id = insertRecording('failed');
+			const part = insertFile(id, {
+				directory: 'partial',
+				name: 'a.mp4.part',
+				fileType: 'partial',
+			});
+			const temporary = insertFile(id, { directory: path.join('temporary', id, 'attempt-1') });
+			const outside = path.join(t.dir, 'outside.mp4');
+			writeFileSync(outside, CONTENT);
+			const outsideFile = insertFile(id, { filePath: outside });
+			for (const file of [part, temporary, outsideFile]) {
+				expect((await request(downloadUrl(id, file.id))).status).toBe(403);
+			}
+		});
+	});
 });

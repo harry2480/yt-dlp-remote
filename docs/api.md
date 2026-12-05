@@ -60,6 +60,12 @@
 | `STORAGE_FULL`            | 507  | 保存先の空き容量不足（`details` に空き容量と必要量） |
 | `STORAGE_CHECK_FAILED`    | 503  | 保存先の空き容量を確かめられない                     |
 | `TOO_MANY_CONNECTIONS`    | 503  | SSE の同時接続数の上限に達した                       |
+| `RECORDING_NOT_RETRYABLE` | 409  | 失敗・中断以外の録画を再実行しようとした             |
+| `RECORDING_ACTIVE`        | 409  | 未終了の録画の履歴・ファイルを削除しようとした       |
+| `RECORDING_HAS_FILES`     | 409  | ファイルが残る録画の履歴を削除しようとした           |
+| `FILE_NOT_FOUND`          | 404  | 録画ファイルが存在しない                             |
+| `FILE_NOT_DELETABLE`      | 409  | 削除できる場所にないファイルを削除しようとした       |
+| `STORAGE_UNAVAILABLE`     | 503  | 保存先が設定されていない                             |
 | `INTERNAL_ERROR`          | 500  | 内部エラー                                           |
 
 ## 2. 認証API
@@ -135,7 +141,33 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
   - 実行前（`queued`）のジョブは、そのまま `cancelled` にします。
   - 停止理由は `user_requested` として記録し、自動で再試行しません（§7.5）。停止後に有効なファイルがあれば `completed` になります。
   - 既に `stopping` のジョブには同じ応答を返します。終了済みのジョブと、後処理中（`processing`）のジョブには `409`（`RECORDING_NOT_STOPPABLE`）、存在しないジョブには `404`（`RECORDING_NOT_FOUND`）を返します。
-- `POST /recordings/:id/retry`：再実行の対象状態は未決です（案：`failed` / `partial` / `interrupted` / `missed`）。手動停止済みのジョブは自動リトライしません（§7.5）。
+- `POST /recordings/:id/retry`：失敗（`failed`）・中断（`interrupted`）した録画ジョブを、同じ設定のまま `queued` に戻し、`202` と `{ "id", "status" }` を返します。
+  - 対象は状態遷移表で `queued` へ戻せる `failed` / `interrupted` だけです。`partial` / `missed` / `completed` / `cancelled` と未終了のジョブには `409`（`RECORDING_NOT_RETRYABLE`、`details.status`）を返します。終了時刻（`end_at`）を過ぎた録画も、すぐ `missed` になるため `409`（`RECORDING_NOT_RETRYABLE`、`details.reason: "end_passed"`）を返します。`partial` と `missed` を対象に加えるかは未決です（§7）。
+  - 自動リトライの回数（`retryCount`）、前回のエラー、停止理由、開始・終了日時を消します。待機期限は再実行した時刻から数えます。試行番号は前回の続きから振ります。
+  - 同じ動画の未終了の録画があれば `409`（`RECORDING_CONFLICT`）を返します（§9.11）。空き容量が不足していれば `507`（`STORAGE_FULL`）を返します。
+  - 手動停止済みのジョブは自動リトライしません（§7.5）。利用者がこの API で再実行することはできます。
+
+### 3.3 一覧・詳細・ログ
+
+- `GET /recordings`：`{ items, total }` を返します。`total` は絞り込み後の総数です。
+  - 絞り込み：`status`（カンマ区切りで複数指定）、`videoId`（11文字の動画ID）、`title`（タイトルの部分一致。`%` と `_` は文字として扱う）。
+  - 並び替え：`sort` は `createdAt`（既定）/ `startedAt` / `finishedAt` / `size`（削除していないファイルの合計サイズ）、`order` は `desc`（既定）/ `asc`。未開始・未終了で日時が無い録画は、向きにかかわらず末尾に置きます。
+  - ページネーション：`limit`（既定 100、最大 500）と `offset` のオフセット方式です。
+- `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。
+- `GET /recordings/:id/logs`：試行ごとの結果（`attempts`）と、録画に関するイベント（`events`、新しいもの 1,000 件までを古い順に）を返します。yt-dlp の出力そのものは保存しておらず、返しません。
+
+### 3.4 履歴とファイルの削除
+
+録画履歴の削除と動画ファイルの削除は別の API です（§FR-011）。
+
+- `DELETE /recordings/:id/files/:fileId`：ファイルを削除し、`200` とファイルを返します。
+  - 終了した録画の、保存先ルートの `recordings/` か `partial/` にある通常のファイルだけを削除します。未終了（録画中・後処理中を含む）の録画のファイルには `409`（`RECORDING_ACTIVE`）、一時ディレクトリ（`temporary/`）・保存先の外・シンボリックリンクには `409`（`FILE_NOT_DELETABLE`）を返します（§15.7）。
+  - パスはリクエストで受け取らず、DB のファイルIDから引きます。別の録画のファイルIDには `404`（`FILE_NOT_FOUND`）を返します。
+  - ファイルの行は消さず `availabilityStatus` を `deleted` にします。削除済みのファイルに再送しても同じ応答を返します。ファイルが既に無い場合も `deleted` にします。
+- `DELETE /recordings/:id`：録画履歴を削除し、`204` を返します。動画ファイルは削除しません。
+  - 削除していないファイルが残っている録画には `409`（`RECORDING_HAS_FILES`、`details.fileIds`）を返します。ファイルの行を消すと、そのファイルを API（ファイルID）から管理できなくなるためです。先にファイルを削除します。
+  - 未終了の録画には `409`（`RECORDING_ACTIVE`）を返します。
+  - 試行の記録は一緒に削除し、イベントは録画との関連を外して残します。削除したことを `recording.history_deleted` イベントに残します。
 
 ## 4. 予約API
 
@@ -264,6 +296,8 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 
 - エラーレスポンスの具体的なJSON形式
 - 冪等性キーの仕組み：予約 API は DB の一意制約と内容の一致で扱う（§4.3）。録画 API の扱いは未決
-- ページネーションの方式（カーソル方式かオフセット方式か）
+- ページネーションの方式：録画・予約の一覧はオフセット方式（`limit` / `offset`）で実装済み。件数が増えた場合にカーソル方式へ移るかは未決
+- 再実行の対象に `partial` / `missed` を加えるか（現在は `failed` / `interrupted` のみ）
+- ファイルが残る録画の履歴を、ファイルを残したまま消せるようにするか（論理削除など。現在は先にファイルの削除を求める）
 - APIトークンのスコープ一覧
 - APIバージョニングの移行方針（`/api/v2` を併存させるかどうか）

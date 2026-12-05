@@ -28,6 +28,8 @@ type AppDeps = {
 	sseHeartbeatIntervalMs?: number;
 	/** 保存先の空き容量の監視。録画の受付前に確かめる（§8.5） */
 	storage?: Pick<StorageMonitor, 'current'>;
+	/** 録画データの保存先ルート。録画ファイルの削除はこの配下に限る（§15.7） */
+	storageRoot?: string;
 };
 
 /** セッションなしで使える API（§15.2）。これ以外の API はすべてセッションが必要 */
@@ -74,6 +76,7 @@ export function createApp(deps: AppDeps) {
 			onRecordingStopRequested: deps.onRecordingStopRequested,
 			publish,
 			checkStorage: storage ? () => storage.current() : undefined,
+			storageRoot: deps.storageRoot,
 		}),
 	);
 	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db, publish }));

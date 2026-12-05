@@ -41,3 +41,78 @@ export type CreateRecordingResponse = z.infer<typeof createRecordingResponseSche
 export type ApiErrorResponse = {
 	error: { code: string; message: string; details?: unknown };
 };
+
+/** 録画ファイルの応答。サーバー上の絶対パスは返さず、ファイル名と置き場所だけを返す（§15.7） */
+export type RecordingFileResponse = {
+	id: string;
+	attemptId: string | null;
+	fileName: string;
+	/** 保存先ルートからのディレクトリ（recordings / partial など）。ルート外なら null */
+	directory: string | null;
+	fileType: string;
+	containerFormat: string | null;
+	fileSize: number | null;
+	durationSeconds: number | null;
+	verificationStatus: string;
+	availabilityStatus: string;
+	createdAt: string;
+	updatedAt: string;
+};
+
+/** 録画の応答（一覧・詳細） */
+export type RecordingResponse = {
+	id: string;
+	scheduleId: string | null;
+	videoId: string;
+	url: string;
+	title: string | null;
+	channelName: string | null;
+	thumbnailUrl: string | null;
+	status: (typeof RECORDING_STATUSES)[number];
+	quality: (typeof RECORDING_QUALITIES)[number];
+	actualQuality: string | null;
+	liveFromStart: boolean;
+	waitForLive: boolean;
+	maxWaitSeconds: number | null;
+	endCondition: z.infer<typeof endConditionSchema>;
+	notificationEnabled: boolean;
+	stopReason: string | null;
+	retryCount: number;
+	errorCode: string | null;
+	errorMessage: string | null;
+	/** 削除していないファイルの合計サイズ（バイト） */
+	totalFileSize: number;
+	/** 以下の日時はすべて UTC の ISO 8601 */
+	requestedAt: string;
+	startedAt: string | null;
+	finishedAt: string | null;
+	createdAt: string;
+	updatedAt: string;
+};
+
+/** GET /api/v1/recordings/:id の応答 */
+export type RecordingDetailResponse = RecordingResponse & { files: RecordingFileResponse[] };
+
+/** GET /api/v1/recordings の応答 */
+export type RecordingListResponse = { items: RecordingResponse[]; total: number };
+
+/** GET /api/v1/recordings/:id/logs の応答 */
+export type RecordingLogsResponse = {
+	attempts: {
+		id: string;
+		attemptNumber: number;
+		status: string;
+		startedAt: string | null;
+		finishedAt: string | null;
+		exitCode: number | null;
+		exitSignal: string | null;
+		errorMessage: string | null;
+	}[];
+	events: {
+		id: string;
+		eventType: string;
+		severity: string;
+		payload: unknown;
+		createdAt: string;
+	}[];
+};

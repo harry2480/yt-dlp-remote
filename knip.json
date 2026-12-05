@@ -1,4 +1,10 @@
 {
 	"$schema": "https://unpkg.com/knip@5/schema.json",
-	"ignoreDependencies": ["supabase", "vercel"]
+	"ignoreDependencies": ["supabase", "vercel"],
+	"workspaces": {
+		"apps/web": {
+			"entry": ["src/pwa/sw.ts"],
+			"ignore": ["public/**"]
+		}
+	}
 }

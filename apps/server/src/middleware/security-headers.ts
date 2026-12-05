@@ -27,14 +27,29 @@ const WEB_CONTENT_SECURITY_POLICY = [
 /** HTML 以外（API の JSON・SSE・静的アセット）には何も読み込ませない */
 const RESOURCE_CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'";
 
+/**
+ * Service Worker（/sw.js）の CSP。Worker にはスクリプトの応答に付いた CSP が適用されるため、
+ * 静的アセットのキャッシュとページの取得に要る同一オリジンへの接続だけを許す（§13.1）
+ */
+const SERVICE_WORKER_PATH = '/sw.js';
+const SERVICE_WORKER_CONTENT_SECURITY_POLICY =
+	"default-src 'none'; connect-src 'self'; frame-ancestors 'none'";
+
 export function securityHeadersMiddleware(): MiddlewareHandler {
 	return async (c, next) => {
 		await next();
 		const headers = c.res.headers;
 		const isHtml = headers.get('Content-Type')?.startsWith('text/html') ?? false;
+		const isServiceWorker =
+			c.req.path === SERVICE_WORKER_PATH &&
+			(headers.get('Content-Type')?.startsWith('text/javascript') ?? false);
 		headers.set(
 			'Content-Security-Policy',
-			isHtml ? WEB_CONTENT_SECURITY_POLICY : RESOURCE_CONTENT_SECURITY_POLICY,
+			isHtml
+				? WEB_CONTENT_SECURITY_POLICY
+				: isServiceWorker
+					? SERVICE_WORKER_CONTENT_SECURITY_POLICY
+					: RESOURCE_CONTENT_SECURITY_POLICY,
 		);
 		headers.set('X-Content-Type-Options', 'nosniff');
 		headers.set('X-Frame-Options', 'DENY');

@@ -21,6 +21,7 @@ describe('Web のセキュリティ対策', () => {
 		mkdirSync(path.join(webRoot, 'assets'), { recursive: true });
 		writeFileSync(path.join(webRoot, 'index.html'), '<!doctype html><div id="root"></div>');
 		writeFileSync(path.join(webRoot, 'assets', 'index-abc123.js'), 'console.log(1)');
+		writeFileSync(path.join(webRoot, 'sw.js'), 'self.addEventListener("fetch", () => {})');
 	});
 
 	afterEach(() => {
@@ -68,6 +69,15 @@ describe('Web のセキュリティ対策', () => {
 				expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
 				expect(res.headers.get('Cross-Origin-Resource-Policy')).toBe('same-origin');
 			}
+		});
+
+		it('Service Worker（/sw.js）には、同一オリジンへの接続だけを許す', async () => {
+			const res = await setup().request('/sw.js');
+			expect(res.status).toBe(200);
+			expect(res.headers.get('Content-Security-Policy')).toBe(
+				"default-src 'none'; connect-src 'self'; frame-ancestors 'none'",
+			);
+			expect(res.headers.get('Cache-Control')).toBe('no-cache');
 		});
 	});
 

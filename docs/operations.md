@@ -276,3 +276,22 @@ pnpm --filter server db:backup list     # 一覧（名前・日時・理由）
 - スリープ防止の状態
 
 診断結果に機密情報を含めません。
+
+```sh
+scripts/doctor/doctor.sh          # または pnpm --filter server run doctor
+```
+
+- 項目ごとに `OK`・`注意`・`失敗`・`省略` を表示し、注意と失敗には対処の案内を添えます。
+- 失敗した項目が 1 つでもあれば、終了コード 1 を返します。
+- 診断は読み取りだけを行います。DB は読み取り専用で開き、自動修復はしません。
+- 表示するのは状態・バージョン・パスだけです。Tailscale や launchctl の出力はそのまま表示せず、接続状態や稼働状態だけを取り出します。
+- 項目ごとの確認内容：
+  - Node.js：LTS 版（偶数の版、22 以降）か
+  - yt-dlp・FFmpeg・FFprobe：設定した実行ファイルを起動し、バージョンを読めるか
+  - SQLite：DB があり、整合性の確認（`quick_check`）が通るか。未適用のマイグレーションがあれば注意
+  - 保存先の書き込み権限：保存先と `recordings/`・`temporary/`・`partial/` に書き込めるか
+  - ディスク空き容量：最低空き容量（設定）を下回れば失敗、その 2 倍を下回れば注意
+  - Tailscale：接続しているか。Tailscale Serve がこのサーバーのポートを公開しているか
+  - Web サーバー：ヘルスチェック（`/api/v1/health`）に応答するか
+  - LaunchAgent：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist` が登録され、動いているか
+  - スリープ防止：設定・電源・録画と予約の状況から防ぐべきかを判定し、caffeinate の状態と合っているか（サーバーが止まっていれば省略）

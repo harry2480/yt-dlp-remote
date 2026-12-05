@@ -10,7 +10,7 @@ import { inheritedEnv } from '../recording/engine';
 
 export type SleepPreventionMode = (typeof SLEEP_PREVENTION_MODES)[number];
 
-const CAFFEINATE_PATH = '/usr/bin/caffeinate';
+export const CAFFEINATE_PATH = '/usr/bin/caffeinate';
 const PMSET_PATH = '/usr/bin/pmset';
 
 export type PowerSource = {
@@ -73,7 +73,8 @@ export function parsePowerSource(output: string): PowerSource {
 
 type ReadPowerSource = () => Promise<PowerSource>;
 
-const readPowerSourceWithPmset: ReadPowerSource = () =>
+/** pmset で電源を読む。調べられなければ不明（null）を返す */
+export const readPowerSourceWithPmset: ReadPowerSource = () =>
 	new Promise((resolve) => {
 		execFile(
 			PMSET_PATH,

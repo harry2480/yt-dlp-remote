@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { RecordingQuality } from '@app/shared';
+import { YTDLP_PROGRESS_TEMPLATE } from './progress';
 import { isAudioOnly, toYtDlpFormat } from './quality';
 import { buildCanonicalWatchUrl } from './youtube-url';
 
@@ -42,7 +43,15 @@ export function buildYtDlpCommand(options: YtDlpCommandOptions): SpawnCommand {
 	assertAbsolutePath(options.outputTemplate, '出力先');
 	const url = buildCanonicalWatchUrl(options.videoId);
 
-	const args = ['--ignore-config', '--no-playlist', '--newline', '--no-overwrites'];
+	const args = [
+		'--ignore-config',
+		'--no-playlist',
+		'--newline',
+		// 進捗を JSON の 1 行で出させ、通常の端末向けの出力に頼らない（§7.4）
+		'--progress-template',
+		YTDLP_PROGRESS_TEMPLATE,
+		'--no-overwrites',
+	];
 	if (options.liveFromStart) {
 		args.push('--live-from-start');
 	}

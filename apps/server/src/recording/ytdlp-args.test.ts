@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { YTDLP_PROGRESS_TEMPLATE } from './progress';
 import { buildYtDlpCommand, type YtDlpCommandOptions } from './ytdlp-args';
 
 const base: YtDlpCommandOptions = {
@@ -17,6 +18,8 @@ describe('buildYtDlpCommand', () => {
 			'--ignore-config',
 			'--no-playlist',
 			'--newline',
+			'--progress-template',
+			YTDLP_PROGRESS_TEMPLATE,
 			'--no-overwrites',
 			'-f',
 			'bv*[height<=1080]+ba/b[height<=1080]',

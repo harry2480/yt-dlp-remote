@@ -5,6 +5,7 @@
 //     silent: 進捗行（[download]）を出さずにファイルを書き、正常終了する
 //     fragments: 断片ファイル（.f137.mp4.part-FragN）を残して異常終了する
 //     flaky: 1 回目の試行だけ動画を書いてからネットワークエラーで終了し、2 回目以降は正常終了する
+//   --progress-template があれば、進捗を [progress] {JSON} の行で出す（なければ [download] N bytes）
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
 //   MOCK_YTDLP_DELAY_MS: delayed-start での配信開始までの待機（既定 200）
 //   MOCK_YTDLP_ARGS_LOG: 受け取った引数を JSON で書き出すファイル
@@ -29,6 +30,27 @@ const videoId = new URL(url).searchParams.get('v');
 const template = args[args.indexOf('-o') + 1];
 const outputPath = template.replace('%(id)s', videoId).replace('%(ext)s', 'mp4');
 
+// --progress-template を受け取ったら、yt-dlp と同じく構造化した進捗行（[progress] {JSON}）を出す
+const structuredProgress = args.includes('--progress-template');
+function writeProgress(bytes) {
+	if (structuredProgress) {
+		const progress = {
+			status: 'downloading',
+			downloaded_bytes: bytes,
+			total_bytes: null,
+			total_bytes_estimate: 'NA',
+			speed: 51200,
+			eta: null,
+			elapsed: bytes / 51200,
+			fragment_index: bytes / 1024,
+			fragment_count: null,
+		};
+		process.stdout.write(`[progress] ${JSON.stringify(progress)}\n`);
+	} else {
+		process.stdout.write(`[download] ${bytes} bytes\n`);
+	}
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let progressTimer;
 
@@ -40,7 +62,7 @@ function startRecording(partial = false) {
 	progressTimer = setInterval(() => {
 		bytes += 1024;
 		appendFileSync(path, Buffer.alloc(1024));
-		process.stdout.write(`[download] ${bytes} bytes\n`);
+		writeProgress(bytes);
 	}, 20);
 }
 

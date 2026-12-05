@@ -72,8 +72,8 @@ export function inheritedEnv(): Record<string, string> {
 	return env;
 }
 
-/** yt-dlp がダウンロードを始めたことを示す出力 */
-const DOWNLOAD_STARTED = /^\[download\]/;
+/** yt-dlp がダウンロードを始めたことを示す出力（通常の出力か、構造化した進捗行） */
+const DOWNLOAD_STARTED = /^\[(?:download|progress)\]/;
 
 export function createSpawnRecordingEngine(options: SpawnRecordingEngineOptions): RecordingEngine {
 	const spawn = options.spawn ?? nodeSpawn;

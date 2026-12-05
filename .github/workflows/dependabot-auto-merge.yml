@@ -1,7 +1,9 @@
 name: Dependabot自動マージ
 
+# 公開リポジトリでは pull_request_target が既定で制限され、起動前に startup_failure になるため
+# pull_request で起動する。Dependabot が起動した実行でも permissions で書き込み権限を付与できる。
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions:

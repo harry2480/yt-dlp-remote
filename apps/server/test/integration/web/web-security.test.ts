@@ -71,6 +71,19 @@ describe('Web のセキュリティ対策', () => {
 		});
 	});
 
+	it('SSE と HEAD の応答にもセキュリティヘッダーを付ける', async () => {
+		const app = setup();
+		const sse = await app.request('/api/v1/events', { headers: authenticatedHeaders(t.db) });
+		expect(sse.headers.get('Content-Type')).toContain('text/event-stream');
+		expect(sse.headers.get('Content-Security-Policy')).toBe(
+			"default-src 'none'; frame-ancestors 'none'",
+		);
+		expect(sse.headers.get('X-Content-Type-Options')).toBe('nosniff');
+		await sse.body?.cancel();
+		const head = await app.request('/history', { method: 'HEAD' });
+		expect(head.headers.get('Content-Security-Policy')).toContain("script-src 'self'");
+	});
+
 	describe('CORS', () => {
 		it('別オリジンからの事前確認（preflight）を許可しない', async () => {
 			const res = await setup().request('/api/v1/recordings', {
@@ -97,33 +110,67 @@ describe('Web のセキュリティ対策', () => {
 	});
 
 	describe('CSRF（Cookie 認証の変更系リクエスト）', () => {
+		/** 対照の同一オリジンの要求と同じ本文・Content-Type で送り、拒否の理由が送信元だけになるようにする */
+		const CHANGE = JSON.stringify({ default_quality: '720p' });
+
 		/** 有効なセッション Cookie を持ったまま、別サイトから送られた要求 */
 		function crossSiteHeaders(extra: Record<string, string>): Record<string, string> {
 			const { Cookie } = authenticatedHeaders(t.db);
-			return { Cookie: Cookie ?? '', 'Content-Type': 'text/plain', ...extra };
+			return { Cookie: Cookie ?? '', 'Content-Type': 'application/json', ...extra };
+		}
+
+		async function savedQuality(app: ReturnType<typeof setup>): Promise<string> {
+			const res = await app.request('/api/v1/settings', { headers: authenticatedHeaders(t.db) });
+			return ((await res.json()) as { settings: { default_quality: string } }).settings
+				.default_quality;
 		}
 
 		it.each([
 			['別オリジンの Origin', { Origin: EVIL_ORIGIN }],
+			['末尾が似た別ホストの Origin', { Origin: 'http://localhost.evil.example' }],
 			['Origin: null（サンドボックスやリダイレクト経由）', { Origin: 'null' }],
 			['Origin が無く、Sec-Fetch-Site が cross-site', { 'Sec-Fetch-Site': 'cross-site' }],
 			['Origin が無く、Sec-Fetch-Site が same-site', { 'Sec-Fetch-Site': 'same-site' }],
 			['Origin も Sec-Fetch-Site も無い', {}],
-		])('%s からの録画の登録を 403 で拒否し、何も登録しない', async (_name, headers) => {
+		])('%s からの設定の変更を 403 で拒否し、何も変えない', async (_name, headers) => {
 			const app = setup();
-			const res = await app.request('/api/v1/recordings', {
-				method: 'POST',
+			const res = await app.request('/api/v1/settings', {
+				method: 'PATCH',
 				headers: crossSiteHeaders(headers),
-				body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }),
+				body: CHANGE,
 			});
 			expect(res.status).toBe(403);
 			expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
 				'ORIGIN_NOT_ALLOWED',
 			);
-			const list = await app.request('/api/v1/recordings', {
-				headers: authenticatedHeaders(t.db),
+			expect(await savedQuality(app)).toBe('1080p');
+		});
+
+		it('同一オリジンからの同じ要求は受け付ける（対照）', async () => {
+			const app = setup();
+			const res = await app.request('/api/v1/settings', {
+				method: 'PATCH',
+				headers: crossSiteHeaders({ Origin: 'http://localhost' }),
+				body: CHANGE,
 			});
-			expect(((await list.json()) as { total: number }).total).toBe(0);
+			expect(res.status).toBe(200);
+			expect(await savedQuality(app)).toBe('720p');
+		});
+
+		it('公開オリジンを設定した場合は、スキーム違い・Host を偽った要求を拒否する', async () => {
+			const app = createApp({ db: t.db, logger, allowedOrigins: ['https://mac.example.ts.net'] });
+			const send = (headers: Record<string, string>) =>
+				app.request('https://mac.example.ts.net/api/v1/settings', {
+					method: 'PATCH',
+					headers: crossSiteHeaders(headers),
+					body: CHANGE,
+				});
+			// スキームだけ違う
+			expect((await send({ Origin: 'http://mac.example.ts.net' })).status).toBe(403);
+			// DNS リバインディング：Host と Origin を攻撃者のドメインにそろえる
+			expect((await send({ Origin: EVIL_ORIGIN, Host: 'evil.example' })).status).toBe(403);
+			expect(await savedQuality(app)).toBe('1080p');
+			expect((await send({ Origin: 'https://mac.example.ts.net' })).status).toBe(200);
 		});
 
 		it('別オリジンからのログアウトでセッションを失効させない', async () => {
@@ -136,15 +183,6 @@ describe('Web のセキュリティ対策', () => {
 			expect(logout.status).toBe(403);
 			const session = await app.request('/api/v1/auth/session', { headers });
 			expect(session.status).toBe(200);
-		});
-
-		it('同一オリジンからの要求は受け付ける', async () => {
-			const res = await setup().request('/api/v1/settings', {
-				method: 'PATCH',
-				headers: { ...authenticatedHeaders(t.db), 'Content-Type': 'application/json' },
-				body: JSON.stringify({ default_quality: '720p' }),
-			});
-			expect(res.status).toBe(200);
 		});
 	});
 });

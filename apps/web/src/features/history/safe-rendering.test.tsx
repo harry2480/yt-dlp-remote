@@ -76,7 +76,9 @@ describe('外部から取得した文字列の表示', () => {
 		expect(Object.keys(sources).length).toBeGreaterThan(20);
 		const offenders = Object.entries(sources)
 			.filter(([, source]) =>
-				/dangerouslySetInnerHTML|\.innerHTML\s*=|insertAdjacentHTML|document\.write/.test(source),
+				/dangerouslySetInnerHTML|\.(inner|outer)HTML\s*=|insertAdjacentHTML|document\.write|srcdoc|createContextualFragment|DOMParser/.test(
+					source,
+				),
 			)
 			.map(([file]) => file);
 		expect(offenders).toEqual([]);

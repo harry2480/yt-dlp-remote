@@ -45,6 +45,7 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 - 変更系リクエストは `Origin` を検証します。
   - `Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付けます。
   - 別オリジン、`Origin: null`、`cross-site` / `same-site`、どちらのヘッダーも無い要求は `403`（`ORIGIN_NOT_ALLOWED`）にします（[api.md](api.md) §2）。
+  - 公開オリジン（`YTLR_PUBLIC_ORIGIN`）を設定しないと、`Origin` を Host ヘッダーと比べます。DNS リバインディングで両方を攻撃者のドメインにそろえられるため、Tailscale で公開する本番では必ず公開オリジンを設定します。セッション Cookie は `__Host-` で本来のホストに結びつくので、セッションを使う操作は影響を受けません。
 - Cookie認証に対するCSRF対策は、上の `Origin` 検証と、セッション Cookie の `SameSite=Strict` の二重で行います。
 - 適切な Content-Security-Policy を設定します。すべての応答に付けます（`apps/server/src/middleware/security-headers.ts`）。
   - 画面の HTML：`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://i.ytimg.com; connect-src 'self'; font-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`。

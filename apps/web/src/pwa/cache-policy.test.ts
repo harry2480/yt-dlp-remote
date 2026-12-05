@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { handleFetch, isCacheableRequest, isCacheableResponse, OFFLINE_URL } from './cache-policy';
+import {
+	handleFetch,
+	isCacheableRequest,
+	isCacheableResponse,
+	OFFLINE_URL,
+	staleCacheNames,
+} from './cache-policy';
 
 const ORIGIN = 'https://mac.example.ts.net';
 
@@ -63,8 +69,23 @@ describe('isCacheableResponse', () => {
 	});
 });
 
+describe('staleCacheNames', () => {
+	it('このアプリの古い版のキャッシュだけを消す', () => {
+		expect(
+			staleCacheNames(['ytlr-static-old', 'ytlr-static-new', 'other-app'], 'ytlr-static-new'),
+		).toEqual(['ytlr-static-old']);
+	});
+});
+
 describe('handleFetch', () => {
-	function deps(responses: Record<string, Response | Error>) {
+	/** Service Worker の中の応答と同じく、同一オリジン（basic）の応答を作る */
+	function basic(body: string, status = 200): Response {
+		const response = new Response(body, { status });
+		Object.defineProperty(response, 'type', { value: 'basic' });
+		return response;
+	}
+
+	function deps(responses: Record<string, Response | Error>, options: { putFails?: boolean } = {}) {
 		const cache = new Map<string, Response>();
 		const fetched: string[] = [];
 		return {
@@ -83,43 +104,64 @@ describe('handleFetch', () => {
 					return cache.get(url)?.clone();
 				},
 				put: async (request: Request, response: Response) => {
+					if (options.putFails) throw new DOMException('quota', 'QuotaExceededError');
 					cache.set(request.url, response);
 				},
 			},
 		};
 	}
 
-	it('API の応答は扱わず（ブラウザに任せ）、キャッシュに入れない', () => {
+	function navigate(path: string): Request {
+		const request = new Request(`${ORIGIN}${path}`);
+		Object.defineProperty(request, 'mode', { value: 'navigate' });
+		return request;
+	}
+
+	it('API の要求は、移動（ダウンロード・動画を開く）も含めて扱わず、キャッシュに入れない', () => {
 		const d = deps({});
-		const request = new Request(`${ORIGIN}/api/v1/auth/session`);
-		expect(handleFetch(request, d.deps)).toBeNull();
+		expect(handleFetch(new Request(`${ORIGIN}/api/v1/auth/session`), d.deps)).toBeNull();
 		const post = new Request(`${ORIGIN}/api/v1/recordings`, { method: 'POST', body: '{}' });
 		expect(handleFetch(post, d.deps)).toBeNull();
+		expect(handleFetch(navigate('/api/v1/recordings/r1/files/f1/download'), d.deps)).toBeNull();
 		expect(d.cache.size).toBe(0);
 	});
 
-	it('静的アセットは一度取ればキャッシュから返す', async () => {
-		const d = deps({ '/assets/a.js': new Response('code', { status: 200 }) });
-		// テストの Response の type は 'default' のため、同一オリジン（basic）として扱わせる
-		Object.defineProperty(Response.prototype, 'type', { value: 'basic', configurable: true });
-		try {
-			const first = await handleFetch(new Request(`${ORIGIN}/assets/a.js`), d.deps);
-			expect(await first?.text()).toBe('code');
-			const second = await handleFetch(new Request(`${ORIGIN}/assets/a.js`), d.deps);
-			expect(await second?.text()).toBe('code');
-			expect(d.fetched).toHaveLength(1);
-		} finally {
-			delete (Response.prototype as { type?: string }).type;
-		}
+	it('ハッシュ付きのアセットは一度取ればキャッシュから返す', async () => {
+		const d = deps({ '/assets/a.js': basic('code') });
+		const first = await handleFetch(new Request(`${ORIGIN}/assets/a.js`), d.deps);
+		expect(await first?.text()).toBe('code');
+		await Promise.resolve();
+		const second = await handleFetch(new Request(`${ORIGIN}/assets/a.js`), d.deps);
+		expect(await second?.text()).toBe('code');
+		expect(d.fetched).toHaveLength(1);
 	});
 
-	it('画面の移動はキャッシュせず、つながらなければオフライン画面を返す', async () => {
-		const d = deps({});
-		d.cache.set(`${ORIGIN}${OFFLINE_URL}`, new Response('offline page'));
-		const request = new Request(`${ORIGIN}/history`);
-		Object.defineProperty(request, 'mode', { value: 'navigate' });
-		const response = await handleFetch(request, d.deps);
-		expect(await response?.text()).toBe('offline page');
-		expect([...d.cache.keys()]).toEqual([`${ORIGIN}${OFFLINE_URL}`]);
+	it('キャッシュへの保存に失敗しても、取った応答は返す', async () => {
+		const d = deps({ '/assets/a.js': basic('code') }, { putFails: true });
+		const response = await handleFetch(new Request(`${ORIGIN}/assets/a.js`), d.deps);
+		expect(await response?.text()).toBe('code');
+	});
+
+	it('アイコンなどはネットワークを先に見て、つながらなければキャッシュから返す', async () => {
+		const d = deps({ '/icons/icon-192.png': new Error('offline') });
+		d.cache.set(`${ORIGIN}/icons/icon-192.png`, basic('old icon'));
+		const response = await handleFetch(new Request(`${ORIGIN}/icons/icon-192.png`), d.deps);
+		expect(await response?.text()).toBe('old icon');
+	});
+
+	it('画面の移動はネットワークの応答をそのまま返し、キャッシュに入れない', async () => {
+		const d = deps({ '/history': basic('<html>') });
+		const response = await handleFetch(navigate('/history'), d.deps);
+		expect(await response?.text()).toBe('<html>');
+		expect(d.cache.size).toBe(0);
+	});
+
+	it('画面の移動でつながらない・サーバーが応答しない（502〜504）ときはオフライン画面を返す', async () => {
+		for (const failure of [new Error('offline'), basic('Bad Gateway', 502), basic('', 504)]) {
+			const d = deps({ '/history': failure });
+			d.cache.set(`${ORIGIN}${OFFLINE_URL}`, basic('offline page'));
+			const response = await handleFetch(navigate('/history'), d.deps);
+			expect(await response?.text()).toBe('offline page');
+		}
 	});
 });

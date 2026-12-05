@@ -5,9 +5,17 @@
  * Service Worker の外でもテストできるよう、ブラウザの API に頼らない関数にする。
  */
 
-/** 中身を変えたら版を上げる。古い版のキャッシュは有効化のときに消す */
-export const CACHE_PREFIX = 'ytlr-static-';
-export const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_PREFIX = 'ytlr-static-';
+/**
+ * 版はビルドごとに変わる（vite.config.ts の __BUILD_ID__）。デプロイのたびに sw.js の中身が変わって
+ * 更新が入り、インストールで取り直し、有効化のときに古い版のキャッシュ（古い assets/ を含む）を消す
+ */
+export const CACHE_NAME = `${CACHE_PREFIX}${__BUILD_ID__}`;
+
+/** 有効化のときに消すキャッシュ（この アプリの古い版だけ） */
+export function staleCacheNames(keys: readonly string[], current = CACHE_NAME): string[] {
+	return keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== current);
+}
 
 /** 接続できないときに表示する画面 */
 export const OFFLINE_URL = '/offline.html';
@@ -66,6 +74,9 @@ export function isCacheableResponse(response: ResponseLike): boolean {
 	return response.headers.get('Set-Cookie') === null;
 }
 
+/** Tailscale Serve がサーバーにつながらないときなどに返す状態。Mac に接続できないものとして扱う */
+const UNREACHABLE_STATUSES = new Set([502, 503, 504]);
+
 type FetchDeps = {
 	fetch: (request: Request) => Promise<Response>;
 	match: (key: Request | string) => Promise<Response | undefined>;
@@ -75,30 +86,50 @@ type FetchDeps = {
 
 /**
  * fetch イベントの扱い。null なら Service Worker は関与せず、ブラウザにそのまま任せる。
- * - 画面の移動（navigate）：常にネットワークから取り、つながらなければオフライン画面を返す
- * - 静的アセット：キャッシュにあればそれを返し、無ければ取ってキャッシュに入れる
- * - それ以外（API・動画・SSE・外部の画像など）：関与しない
+ * - API（動画・ダウンロードへの移動を含む）：関与しない（大きな応答や Range を Service Worker に通さない）
+ * - 画面の移動（navigate）：常にネットワークから取り、つながらない・サーバーが応答しないときはオフライン画面を返す
+ * - ハッシュ付きの静的アセット（assets/）：キャッシュにあればそれを返し、無ければ取ってキャッシュに入れる
+ * - それ以外の静的ファイル（アイコンなど）：ネットワークを先に見て、つながらなければキャッシュから返す
+ * - それ以外（SSE・外部の画像など）：関与しない
+ * キャッシュへの保存は待たず、失敗しても応答には影響させない（容量の超過など）
  */
 export function handleFetch(
 	request: Request & { mode?: string },
 	deps: FetchDeps,
 ): Promise<Response> | null {
+	let url: URL;
+	try {
+		url = new URL(request.url);
+	} catch {
+		return null;
+	}
+	if (url.origin !== deps.origin || url.pathname.startsWith(API_PREFIX)) return null;
 	if (request.mode === 'navigate' && request.method === 'GET') {
-		return deps.fetch(request).catch(async () => {
-			const offline = await deps.match(OFFLINE_URL);
-			return offline ?? Response.error();
-		});
+		const offline = async () => (await deps.match(OFFLINE_URL)) ?? Response.error();
+		return deps
+			.fetch(request)
+			.then(
+				(response) => (UNREACHABLE_STATUSES.has(response.status) ? offline() : response),
+				offline,
+			);
 	}
 	const cacheable = isCacheableRequest(
 		{ method: request.method, url: request.url, hasRange: request.headers.has('Range') },
 		deps.origin,
 	);
 	if (!cacheable) return null;
-	return (async () => {
+	const store = (response: Response) => {
+		if (isCacheableResponse(response)) {
+			deps.put(request, response.clone()).catch(() => undefined);
+		}
+		return response;
+	};
+	if (url.pathname.startsWith(HASHED_ASSETS)) {
+		return (async () => (await deps.match(request)) ?? store(await deps.fetch(request)))();
+	}
+	return deps.fetch(request).then(store, async (error: unknown) => {
 		const cached = await deps.match(request);
 		if (cached) return cached;
-		const response = await deps.fetch(request);
-		if (isCacheableResponse(response)) await deps.put(request, response.clone());
-		return response;
-	})();
+		throw error;
+	});
 }

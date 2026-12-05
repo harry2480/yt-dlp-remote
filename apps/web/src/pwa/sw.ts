@@ -1,4 +1,4 @@
-import { CACHE_NAME, CACHE_PREFIX, handleFetch, PRECACHE_URLS } from './cache-policy';
+import { CACHE_NAME, handleFetch, PRECACHE_URLS, staleCacheNames } from './cache-policy';
 
 /**
  * Service Worker（要件定義 §13.1）。ビルドで /sw.js として出力する（vite.config.ts）。
@@ -34,13 +34,7 @@ worker.addEventListener('activate', (event) => {
 	event.waitUntil(
 		caches
 			.keys()
-			.then((keys) =>
-				Promise.all(
-					keys
-						.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-						.map((key) => caches.delete(key)),
-				),
-			)
+			.then((keys) => Promise.all(staleCacheNames(keys).map((key) => caches.delete(key))))
 			.then(() => worker.clients.claim()),
 	);
 });

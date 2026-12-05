@@ -2,7 +2,8 @@
 
 要件定義 §22（インストール・デプロイ）と §26（初期リリース受入条件）に基づく手順です。
 
-- セットアップスクリプト（#54）と LaunchAgent の plist（#52）はまだありません。現時点では、§2 の手作業の手順で動かします。
+- セットアップは `scripts/setup/setup.sh`、LaunchAgent の plist の生成は `scripts/install/install-launchagent.sh`、アンインストールは `scripts/uninstall/uninstall.sh` で行います（§2.1・§7）。
+- スクリプトの処理は、一時ディレクトリと偽のコマンドを使う結合テストで確かめています（`apps/server/test/integration/deploy/`）。実際の Mac の launchd では、まだ確かめていません（#58）。
 - 実機（Mac・iPhone）で通しての確認をしていない手順には **【未検証】** と書きます。確かめたら印を外してください。
 
 ## 1. 前提
@@ -32,73 +33,64 @@ Tailscale は Mac App Store 版か公式サイトの配布物を入れ、iPhone 
 
 ## 2. セットアップ
 
-### 2.1 現時点の手順（手作業）【未検証】
+### 2.1 セットアップスクリプト【未検証】
 
-この手順は、まだ Mac で最初から通して確かめていません。
+リポジトリを取得し、そのディレクトリでセットアップスクリプトを実行します。root 権限（`sudo`）では実行しません。
 
-1. リポジトリを取得し、依存パッケージを入れる
+```bash
+git clone <リポジトリのURL> yt-dlp-remote
+cd yt-dlp-remote
+scripts/setup/setup.sh          # plist を生成し、登録のコマンドを表示する
+scripts/setup/setup.sh --load   # 登録・起動・ヘルスチェックまで行う
+```
 
-   ```bash
-   git clone <リポジトリのURL> yt-dlp-remote
-   cd yt-dlp-remote
-   pnpm install
-   ```
+スクリプトは要件定義 §22.2 の手順を次のように行います。【利用者の操作】と表示された手順は、利用者が行います。
 
-2. Web UI をビルドする
+| §22.2 の手順                            | スクリプトの処理                                                                                                                                                                                          |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. macOS・CPU の確認                    | `uname` で macOS（Apple シリコン・Intel）かを確かめる。それ以外では止まる                                                                                                                                 |
+| 2. 依存ツールの確認                     | node・pnpm・git・yt-dlp・ffmpeg・ffprobe・tailscale を探す（環境変数 `YTLR_*_PATH` → `PATH` → `/opt/homebrew/bin`・`/usr/local/bin`）                                                                     |
+| 3. 依存ツールの導入案内                 | 足りなければ `brew install ...` を表示して止まる。**自動では入れない**。Tailscale が無い場合は案内だけで続ける                                                                                            |
+| （稼働状態の確認）                      | サーバーが動いていれば（ヘルスチェックに応答する、または `runtime/server-<PID>.json` の PID のプロセスが生きている）、何も変更せずに止まる。録画中に依存パッケージやビルド結果を入れ替えないため（§22.4） |
+| 4. pnpm 依存パッケージ                  | `pnpm install --frozen-lockfile`                                                                                                                                                                          |
+| 5. フロントエンドのビルド               | `pnpm run build`                                                                                                                                                                                          |
+| 6. バックエンドのビルド                 | バックエンドは tsx で TypeScript を直接実行するため成果物は作らず、`pnpm --filter server typecheck` で型を検査する                                                                                        |
+| 7. ディレクトリ作成                     | アプリケーションデータ・ログ・録画データのディレクトリを 0700 で作る                                                                                                                                      |
+| 8〜10. SQLite・マイグレーション・管理者 | DB が無ければ `pnpm --filter server admin:set-password` を実行する（DB の作成とマイグレーションを含む）。DB があれば、パスワードを設定し直すかを確かめる（既定はしない）                                  |
+| 11. LaunchAgent 登録                    | `scripts/install/install-launchagent.sh` で plist を生成する。`--load` のときだけ `launchctl bootstrap` で登録する                                                                                        |
+| 12〜13. 起動・ヘルスチェック            | `--load` のときは、LaunchAgent が起動したサーバーの `/api/v1/health` を 30 秒まで待つ。付けないときは、登録と確認のコマンドを表示する                                                                     |
+| 14. Tailscale Serve の案内              | `tailscale serve --bg <ポート>` などのコマンドを表示する。**自動では実行しない**（§22.3）                                                                                                                 |
+| 15. アクセス URL                        | `tailscale status --json` の自分の名前（DNSName）だけを読み、`https://<名前>` を表示する                                                                                                                  |
 
-   ```bash
-   pnpm build
-   ```
+- 管理者パスワードは、管理者設定のコマンドが端末から直接読みます（入力は表示しません）。セットアップスクリプトは値を受け取らず、ログにも出しません。
+- 公開オリジン `YTLR_PUBLIC_ORIGIN` を指定しなかった場合は、Tailscale の名前から `https://<名前>` を決めて plist に書きます。Tailscale にログインしていないと決められないため、ログインしてからもう一度実行するか、`YTLR_PUBLIC_ORIGIN=https://... scripts/setup/setup.sh` のように指定します。
+- `YTLR_DATA_DIR` などの置き場所を相対パスで指定した場合は、実行したディレクトリを基準に絶対パスにしてから、管理者設定と plist に渡します。
+- 何度実行しても構いません。plist は毎回作り直します（作り直した plist は、登録し直すまで反映されません。§2.2）。
+- 終わったら診断コマンド（`scripts/doctor/doctor.sh`）で状態を確かめます（[operations.md](operations.md) §9）。
 
-3. 管理者のパスワードを登録する（Mac 上でだけ行えます。§4）。DB が無ければ作り、マイグレーションを適用します
+### 2.2 LaunchAgent（常駐）【未検証】
 
-   ```bash
-   pnpm --filter server admin:set-password
-   ```
+LaunchAgent の plist は、テンプレート `deploy/launchd/com.local.youtube-live-recorder.plist.template` の値を置き換えて生成します。生成した plist は直接編集せず、スクリプトで作り直します。
 
-4. 診断コマンドで、依存ツールとディスクを確かめる（[operations.md](operations.md) §9）。この時点ではサーバーが動いていないため、Webサーバーは「失敗」、LaunchAgent・保存先は「注意」になります。手順6の後にもう一度実行し、すべてを確かめます
+```bash
+scripts/install/install-launchagent.sh          # plist を生成し、登録のコマンドを表示する
+scripts/install/install-launchagent.sh --load   # 生成して、launchctl で登録し直す
+```
 
-   ```bash
-   scripts/doctor/doctor.sh
-   ```
+- 出力先は `~/Library/LaunchAgents/com.local.youtube-live-recorder.plist` です。
+- 登録（`launchctl bootstrap`）は利用者が行います。`--load` を付けたときだけ、スクリプトが登録し直します（登録済みなら先に `launchctl bootout` で外します）。
 
-5. サーバーを起動する。保存先のディレクトリを作ります（未適用のマイグレーションがあれば、バックアップを取ってから適用します）
+  ```bash
+  launchctl bootout gui/$(id -u)/com.local.youtube-live-recorder     # 登録済みなら外す
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.youtube-live-recorder.plist
+  ```
 
-   ```bash
-   YTLR_PUBLIC_ORIGIN=https://<Mac の名前>.<Tailnet 名>.ts.net pnpm start
-   ```
-
-6. ヘルスチェックを行う
-
-   ```bash
-   curl -s http://127.0.0.1:3000/api/v1/health
-   ```
-
-7. Tailscale Serve を設定し（§3）、iPhone の Safari でアクセス URL を開いてログインする 【未検証】
-
-8. 常駐させる（LaunchAgent。#52 で plist を用意するまでは、端末で `pnpm start` を動かしたままにします）【未検証】
-
-### 2.2 セットアップスクリプト（#54 で実装予定）
-
-セットアップスクリプトは次の処理を自動化します。
-
-1. macOSとCPUアーキテクチャを確認する
-2. 依存ツールを確認する
-3. 不足している依存ツールの導入を案内する
-4. pnpm依存パッケージをインストールする
-5. フロントエンドをビルドする
-6. バックエンドをビルドする
-7. 保存先ディレクトリを作成する
-8. SQLiteを初期化する
-9. DBマイグレーションを実行する（事前にバックアップを取得）
-10. 初回管理者設定を行う
-11. LaunchAgentを登録する
-12. Webサーバーを起動する
-13. ヘルスチェックを行う
-14. Tailscale Serveの設定を案内する
-15. アクセスURLを表示する
-
-利用者の操作が必要な処理（管理者認証情報の登録、Tailscaleへのログイン、Tailnetの設定など）は、スクリプトの出力で明示します。
+- plist に書く内容（詳細は [operations.md](operations.md) §1.1）：
+  - 実行するコマンド：`<node の絶対パス> --import tsx <リポジトリ>/apps/server/src/main.ts`（作業ディレクトリは `apps/server`）
+  - 環境変数：`PATH`（node・yt-dlp・FFmpeg の場所と `/usr/bin` など）、`YTLR_YTDLP_PATH`・`YTLR_FFMPEG_PATH`・`YTLR_FFPROBE_PATH`（見つけた絶対パス）。実行時に設定されていれば `YTLR_PUBLIC_ORIGIN`・`YTLR_PORT`・`YTLR_DATA_DIR`・`YTLR_LOG_DIR`・`YTLR_RECORDINGS_DIR`・`YTLR_WEB_DIR` も書きます
+  - 秘密情報（パスワード、Webhook URL など）は書きません
+- node の場所が変わったとき（Node.js の更新でパスが変わる場合や、バージョン管理ツールを使っている場合）、yt-dlp・FFmpeg を入れ直したとき、リポジトリを移動したときは、plist を作り直して登録し直します。
+- 次の環境変数で置き場所を差し替えられます（テスト用）：`YTLR_LAUNCH_AGENTS_DIR`（plist の置き場所）、`YTLR_LAUNCHCTL`（launchctl の絶対パス）、`YTLR_NODE_PATH`（node の絶対パス）、`YTLR_TAILSCALE_PATH`。
 
 ### 2.3 ディレクトリ
 
@@ -214,7 +206,7 @@ YouTube アプリの共有メニューから録画・予約を登録するショ
    pnpm --filter server db:backup
    ```
 
-8. サービスを再起動する。#52 で LaunchAgent を用意するまでは、端末の `pnpm start` を Ctrl-C で止め、§2.1 の手順5と同じコマンド（`YTLR_PUBLIC_ORIGIN` を付けて）で起動し直します。マイグレーションは起動のときに実行し、その直前にもバックアップ（`pre-migration`）を取ります。マイグレーションを含む更新では、旧バージョンとの互換性を事前に確認します（旧バージョンに戻すときは、マイグレーション前のバックアップを復元します）
+8. サービスを再起動する（`launchctl kickstart -k gui/$(id -u)/com.local.youtube-live-recorder`。LaunchAgent を使わずに端末で `pnpm start` を動かしている場合は、Ctrl-C で止めて `YTLR_PUBLIC_ORIGIN` を付けて起動し直します）。マイグレーションは起動のときに実行し、その直前にもバックアップ（`pre-migration`）を取ります。マイグレーションを含む更新では、旧バージョンとの互換性を事前に確認します（旧バージョンに戻すときは、マイグレーション前のバックアップを復元します）
 9. ヘルスチェックを行う（`curl -s http://127.0.0.1:3000/api/v1/health`）。診断コマンドでも確かめる
 
 更新に失敗した場合は、旧バージョンのコミットに戻し、DBバックアップを使って復旧します（[troubleshooting.md](troubleshooting.md) §3・§4）。
@@ -229,13 +221,25 @@ yt-dlpはYouTube側の仕様変更で動作しなくなる可能性がありま�
 
 ## 7. アンインストール 【未検証】
 
-1. 録画が無いことを確かめる
-2. LaunchAgentを停止し、削除する（#52 で用意するまでは、`pnpm start` を止める）
-3. Tailscale Serveの設定を解除する（`tailscale serve reset`。他の用途で使っている Serve の設定があれば、それだけを残す）
-4. アプリケーション（リポジトリのディレクトリ）を削除する
-5. 設定・DBを保持するか削除するかを選ぶ（`~/Library/Application Support/YouTubeLiveRecorder/`、`~/Library/Logs/YouTubeLiveRecorder/`）
-6. 録画動画（`~/Movies/YouTubeLiveRecorder/`）はデフォルトで保持する
-7. Keychain の Discord Webhook URL（サービス名 `com.local.youtube-live-recorder`）が不要なら削除する
+```bash
+scripts/uninstall/uninstall.sh                 # 確認しながら進める
+scripts/uninstall/uninstall.sh --yes           # 確認を省く（設定・DB は残す）
+scripts/uninstall/uninstall.sh --delete-data   # 設定・DB・ログを確認なしで削除する
+```
+
+1. 録画中・ファイル処理中でないことを確かめるよう表示し、続けるかを確かめる（`--yes` で省く）
+2. LaunchAgent を停止し（`launchctl bootout`。登録されている場合だけ）、plist を削除する
+3. Tailscale Serve の設定を解除するコマンドを表示する。他の用途の設定や Tailscale 本体を消さないよう、**自動では解除しない**（§22.6）。このアプリだけで Serve を使っている場合は `tailscale serve reset` でも解除できます
+4. 設定・DB（バックアップを含む）・ログを削除するかを確かめる。**既定は残す**。削除を選んでも、次の場合は削除しない
+   - サーバーがまだ動いている（LaunchAgent を停止した場合は、止まるまで 70 秒まで待つ）
+   - 削除する場所が、ルート・ホーム・リポジトリ・録画データの保存先そのものか、それらを含むか、録画データの保存先の中（`partial/` など）にある（「.」「..」・シンボリックリンクを解決してから判定する）
+   - 削除する場所が、既定の場所（`~/Library/Application Support/YouTubeLiveRecorder`・`~/Library/Logs/YouTubeLiveRecorder`）でも、セットアップが置く印（`.youtube-live-recorder`）のある場所でもない。印は、セットアップが新しく作ったか空のディレクトリにだけ置く（既存の共有ディレクトリは削除しない）
+   - 削除する場所に録画ファイル・部分ファイル（`.mp4`・`.mkv`・`.m4a`・`.webm`・`.part`）がある
+   - 保存先の指定（`YTLR_DATA_DIR`・`YTLR_LOG_DIR`・`YTLR_RECORDINGS_DIR`）が、インストール時の plist と違う。インストール時と同じ指定で実行し直す
+   - シンボリックリンクの場合は、リンク先の中身を削除し、リンク自体は残す
+5. 録画動画（`~/Movies/YouTubeLiveRecorder/`）は削除しない
+6. Keychain の Discord Webhook URL（サービス名 `com.local.youtube-live-recorder`）を削除するコマンドを表示する
+7. アプリケーション（リポジトリのディレクトリ）は削除しない。不要なら利用者が削除する
 
 Tailscale本体や、他のアプリケーションが利用している設定は削除しません。
 
@@ -268,7 +272,7 @@ Tailscale本体や、他のアプリケーションが利用している設定�
 | 異常終了時に取得済みデータが保持される          | 録画中にサーバーを強制終了する                                                     | 自動テスト（模擬）       |
 | ディスク容量不足時に安全に停止できる            | 最低空き容量を大きく設定する                                                       | 自動テスト               |
 | ログから失敗原因を確認できる                    | 録画詳細の「ログ」、ログファイル                                                   | 自動テスト               |
-| Macログイン時にサービスが自動起動する           | LaunchAgent（#52）                                                                 | 未実装                   |
+| Macログイン時にサービスが自動起動する           | LaunchAgent（§2.2）。plist の内容は自動テスト、launchd での動作は実機（#58）       | 【未検証】               |
 | 未認証ユーザーが録画APIを操作できない           | ログインせずに API を呼ぶ                                                          | 自動テスト               |
 | 外部から任意コマンドを実行できない              | spawn は `shell: false`・引数の配列・`--`（[security.md](security.md) §5）         | 自動テスト               |
 | 任意のOSファイルを取得・削除できない            | ファイル ID 経由だけ・保存先の検証（[security.md](security.md) §8）                | 自動テスト               |
@@ -282,6 +286,8 @@ Tailscale本体や、他のアプリケーションが利用している設定�
 
 - セットアップスクリプトはシェルスクリプトで作ります（#54）
 - LaunchAgent の plist は、テンプレートの値をスクリプトが置き換えて生成します（#52・#54）
+- LaunchAgent は異常終了のときだけ 30 秒おいて再起動し、10 分間に 5 回異常終了したら起動をやめます（#52。[operations.md](operations.md) §1.1）
+- launchctl での登録は利用者が行います。スクリプトは `--load` を付けたときだけ登録します
 - アンインストールは設定と DB を既定で残し、削除するかを確認します（#54）
 
 未決事項：

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  YouTube Live Recorder の LaunchAgent（要件定義 §16.1）。
+  このファイルはテンプレート。scripts/install/install-launchagent.sh が二重波括弧の値を置き換えて
+  ~/Library/LaunchAgents/com.local.youtube-live-recorder.plist を生成する。
+  生成したファイルは直接編集せず、スクリプトで作り直す。
+
+  - ログイン時に起動する（RunAtLoad）
+  - 異常終了のときだけ再起動する（KeepAlive の SuccessfulExit=false）。終了コード 0 では再起動しない
+  - 再起動の間隔は 30 秒（ThrottleInterval）
+  - 10 分間に 5 回の異常終了で起動をやめるのはアプリが行う（apps/server/src/system/restart-guard.ts）。
+    やめるときは終了コード 0 で終わるため、launchd は再起動しない
+  - 停止時は SIGTERM を送る。録画の正常終了（既定 30 秒）を待てるよう ExitTimeOut を 60 秒にする
+  - LaunchAgent はログインした利用者の権限で動く。root では動かさない（§15.9）
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{{LABEL}}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{NODE_PATH}}</string>
+		<string>--import</string>
+		<string>tsx</string>
+		<string>{{SERVER_DIR}}/src/main.ts</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>{{SERVER_DIR}}</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>ExitTimeOut</key>
+	<integer>60</integer>
+	<key>ProcessType</key>
+	<string>Standard</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+{{ENVIRONMENT}}
+	</dict>
+	<key>StandardOutPath</key>
+	<string>{{LOG_DIR}}/launchd/stdout.log</string>
+	<key>StandardErrorPath</key>
+	<string>{{LOG_DIR}}/launchd/stderr.log</string>
+</dict>
+</plist>

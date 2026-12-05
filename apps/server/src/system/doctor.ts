@@ -380,7 +380,7 @@ async function checkLaunchAgent(deps: DoctorDeps): Promise<CheckResult> {
 			label,
 			status: 'warn',
 			detail: '登録されていません',
-			hint: '常駐させるには LaunchAgent を登録してください（docs/setup.md）。手動で起動して使う場合はこのままで構いません',
+			hint: '常駐させるには scripts/install/install-launchagent.sh で plist を作り、LaunchAgent を登録してください（docs/setup.md §2.2）。手動で起動して使う場合はこのままで構いません',
 		};
 	}
 	const result = await deps.run(LAUNCHCTL_PATH, ['print', `gui/${deps.uid}/${LAUNCH_AGENT_LABEL}`]);
@@ -396,7 +396,7 @@ async function checkLaunchAgent(deps: DoctorDeps): Promise<CheckResult> {
 		label,
 		status: 'fail',
 		detail: `止まっています（状態 ${parsed.state ?? '不明'}、最後の終了コード ${parsed.lastExitCode ?? '不明'}）`,
-		hint: `launchctl kickstart -k gui/${deps.uid}/${LAUNCH_AGENT_LABEL} で起動し、続けて止まる場合はアプリケーションログを確認してください`,
+		hint: `launchctl kickstart -k gui/${deps.uid}/${LAUNCH_AGENT_LABEL} で起動し、続けて止まる場合はアプリケーションログを確認してください（10 分間に 5 回異常終了して起動をやめた場合は RESTART_LOOP_DETECTED が残ります）`,
 	};
 }
 

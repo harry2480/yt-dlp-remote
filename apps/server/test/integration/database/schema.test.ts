@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ACTIVE_VIDEO_CONFLICT } from '../../../src/database/client';
-import { recordingAttempts, recordings, schedules } from '../../../src/database/schema';
+import {
+	ACTIVE_VIDEO_CONFLICT,
+	isActiveVideoConflict,
+	runMigrations,
+} from '../../../src/database/client';
+import {
+	recordingAttempts,
+	recordingFiles,
+	recordings,
+	schedules,
+} from '../../../src/database/schema';
 import { createTempDatabase } from '../../helpers/temp-database';
 
 type TempDb = ReturnType<typeof createTempDatabase>;
@@ -83,9 +92,55 @@ describe('SQLite スキーマ', () => {
 		expect(t.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
 	});
 
-	it('マイグレーションを再実行しても失敗しない', async () => {
-		const { runMigrations } = await import('../../../src/database/client');
-		expect(() => runMigrations(t.db)).not.toThrow();
+	it('マイグレーションを再実行しても失敗せず、外部キー制約は有効なまま', () => {
+		expect(() => runMigrations(t)).not.toThrow();
+		expect(t.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+	});
+
+	it('重複防止のトリガーが作られている', () => {
+		const triggers = t.sqlite
+			.prepare("select name from sqlite_master where type = 'trigger' order by name")
+			.all()
+			.map((r) => (r as { name: string }).name);
+		expect(triggers).toEqual([
+			'recordings_active_video_guard_insert',
+			'recordings_active_video_guard_update',
+			'schedules_active_video_guard_insert',
+			'schedules_active_video_guard_update',
+		]);
+	});
+
+	it('予約は物理削除できない（録画から参照されている場合）', () => {
+		const schedule = newSchedule({ status: 'dispatched' });
+		t.db.insert(schedules).values(schedule).run();
+		t.db
+			.insert(recordings)
+			.values(newRecording({ scheduleId: schedule.id, status: 'completed' }))
+			.run();
+		expect(() => t.db.delete(schedules).where(eq(schedules.id, schedule.id)).run()).toThrow(
+			/FOREIGN KEY/,
+		);
+	});
+
+	it('ファイル行が残る録画は削除できない', () => {
+		const recording = newRecording({ status: 'completed' });
+		t.db.insert(recordings).values(recording).run();
+		t.db
+			.insert(recordingFiles)
+			.values({
+				id: randomUUID(),
+				recordingId: recording.id,
+				filePath: '/tmp/x.mp4',
+				fileType: 'video',
+				verificationStatus: 'verified',
+				availabilityStatus: 'available',
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+		expect(() => t.db.delete(recordings).where(eq(recordings.id, recording.id)).run()).toThrow(
+			/FOREIGN KEY/,
+		);
 	});
 
 	it('存在しない録画を参照する試行は外部キー制約で拒否する', () => {
@@ -231,6 +286,67 @@ describe('SQLite スキーマ', () => {
 			expect(() =>
 				t.db.update(recordings).set({ status: 'queued' }).where(eq(recordings.id, failed.id)).run(),
 			).toThrow(ACTIVE_VIDEO_CONFLICT);
+		});
+
+		it('ジョブ生成済みの予約の録画が未終了なら、同じ動画は即時録画も予約もできない', () => {
+			const schedule = newSchedule({ status: 'dispatched' });
+			t.db.insert(schedules).values(schedule).run();
+			t.db
+				.insert(recordings)
+				.values(newRecording({ scheduleId: schedule.id, status: 'recording' }))
+				.run();
+			let error: unknown;
+			try {
+				t.db.insert(recordings).values(newRecording()).run();
+			} catch (e) {
+				error = e;
+			}
+			expect(isActiveVideoConflict(error)).toBe(true);
+			expect(() => t.db.insert(schedules).values(newSchedule()).run()).toThrow(
+				ACTIVE_VIDEO_CONFLICT,
+			);
+		});
+
+		it('予約に紐づく録画の schedule_id を外して重複を作れない', () => {
+			const schedule = newSchedule();
+			const recording = newRecording({ scheduleId: schedule.id });
+			t.db.insert(schedules).values(schedule).run();
+			t.db.insert(recordings).values(recording).run();
+			expect(() =>
+				t.db
+					.update(recordings)
+					.set({ scheduleId: null })
+					.where(eq(recordings.id, recording.id))
+					.run(),
+			).toThrow(ACTIVE_VIDEO_CONFLICT);
+		});
+
+		it('video_id の書き換えで重複を作れない', () => {
+			t.db
+				.insert(schedules)
+				.values(newSchedule({ videoId: 'aaaaaaaaaaa' }))
+				.run();
+			const recording = newRecording();
+			t.db.insert(recordings).values(recording).run();
+			expect(() =>
+				t.db
+					.update(recordings)
+					.set({ videoId: 'aaaaaaaaaaa' })
+					.where(eq(recordings.id, recording.id))
+					.run(),
+			).toThrow(ACTIVE_VIDEO_CONFLICT);
+		});
+
+		it('isActiveVideoConflict は部分一意制約の違反も重複として判定する', () => {
+			t.db.insert(recordings).values(newRecording()).run();
+			let error: unknown;
+			try {
+				t.db.insert(recordings).values(newRecording()).run();
+			} catch (e) {
+				error = e;
+			}
+			expect(isActiveVideoConflict(error)).toBe(true);
+			expect(isActiveVideoConflict(new Error('other'))).toBe(false);
 		});
 
 		it('未終了の録画がある動画の取消済み予約を scheduled に戻せない', () => {

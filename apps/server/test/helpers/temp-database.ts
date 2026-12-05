@@ -7,7 +7,7 @@ import { type DatabaseHandle, openDatabase, runMigrations } from '../../src/data
 export function createTempDatabase(): DatabaseHandle & { dir: string; dispose: () => void } {
 	const dir = mkdtempSync(path.join(tmpdir(), 'ytlr-db-'));
 	const handle = openDatabase(path.join(dir, 'test.sqlite'));
-	runMigrations(handle.db);
+	runMigrations(handle);
 	return {
 		...handle,
 		dir,

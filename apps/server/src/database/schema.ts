@@ -20,10 +20,32 @@ import {
  * SQLite スキーマ（要件定義 §9）。
  * 日時はすべて UTC の UNIX ミリ秒（integer）で保存し、表示時に Asia/Tokyo へ変換する（§6.5）。
  * channels（§9.10）は後続フェーズで追加する。
+ *
+ * 注意：
+ * - drizzle-kit が列変更のためにテーブルを作り直すと、そのテーブルのトリガー（0001_active_video_guard）も消える。
+ *   recordings / schedules を作り直すマイグレーションの後は、同じマイグレーションでトリガーを作り直すこと。
+ * - ACTIVE_RECORDING_STATUSES を変えた場合も、トリガーを新しいマイグレーションで作り直すこと。
  */
 
+function quoteList(values: readonly string[]) {
+	return sql.raw(values.map((v) => `'${v}'`).join(', '));
+}
+
+/** 部分インデックス用。テーブル名付きで列を参照する */
 function inList(column: SQLiteColumn, values: readonly string[]): SQL {
-	return sql`${column} in (${sql.raw(values.map((v) => `'${v}'`).join(', '))})`;
+	return sql`${column} in (${quoteList(values)})`;
+}
+
+/**
+ * CHECK 制約用。テーブルを作り直すマイグレーション（__new_xxx へのコピー）で壊れないよう、
+ * テーブル名を付けずに列を参照する。
+ */
+function checkIn(column: SQLiteColumn, values: readonly string[]): SQL {
+	return sql`${sql.identifier(column.name)} in (${quoteList(values)})`;
+}
+
+function col(column: SQLiteColumn): SQL {
+	return sql`${sql.identifier(column.name)}`;
 }
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' });
@@ -55,9 +77,9 @@ export const schedules = sqliteTable(
 		updatedAt: timestamp('updated_at').notNull(),
 	},
 	(t) => [
-		check('schedules_status_check', inList(t.status, SCHEDULE_STATUSES)),
-		check('schedules_quality_check', inList(t.quality, RECORDING_QUALITIES)),
-		check('schedules_end_type_check', inList(t.endType, END_CONDITION_TYPES)),
+		check('schedules_status_check', checkIn(t.status, SCHEDULE_STATUSES)),
+		check('schedules_quality_check', checkIn(t.quality, RECORDING_QUALITIES)),
+		check('schedules_end_type_check', checkIn(t.endType, END_CONDITION_TYPES)),
 		index('schedules_status_scheduled_at_idx').on(t.status, t.scheduledAt),
 		// 同一動画 ID の未実行予約は 1 件まで（§9.11）
 		uniqueIndex('schedules_active_video_id_uq').on(t.videoId).where(sql`${t.status} = 'scheduled'`),
@@ -69,7 +91,8 @@ export const recordings = sqliteTable(
 	'recordings',
 	{
 		id: text('id').primaryKey(),
-		scheduleId: text('schedule_id').references(() => schedules.id, { onDelete: 'set null' }),
+		// 予約は物理削除せず cancelled にする前提。予約由来の録画と即時録画を区別できなくなるため削除を拒否する（§9.2）
+		scheduleId: text('schedule_id').references(() => schedules.id, { onDelete: 'restrict' }),
 		videoId: text('video_id').notNull(),
 		sourceUrl: text('source_url').notNull(),
 		title: text('title'),
@@ -98,17 +121,18 @@ export const recordings = sqliteTable(
 		updatedAt: timestamp('updated_at').notNull(),
 	},
 	(t) => [
-		check('recordings_status_check', inList(t.status, RECORDING_STATUSES)),
-		check('recordings_quality_check', inList(t.requestedQuality, RECORDING_QUALITIES)),
-		check('recordings_end_type_check', inList(t.endType, END_CONDITION_TYPES)),
+		check('recordings_status_check', checkIn(t.status, RECORDING_STATUSES)),
+		check('recordings_quality_check', checkIn(t.requestedQuality, RECORDING_QUALITIES)),
+		check('recordings_end_type_check', checkIn(t.endType, END_CONDITION_TYPES)),
 		check(
 			'recordings_stop_reason_check',
-			sql`${t.stopReason} is null or ${inList(t.stopReason, STOP_REASONS)}`,
+			sql`${col(t.stopReason)} is null or ${checkIn(t.stopReason, STOP_REASONS)}`,
 		),
-		check('recordings_retry_count_check', sql`${t.retryCount} >= 0`),
+		check('recordings_retry_count_check', sql`${col(t.retryCount)} >= 0`),
 		// 同一予約に対する録画ジョブは 1 件まで（§9.11）
 		uniqueIndex('recordings_schedule_id_uq').on(t.scheduleId),
-		// 同一動画 ID の未終了ジョブは 1 件まで（§9.11）
+		// 同一動画 ID の未終了ジョブは 1 件まで（§9.11）。
+		// ステータス一覧を変える場合は 0001_active_video_guard のトリガーも作り直すこと
 		uniqueIndex('recordings_active_video_id_uq')
 			.on(t.videoId)
 			.where(inList(t.status, ACTIVE_RECORDING_STATUSES)),
@@ -139,7 +163,7 @@ export const recordingAttempts = sqliteTable(
 	},
 	(t) => [
 		uniqueIndex('recording_attempts_number_uq').on(t.recordingId, t.attemptNumber),
-		check('recording_attempts_number_check', sql`${t.attemptNumber} >= 1`),
+		check('recording_attempts_number_check', sql`${col(t.attemptNumber)} >= 1`),
 	],
 );
 
@@ -148,9 +172,11 @@ export const recordingFiles = sqliteTable(
 	'recording_files',
 	{
 		id: text('id').primaryKey(),
+		// 履歴の削除で動画ファイルの追跡を失わないよう、ファイル行が残る録画は削除を拒否する（§11.3、§15.7）。
+		// 履歴の削除方式（論理削除など）は #32 で決める
 		recordingId: text('recording_id')
 			.notNull()
-			.references(() => recordings.id, { onDelete: 'cascade' }),
+			.references(() => recordings.id, { onDelete: 'restrict' }),
 		attemptId: text('attempt_id').references(() => recordingAttempts.id, { onDelete: 'set null' }),
 		filePath: text('file_path').notNull(),
 		fileType: text('file_type').notNull(),
@@ -214,7 +240,8 @@ export const events = sqliteTable(
 	{
 		id: text('id').primaryKey(),
 		recordingId: text('recording_id').references(() => recordings.id, { onDelete: 'set null' }),
-		scheduleId: text('schedule_id').references(() => schedules.id, { onDelete: 'set null' }),
+		// 予約は物理削除せず cancelled にする前提。予約由来の録画と即時録画を区別できなくなるため削除を拒否する（§9.2）
+		scheduleId: text('schedule_id').references(() => schedules.id, { onDelete: 'restrict' }),
 		eventType: text('event_type').notNull(),
 		severity: text('severity').notNull(),
 		/** JSON 文字列 */

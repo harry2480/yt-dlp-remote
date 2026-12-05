@@ -34,7 +34,7 @@ BEGIN
 	);
 END;--> statement-breakpoint
 CREATE TRIGGER `recordings_active_video_guard_update`
-BEFORE UPDATE OF `status`, `video_id` ON `recordings`
+BEFORE UPDATE OF `status`, `video_id`, `schedule_id` ON `recordings`
 WHEN NEW.`status` IN ('queued', 'waiting', 'starting', 'recording', 'retrying', 'stopping', 'processing')
 BEGIN
 	SELECT RAISE(ABORT, 'ACTIVE_VIDEO_CONFLICT')

@@ -19,7 +19,7 @@ CREATE TABLE `events` (
 	`payload` text,
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`recording_id`) REFERENCES `recordings`(`id`) ON UPDATE no action ON DELETE set null,
-	FOREIGN KEY (`schedule_id`) REFERENCES `schedules`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`schedule_id`) REFERENCES `schedules`(`id`) ON UPDATE no action ON DELETE restrict
 );
 --> statement-breakpoint
 CREATE INDEX `events_recording_id_idx` ON `events` (`recording_id`);--> statement-breakpoint
@@ -52,7 +52,7 @@ CREATE TABLE `recording_attempts` (
 	`status` text NOT NULL,
 	`error_message` text,
 	FOREIGN KEY (`recording_id`) REFERENCES `recordings`(`id`) ON UPDATE no action ON DELETE cascade,
-	CONSTRAINT "recording_attempts_number_check" CHECK("recording_attempts"."attempt_number" >= 1)
+	CONSTRAINT "recording_attempts_number_check" CHECK("attempt_number" >= 1)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `recording_attempts_number_uq` ON `recording_attempts` (`recording_id`,`attempt_number`);--> statement-breakpoint
@@ -71,7 +71,7 @@ CREATE TABLE `recording_files` (
 	`availability_status` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	FOREIGN KEY (`recording_id`) REFERENCES `recordings`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`recording_id`) REFERENCES `recordings`(`id`) ON UPDATE no action ON DELETE restrict,
 	FOREIGN KEY (`attempt_id`) REFERENCES `recording_attempts`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
@@ -106,12 +106,12 @@ CREATE TABLE `recordings` (
 	`error_message` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	FOREIGN KEY (`schedule_id`) REFERENCES `schedules`(`id`) ON UPDATE no action ON DELETE set null,
-	CONSTRAINT "recordings_status_check" CHECK("recordings"."status" in ('queued', 'waiting', 'starting', 'recording', 'retrying', 'stopping', 'processing', 'completed', 'partial', 'failed', 'interrupted', 'cancelled', 'missed')),
-	CONSTRAINT "recordings_quality_check" CHECK("recordings"."requested_quality" in ('best', '2160p', '1440p', '1080p', '720p', '480p', 'audio_only')),
-	CONSTRAINT "recordings_end_type_check" CHECK("recordings"."end_type" in ('stream_end', 'end_at', 'duration', 'manual')),
-	CONSTRAINT "recordings_stop_reason_check" CHECK("recordings"."stop_reason" is null or "recordings"."stop_reason" in ('stream_ended', 'user_requested', 'scheduled_end', 'duration_limit', 'maximum_duration', 'disk_full', 'network_error', 'process_error', 'host_shutdown', 'unknown')),
-	CONSTRAINT "recordings_retry_count_check" CHECK("recordings"."retry_count" >= 0)
+	FOREIGN KEY (`schedule_id`) REFERENCES `schedules`(`id`) ON UPDATE no action ON DELETE restrict,
+	CONSTRAINT "recordings_status_check" CHECK("status" in ('queued', 'waiting', 'starting', 'recording', 'retrying', 'stopping', 'processing', 'completed', 'partial', 'failed', 'interrupted', 'cancelled', 'missed')),
+	CONSTRAINT "recordings_quality_check" CHECK("requested_quality" in ('best', '2160p', '1440p', '1080p', '720p', '480p', 'audio_only')),
+	CONSTRAINT "recordings_end_type_check" CHECK("end_type" in ('stream_end', 'end_at', 'duration', 'manual')),
+	CONSTRAINT "recordings_stop_reason_check" CHECK("stop_reason" is null or "stop_reason" in ('stream_ended', 'user_requested', 'scheduled_end', 'duration_limit', 'maximum_duration', 'disk_full', 'network_error', 'process_error', 'host_shutdown', 'unknown')),
+	CONSTRAINT "recordings_retry_count_check" CHECK("retry_count" >= 0)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `recordings_schedule_id_uq` ON `recordings` (`schedule_id`);--> statement-breakpoint
@@ -136,9 +136,9 @@ CREATE TABLE `schedules` (
 	`status` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	CONSTRAINT "schedules_status_check" CHECK("schedules"."status" in ('scheduled', 'dispatched', 'cancelled', 'missed', 'failed')),
-	CONSTRAINT "schedules_quality_check" CHECK("schedules"."quality" in ('best', '2160p', '1440p', '1080p', '720p', '480p', 'audio_only')),
-	CONSTRAINT "schedules_end_type_check" CHECK("schedules"."end_type" in ('stream_end', 'end_at', 'duration', 'manual'))
+	CONSTRAINT "schedules_status_check" CHECK("status" in ('scheduled', 'dispatched', 'cancelled', 'missed', 'failed')),
+	CONSTRAINT "schedules_quality_check" CHECK("quality" in ('best', '2160p', '1440p', '1080p', '720p', '480p', 'audio_only')),
+	CONSTRAINT "schedules_end_type_check" CHECK("end_type" in ('stream_end', 'end_at', 'duration', 'manual'))
 );
 --> statement-breakpoint
 CREATE INDEX `schedules_status_scheduled_at_idx` ON `schedules` (`status`,`scheduled_at`);--> statement-breakpoint

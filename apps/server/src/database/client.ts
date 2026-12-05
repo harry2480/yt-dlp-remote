@@ -17,7 +17,8 @@ export type DatabaseHandle = {
 	close: () => void;
 };
 
-const MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.meta.url));
+/** 既定のマイグレーション置き場。ビルド成果物から実行する場合は migrationsFolder を指定する */
+const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.meta.url));
 
 /** トリガーが重複を拒否したときのエラーメッセージ */
 export const ACTIVE_VIDEO_CONFLICT = 'ACTIVE_VIDEO_CONFLICT';
@@ -32,7 +33,49 @@ export function openDatabase(filePath: string): DatabaseHandle {
 	return { db, sqlite, close: () => sqlite.close() };
 }
 
-/** 未適用のマイグレーションを順に適用する */
-export function runMigrations(db: AppDatabase): void {
-	migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+/**
+ * 未適用のマイグレーションを順に適用する。
+ * drizzle-kit はテーブルを作り直すマイグレーションを生成するが、全体が 1 つのトランザクションで実行され、
+ * トランザクション内では PRAGMA foreign_keys を切り替えられない。外部キー制約が有効なままだと
+ * DROP TABLE が暗黙の DELETE になり参照先の行に影響するため、適用中だけ制約を外し、最後に整合性を検査する。
+ */
+export function runMigrations(
+	handle: DatabaseHandle,
+	migrationsFolder = DEFAULT_MIGRATIONS_FOLDER,
+): void {
+	handle.sqlite.pragma('foreign_keys = OFF');
+	try {
+		migrate(handle.db, { migrationsFolder });
+		const violations = handle.sqlite.pragma('foreign_key_check') as unknown[];
+		if (violations.length > 0) {
+			throw new Error(`マイグレーション後に外部キーの不整合が ${violations.length} 件あります`);
+		}
+	} finally {
+		handle.sqlite.pragma('foreign_keys = ON');
+	}
+}
+
+/**
+ * 同一動画 ID の重複（§9.11）による拒否かを判定する。
+ * 経路により部分一意制約の違反とトリガーの拒否の 2 通りがあるため、まとめて判定する。
+ */
+export function isActiveVideoConflict(error: unknown): boolean {
+	if (!(error instanceof Error)) return false;
+	const message = errorMessageChain(error);
+	return (
+		message.includes(ACTIVE_VIDEO_CONFLICT) ||
+		message.includes('UNIQUE constraint failed: recordings.video_id') ||
+		message.includes('UNIQUE constraint failed: schedules.video_id')
+	);
+}
+
+/** drizzle は SQLite のエラーを cause に包むため、原因の連鎖をたどってメッセージを集める */
+function errorMessageChain(error: Error): string {
+	const messages: string[] = [];
+	let current: unknown = error;
+	for (let i = 0; i < 5 && current instanceof Error; i++) {
+		messages.push(current.message);
+		current = current.cause;
+	}
+	return messages.join('\n');
 }

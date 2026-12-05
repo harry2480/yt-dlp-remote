@@ -1,0 +1,86 @@
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { describe, expect, it } from 'vitest';
+import { createSpawnRecordingEngine } from './engine';
+
+function fakeSpawn() {
+	const calls: { file: string; args: readonly string[]; options: SpawnOptions }[] = [];
+	const stdout = new PassThrough();
+	const stderr = new PassThrough();
+	const child = Object.assign(new EventEmitter(), {
+		pid: 4321,
+		stdout,
+		stderr,
+		exitCode: null,
+		signalCode: null,
+	}) as unknown as ChildProcess;
+	const spawn = (file: string, args: readonly string[], options: SpawnOptions) => {
+		calls.push({ file, args, options });
+		return child;
+	};
+	return { spawn, calls, child, stdout, stderr };
+}
+
+const spec = {
+	recordingId: 'rec-1',
+	videoId: 'dQw4w9WgXcQ',
+	quality: '1080p',
+	liveFromStart: true,
+	outputTemplate: '/tmp/ytlr/rec-1/%(id)s.%(ext)s',
+	workingDirectory: '/tmp/ytlr/rec-1',
+} as const;
+
+describe('createSpawnRecordingEngine', () => {
+	it('shell を使わず、絶対パスの実行ファイルと配列引数で起動する', () => {
+		const { spawn, calls } = fakeSpawn();
+		createSpawnRecordingEngine({ executablePath: '/opt/homebrew/bin/yt-dlp', spawn }).start(spec);
+		expect(calls).toHaveLength(1);
+		const [call] = calls;
+		expect(call?.file).toBe('/opt/homebrew/bin/yt-dlp');
+		expect(call?.options.shell).toBe(false);
+		expect(call?.options.detached).toBe(true);
+		expect(call?.options.cwd).toBe('/tmp/ytlr/rec-1');
+		expect(call?.args).toContain('--ignore-config');
+		expect(call?.args.at(-2)).toBe('--');
+		expect(call?.args.at(-1)).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+	});
+
+	it('ダウンロード開始の出力で録画開始を通知し、終了コードと標準エラーを返す', async () => {
+		const { spawn, child, stdout, stderr } = fakeSpawn();
+		const process = createSpawnRecordingEngine({ executablePath: '/usr/bin/yt-dlp', spawn }).start(
+			spec,
+		);
+		let started = 0;
+		const lines: string[] = [];
+		process.onRecordingStarted(() => started++);
+		process.onProgress((line) => lines.push(line));
+
+		stdout.write('[youtube] Extracting URL\n');
+		stdout.write('[download] Destination: x.mp4\n[download] 1 KiB\n');
+		stderr.write('ERROR: boom\n');
+		await new Promise((resolve) => setImmediate(resolve));
+		child.emit('close', 1, null);
+
+		expect(await process.exited).toEqual({
+			exitCode: 1,
+			signal: null,
+			stderrTail: 'ERROR: boom\n',
+		});
+		expect(started).toBe(1);
+		expect(lines).toEqual([
+			'[youtube] Extracting URL',
+			'[download] Destination: x.mp4',
+			'[download] 1 KiB',
+		]);
+	});
+
+	it('起動に失敗した場合は exited が reject される', async () => {
+		const { spawn, child } = fakeSpawn();
+		const process = createSpawnRecordingEngine({ executablePath: '/usr/bin/yt-dlp', spawn }).start(
+			spec,
+		);
+		child.emit('error', new Error('ENOENT'));
+		await expect(process.exited).rejects.toThrow('ENOENT');
+	});
+});

@@ -66,6 +66,8 @@
 - 通信障害
 - 長時間実行
 
+実装は `apps/server/test/fixtures/mock-ytdlp.mjs` です。yt-dlp と同じ引数を受け取り、`MOCK_YTDLP_SCENARIO`（`normal` / `delayed-start` / `crash` / `network-error` / `long` / `ignore-sigint`）で動作を切り替えます。結合テストでは `test/helpers/mock-engine.ts` の `createMockEngine()` で録画エンジンとして使います。
+
 CIで実際のYouTube配信を使った録画試験は行いません。実配信での試験は、権利上問題のないテスト配信を使って手動で行います。
 
 ## 3. macOS実機テスト（§24.4）

@@ -154,6 +154,10 @@ tailscale serve status
 
 Mac に接続できないときは「Macに接続できません」の画面を表示します（§12.9）。
 
+### 3.2 iOS ショートカット【未検証】
+
+YouTube アプリの共有メニューから録画・予約を登録するショートカットは、[ios-shortcut.md](ios-shortcut.md) の手順で iPhone で組み立てます（`.shortcut` ファイルは配布しません）。
+
 ## 4. 初回管理者設定
 
 - 管理者の認証情報は、Mac上のローカルセットアップコマンドで登録します（`pnpm --filter server admin:set-password`。手順は [api.md](api.md) §2）。

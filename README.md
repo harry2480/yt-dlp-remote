@@ -17,6 +17,7 @@
 | [API設計](docs/api.md)                            | REST API と SSE の仕様                       |
 | [セットアップ](docs/setup.md)                     | 導入、Tailscale 設定、更新、アンインストール |
 | [運用ガイド](docs/operations.md)                  | 常駐、ストレージ、電源、ログ、障害時の動作   |
+| [iOS ショートカット](docs/ios-shortcut.md)        | iPhone の共有メニューから録画・予約を登録    |
 | [トラブルシューティング](docs/troubleshooting.md) | 症状別の確認と対処                           |
 | [セキュリティ](docs/security.md)                  | 認証、APIトークン、コマンド実行の安全対策    |
 | [テスト方針](docs/testing.md)                     | 単体・結合・E2E・実機テストの方針            |

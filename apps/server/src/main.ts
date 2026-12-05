@@ -127,6 +127,9 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		},
 		activity: () => sleepActivity(db),
 		logger: categoryLogger(logger, 'app'),
+		// 画面にシステム情報（スリープ防止の状態）を取り直させる
+		onChange: () =>
+			eventBus.publish({ type: 'system.status', data: { serverTime: new Date().toISOString() } }),
 	});
 	// 録画・予約の状態が変わったら、定期確認を待たずに確かめ直す
 	eventBus.subscribe((event) => {

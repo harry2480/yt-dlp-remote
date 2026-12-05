@@ -42,5 +42,7 @@ export function eventEffect(type: string, data: unknown): EventEffect {
 	}
 	if (type.startsWith('schedule.')) return { invalidate: [SCHEDULES_KEY] };
 	if (type === 'system.storage_warning') return { invalidate: [STORAGE_KEY] };
+	// スリープ防止の状態が変わったとき（接続直後にも届く）
+	if (type === 'system.status') return { invalidate: [SYSTEM_KEY] };
 	return { invalidate: [] };
 }

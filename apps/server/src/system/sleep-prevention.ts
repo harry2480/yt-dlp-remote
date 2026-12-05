@@ -60,9 +60,10 @@ export function shouldPreventSleep(
 export function parsePowerSource(output: string): PowerSource {
 	const source = /drawing from '([^']+)'/.exec(output)?.[1];
 	const onBattery =
-		source === 'Battery Power'
+		// UPS からの給電（停電中）もバッテリー駆動として扱う（§16.2 バッテリー駆動時は原則防がない）
+		source === 'Battery Power' || source === 'UPS Power'
 			? true
-			: source === 'AC Power' || source === 'UPS Power'
+			: source === 'AC Power'
 				? false
 				: null;
 	const percent = /\t(\d{1,3})%;/.exec(output)?.[1];
@@ -116,6 +117,8 @@ export function createSleepPreventer(options: {
 	startCaffeinate?: StartCaffeinate;
 	intervalMs?: number;
 	logger: Logger;
+	/** caffeinate を起動・停止したとき（画面に状態を取り直させる） */
+	onChange?: () => void;
 }) {
 	const readPower = options.readPowerSource ?? readPowerSourceWithPmset;
 	const startCaffeinate = options.startCaffeinate ?? startCaffeinateProcess;
@@ -126,32 +129,52 @@ export function createSleepPreventer(options: {
 	let running: Promise<void> | null = null;
 	let again = false;
 	let stopped = false;
+	/** 起動の失敗が続いている間は、警告を 1 回だけ残す（確認のたびにログを増やさない） */
+	let startFailureLogged = false;
+
+	function startFailed(error: unknown) {
+		if (startFailureLogged) return;
+		startFailureLogged = true;
+		options.logger.warn(
+			{ err: error, errorCode: 'CAFFEINATE_START_FAILED' },
+			'スリープ防止（caffeinate）を開始できませんでした',
+		);
+	}
 
 	function startChild() {
 		let started: ReturnType<StartCaffeinate>;
 		try {
 			started = startCaffeinate();
 		} catch (error) {
-			options.logger.warn(
-				{ err: error, errorCode: 'CAFFEINATE_START_FAILED' },
-				'スリープ防止（caffeinate）を開始できませんでした',
-			);
+			startFailed(error);
 			return;
 		}
 		child = started;
+		let spawned = false;
 		const onGone = () => {
 			// 自分で止めたのでなければ、次の確認で起動し直す
-			if (child === started) child = null;
+			if (child !== started) return;
+			child = null;
+			options.onChange?.();
 		};
+		started.once('spawn', () => {
+			spawned = true;
+			startFailureLogged = false;
+			options.logger.info({ pid: started.pid }, 'スリープ防止を開始しました');
+			options.onChange?.();
+		});
 		started.once('exit', onGone);
 		started.once('error', (error: Error) => {
 			onGone();
+			if (!spawned) {
+				startFailed(error);
+				return;
+			}
 			options.logger.warn(
-				{ err: error, errorCode: 'CAFFEINATE_START_FAILED' },
-				'スリープ防止（caffeinate）を開始できませんでした',
+				{ err: error, errorCode: 'CAFFEINATE_ERROR' },
+				'スリープ防止（caffeinate）でエラーが起きました',
 			);
 		});
-		options.logger.info({ pid: started.pid }, 'スリープ防止を開始しました');
 	}
 
 	function stopChild() {
@@ -160,6 +183,7 @@ export function createSleepPreventer(options: {
 		child = null;
 		current.kill('SIGTERM');
 		options.logger.info({}, 'スリープ防止を終了しました');
+		options.onChange?.();
 	}
 
 	async function evaluate() {

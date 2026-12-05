@@ -298,7 +298,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 | `recording.*`（progress を除く） | `{ recordingId, status }`（`status` は変化後のステータス）                                                  |
 | `recording.progress`             | `{ recordingId, message }`（yt-dlp の `[download]` 進捗行のみ。パスや URL を含む行は送らない。最大200文字） |
 | `schedule.*`                     | `{ scheduleId, status }`                                                                                    |
-| `system.status`                  | `{ serverTime }`（接続直後に送る）                                                                          |
+| `system.status`                  | `{ serverTime }`（接続直後と、スリープ防止の状態が変わったときに送る）                                      |
 | `system.storage_warning`         | `{ freeBytes, minimumFreeBytes, requiredBytes }`（`requiredBytes` は新しい録画に必要な空き容量）            |
 | `heartbeat`                      | `{ serverTime }`（ハートビート）                                                                            |
 

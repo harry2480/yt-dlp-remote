@@ -39,7 +39,7 @@ describe('eventEffect', () => {
 			SCHEDULES_KEY,
 		]);
 		expect(eventEffect('system.storage_warning', {}).invalidate).toEqual([STORAGE_KEY]);
-		expect(eventEffect('system.status', {}).invalidate).toEqual([]);
+		expect(eventEffect('system.status', {}).invalidate).toEqual([SYSTEM_KEY]);
 	});
 
 	it('すべてのイベント種別を扱える（不正なデータでも例外を出さない）', () => {

@@ -71,6 +71,10 @@ describe('parsePowerSource', () => {
 	it('想定外の出力なら不明にする', () => {
 		expect(parsePowerSource('')).toEqual(UNKNOWN);
 	});
+
+	it('UPS からの給電（停電中）はバッテリー駆動として扱う', () => {
+		expect(parsePowerSource("Now drawing from 'UPS Power'\n").onBattery).toBe(true);
+	});
 });
 
 class FakeProcess extends EventEmitter {
@@ -94,6 +98,8 @@ function setup(options: { mode?: SleepPolicy['mode']; power?: PowerSource } = {}
 		startCaffeinate: () => {
 			const child = new FakeProcess();
 			processes.push(child);
+			// 実際のプロセスと同じく、起動できたら spawn を知らせる
+			queueMicrotask(() => child.emit('spawn'));
 			return child as unknown as ReturnType<
 				NonNullable<Parameters<typeof createSleepPreventer>[0]['startCaffeinate']>
 			>;
@@ -160,6 +166,52 @@ describe('createSleepPreventer', () => {
 		expect(t.preventer.status().active).toBe(false);
 		await t.preventer.update();
 		expect(t.processes).toHaveLength(2);
+	});
+
+	it('起動・停止を知らせる', async () => {
+		const onChange = vi.fn();
+		let activity: SleepActivity = RECORDING;
+		const children: FakeProcess[] = [];
+		const preventer = createSleepPreventer({
+			policy: policy('recording_only'),
+			activity: () => activity,
+			readPowerSource: async () => AC,
+			startCaffeinate: () => {
+				const child = new FakeProcess();
+				children.push(child);
+				queueMicrotask(() => child.emit('spawn'));
+				return child as never;
+			},
+			logger: { info: vi.fn(), warn: vi.fn() },
+			onChange,
+		});
+		await preventer.update();
+		await Promise.resolve();
+		expect(onChange).toHaveBeenCalledTimes(1);
+		activity = IDLE;
+		await preventer.update();
+		expect(onChange).toHaveBeenCalledTimes(2);
+	});
+
+	it('起動できない状態が続いても、警告は 1 回だけ残す', async () => {
+		const logger = { info: vi.fn(), warn: vi.fn() };
+		const preventer = createSleepPreventer({
+			policy: policy('always'),
+			activity: () => IDLE,
+			readPowerSource: async () => AC,
+			startCaffeinate: () => {
+				const child = new FakeProcess();
+				queueMicrotask(() => child.emit('error', new Error('spawn EACCES')));
+				return child as never;
+			},
+			logger,
+		});
+		for (let i = 0; i < 3; i += 1) {
+			await preventer.update();
+			await Promise.resolve();
+			expect(preventer.status().active).toBe(false);
+		}
+		expect(logger.warn).toHaveBeenCalledTimes(1);
 	});
 
 	it('起動に失敗しても例外にせず、警告を残す', async () => {

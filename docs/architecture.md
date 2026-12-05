@@ -148,6 +148,18 @@ queued → waiting → starting → recording → stopping → processing → co
 
 ステータスとは別に `stop_reason` を保持します。`stream_ended`、`user_requested`、`scheduled_end`、`duration_limit`、`maximum_duration`、`disk_full`、`network_error`、`process_error`、`host_shutdown`、`unknown` があります。利用者が停止し、有効な動画ファイルが生成された場合は `completed` として扱えます。
 
+### 5.4 DB の制約（§9.11）
+
+スキーマは `apps/server/src/database/schema.ts`、マイグレーションは `apps/server/src/database/migrations/` にあります（`pnpm --filter server db:generate` で生成）。
+
+- 日時は UTC の UNIX ミリ秒（integer）で保存します。
+- 接続時に WAL モード・外部キー制約・`busy_timeout` を有効にします。
+- `recordings.schedule_id` の一意制約で、同じ予約から録画ジョブを二重に生成しません。
+- 同一動画 ID について、未終了の録画（queued〜processing）は部分一意制約、未実行の予約（scheduled）も部分一意制約で 1 件までにします。
+- 「未実行の予約」と「未終了の録画」が同じ動画 ID で同時に存在することは、テーブルをまたぐためトリガー（`ACTIVE_VIDEO_CONFLICT`）で拒否します。予約から生成した録画（`schedule_id` が一致）は、同じトランザクションで予約を `dispatched` にするため対象外です。
+- ステータス・品質・終了条件・停止理由は CHECK 制約で定義外の値を拒否します。
+- 即時録画の実行条件（終了条件、待機、保存先など）も `recordings` に保持します。
+
 ## 6. プロセス管理（§7.2）
 
 録画ジョブごとに次の情報を管理します。

@@ -1,0 +1,252 @@
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ACTIVE_VIDEO_CONFLICT } from '../../../src/database/client';
+import { recordingAttempts, recordings, schedules } from '../../../src/database/schema';
+import { createTempDatabase } from '../../helpers/temp-database';
+
+type TempDb = ReturnType<typeof createTempDatabase>;
+
+const VIDEO = 'dQw4w9WgXcQ';
+const now = new Date('2026-12-05T00:00:00Z');
+
+function newRecording(overrides: Partial<typeof recordings.$inferInsert> = {}) {
+	return {
+		id: randomUUID(),
+		videoId: VIDEO,
+		sourceUrl: `https://www.youtube.com/watch?v=${VIDEO}`,
+		status: 'queued',
+		requestedQuality: '1080p',
+		liveFromStart: true,
+		waitForLive: false,
+		endType: 'stream_end',
+		notificationEnabled: false,
+		requestedAt: now,
+		createdAt: now,
+		updatedAt: now,
+		...overrides,
+	} satisfies typeof recordings.$inferInsert;
+}
+
+function newSchedule(overrides: Partial<typeof schedules.$inferInsert> = {}) {
+	return {
+		id: randomUUID(),
+		videoId: VIDEO,
+		sourceUrl: `https://www.youtube.com/watch?v=${VIDEO}`,
+		scheduledAt: new Date('2026-12-20T09:00:00Z'),
+		triggerType: 'scheduled_time',
+		endType: 'stream_end',
+		waitForLive: true,
+		liveFromStart: true,
+		quality: '1080p',
+		notificationEnabled: false,
+		status: 'scheduled',
+		createdAt: now,
+		updatedAt: now,
+		...overrides,
+	} satisfies typeof schedules.$inferInsert;
+}
+
+describe('SQLite スキーマ', () => {
+	let t: TempDb;
+
+	beforeEach(() => {
+		t = createTempDatabase();
+	});
+
+	afterEach(() => {
+		t.dispose();
+	});
+
+	it('空の DB にマイグレーションを適用し、§9.1〜§9.9 のテーブルを作る', () => {
+		const tables = t.sqlite
+			.prepare(
+				"select name from sqlite_master where type = 'table' and name not like '\\_\\_%' escape '\\' and name not like 'sqlite_%' order by name",
+			)
+			.all()
+			.map((r) => (r as { name: string }).name);
+		expect(tables).toEqual([
+			'api_tokens',
+			'events',
+			'notification_outbox',
+			'recording_attempts',
+			'recording_files',
+			'recordings',
+			'schedules',
+			'sessions',
+			'settings',
+		]);
+	});
+
+	it('WAL モードと外部キー制約を有効にして開く', () => {
+		expect(t.sqlite.pragma('journal_mode', { simple: true })).toBe('wal');
+		expect(t.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+	});
+
+	it('マイグレーションを再実行しても失敗しない', async () => {
+		const { runMigrations } = await import('../../../src/database/client');
+		expect(() => runMigrations(t.db)).not.toThrow();
+	});
+
+	it('存在しない録画を参照する試行は外部キー制約で拒否する', () => {
+		expect(() =>
+			t.db
+				.insert(recordingAttempts)
+				.values({ id: randomUUID(), recordingId: 'missing', attemptNumber: 1, status: 'running' })
+				.run(),
+		).toThrow(/FOREIGN KEY/);
+	});
+
+	it('定義外のステータスは CHECK 制約で拒否する', () => {
+		expect(() =>
+			t.db
+				.insert(recordings)
+				.values(newRecording({ status: 'unknown' as never }))
+				.run(),
+		).toThrow(/CHECK/);
+	});
+
+	describe('recordings.schedule_id の一意制約', () => {
+		it('同じ予約から 2 件目の録画ジョブを作れない', () => {
+			const schedule = newSchedule();
+			t.db.insert(schedules).values(schedule).run();
+			t.db
+				.insert(recordings)
+				.values(newRecording({ scheduleId: schedule.id, status: 'completed' }))
+				.run();
+			expect(() =>
+				t.db
+					.insert(recordings)
+					.values(newRecording({ scheduleId: schedule.id, status: 'completed' }))
+					.run(),
+			).toThrow(/UNIQUE/);
+		});
+
+		it('即時録画（schedule_id が NULL）は何件でも作れる', () => {
+			t.db
+				.insert(recordings)
+				.values(newRecording({ status: 'completed' }))
+				.run();
+			t.db
+				.insert(recordings)
+				.values(newRecording({ status: 'failed' }))
+				.run();
+			expect(t.db.select().from(recordings).all()).toHaveLength(2);
+		});
+	});
+
+	describe('同一動画 ID の重複防止（§9.11）', () => {
+		it.each([
+			'queued',
+			'waiting',
+			'starting',
+			'recording',
+			'retrying',
+			'stopping',
+			'processing',
+		] as const)('未終了の録画（%s）があれば同じ動画の録画を登録できない', (status) => {
+			t.db.insert(recordings).values(newRecording({ status })).run();
+			expect(() => t.db.insert(recordings).values(newRecording()).run()).toThrow(/UNIQUE/);
+		});
+
+		it.each(['completed', 'partial', 'failed', 'interrupted', 'cancelled', 'missed'] as const)(
+			'終了済みの録画（%s）しか無ければ同じ動画を再登録できる',
+			(status) => {
+				t.db.insert(recordings).values(newRecording({ status })).run();
+				expect(() => t.db.insert(recordings).values(newRecording()).run()).not.toThrow();
+			},
+		);
+
+		it('未実行の予約が同じ動画に 2 件あってはならない', () => {
+			t.db.insert(schedules).values(newSchedule()).run();
+			expect(() => t.db.insert(schedules).values(newSchedule()).run()).toThrow(/UNIQUE/);
+		});
+
+		it('取消済みの予約しか無ければ同じ動画を予約できる', () => {
+			t.db
+				.insert(schedules)
+				.values(newSchedule({ status: 'cancelled' }))
+				.run();
+			expect(() => t.db.insert(schedules).values(newSchedule()).run()).not.toThrow();
+		});
+
+		it('未実行の予約がある動画は即時録画できない', () => {
+			t.db.insert(schedules).values(newSchedule()).run();
+			expect(() => t.db.insert(recordings).values(newRecording()).run()).toThrow(
+				ACTIVE_VIDEO_CONFLICT,
+			);
+		});
+
+		it('未終了の録画がある動画は予約できない', () => {
+			t.db
+				.insert(recordings)
+				.values(newRecording({ status: 'recording' }))
+				.run();
+			expect(() => t.db.insert(schedules).values(newSchedule()).run()).toThrow(
+				ACTIVE_VIDEO_CONFLICT,
+			);
+		});
+
+		it('予約から生成する録画ジョブは、同じトランザクションで予約を dispatched にできる', () => {
+			const schedule = newSchedule();
+			t.db.insert(schedules).values(schedule).run();
+			t.db.transaction((tx) => {
+				tx.insert(recordings)
+					.values(newRecording({ scheduleId: schedule.id }))
+					.run();
+				tx.update(schedules)
+					.set({ status: 'dispatched' })
+					.where(eq(schedules.id, schedule.id))
+					.run();
+			});
+			expect(t.db.select().from(schedules).get()?.status).toBe('dispatched');
+		});
+
+		it('ジョブ生成済み（dispatched）の予約の録画が終われば、同じ動画を再登録できる', () => {
+			const schedule = newSchedule({ status: 'dispatched' });
+			t.db.insert(schedules).values(schedule).run();
+			t.db
+				.insert(recordings)
+				.values(newRecording({ scheduleId: schedule.id, status: 'completed' }))
+				.run();
+			expect(() => t.db.insert(recordings).values(newRecording()).run()).not.toThrow();
+		});
+
+		it('別の録画が未終了なら、失敗した録画を queued に戻せない', () => {
+			const failed = newRecording({ status: 'failed' });
+			t.db.insert(recordings).values(failed).run();
+			t.db
+				.insert(recordings)
+				.values(newRecording({ status: 'recording' }))
+				.run();
+			expect(() =>
+				t.db.update(recordings).set({ status: 'queued' }).where(eq(recordings.id, failed.id)).run(),
+			).toThrow(/UNIQUE/);
+		});
+
+		it('未実行の予約がある動画の失敗した録画は queued に戻せない', () => {
+			const failed = newRecording({ status: 'failed' });
+			t.db.insert(recordings).values(failed).run();
+			t.db.insert(schedules).values(newSchedule()).run();
+			expect(() =>
+				t.db.update(recordings).set({ status: 'queued' }).where(eq(recordings.id, failed.id)).run(),
+			).toThrow(ACTIVE_VIDEO_CONFLICT);
+		});
+
+		it('未終了の録画がある動画の取消済み予約を scheduled に戻せない', () => {
+			const cancelled = newSchedule({ status: 'cancelled' });
+			t.db.insert(schedules).values(cancelled).run();
+			t.db
+				.insert(recordings)
+				.values(newRecording({ status: 'queued' }))
+				.run();
+			expect(() =>
+				t.db
+					.update(schedules)
+					.set({ status: 'scheduled' })
+					.where(eq(schedules.id, cancelled.id))
+					.run(),
+			).toThrow(ACTIVE_VIDEO_CONFLICT);
+		});
+	});
+});

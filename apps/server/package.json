@@ -5,13 +5,18 @@
 	"scripts": {
 		"typecheck": "tsc --noEmit",
 		"test:unit": "vitest run --project unit",
-		"test:integration": "vitest run --project integration"
+		"test:integration": "vitest run --project integration",
+		"db:generate": "drizzle-kit generate"
 	},
 	"dependencies": {
-		"@app/shared": "workspace:*"
+		"@app/shared": "workspace:*",
+		"better-sqlite3": "^13.2.0",
+		"drizzle-orm": "^0.45.4"
 	},
 	"devDependencies": {
+		"@types/better-sqlite3": "^9.6.0",
 		"@types/node": "^22",
+		"drizzle-kit": "^0.31.11",
 		"typescript": "^5.7",
 		"vitest": "^3"
 	}

@@ -105,6 +105,10 @@ macOS固有の機能（launchd、Tailscale、Keychain、スリープ制御）は
 | 単体テスト（shared）  | `packages/shared/src/**/*.test.ts`           | `pnpm --filter @app/shared test:unit`   |
 | E2E・共通フィクスチャ | `tests/e2e/`、`tests/fixtures/`              | 後続 Issue で整備                       |
 
+### 5.1 結合テストの DB
+
+結合テストは `apps/server/test/helpers/temp-database.ts` でテストごとに一時ディレクトリへ SQLite を作り、マイグレーションを適用してから使います。利用者の DB（`~/Library/Application Support/YouTubeLiveRecorder/` など）には触れません。CI では `pnpm test:integration` を `pnpm verify` の後に実行します。
+
 ## 6. 完了の基準
 
 - 変更後は `pnpm verify` を実行し、すべて成功することを確認します。
@@ -114,5 +118,4 @@ macOS固有の機能（launchd、Tailscale、Keychain、スリープ制御）は
 ## 7. 未決事項
 
 - E2EのテストでPlaywrightを使う対象画面（スマートフォン幅の定義）
-- 結合テストでのSQLiteの扱い（テストごとに一時DBを作るか）
 - カバレッジの目標値

@@ -52,6 +52,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
 	const now = options.now ?? (() => new Date());
 	const newId = options.newId ?? randomUUID;
 	let timer: NodeJS.Timeout | undefined;
+	/** 予約ごとの連続失敗回数。失敗し続ける予約で毎秒エラーログを出さないために使う */
+	const failureCounts = new Map<string, number>();
 
 	function publish(event: ServerEvent): void {
 		try {
@@ -207,10 +209,15 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
 				outcome = dispatchOne(id, at);
 			} catch (error) {
 				if (!isActiveVideoConflict(error)) {
-					scheduleLogger.error(
-						{ err: error, errorCode: 'SCHEDULE_DISPATCH_FAILED' },
-						'予約の実行に失敗しました',
-					);
+					// 次の周期でやり直す。許容時間を過ぎれば missed になる。ログは初回と 60 回ごとに出す
+					const failures = (failureCounts.get(id) ?? 0) + 1;
+					failureCounts.set(id, failures);
+					if (failures === 1 || failures % 60 === 0) {
+						scheduleLogger.error(
+							{ err: error, errorCode: 'SCHEDULE_DISPATCH_FAILED', failures },
+							'予約の実行に失敗しました',
+						);
+					}
 					continue;
 				}
 				try {
@@ -223,6 +230,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
 					continue;
 				}
 			}
+			failureCounts.delete(id);
 			switch (outcome.kind) {
 				case 'dispatched':
 					scheduleLogger.info(

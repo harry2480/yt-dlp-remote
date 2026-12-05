@@ -117,7 +117,7 @@ describe('予約スケジューラー', () => {
 		]);
 	});
 
-	it('同じ予約から録画ジョブを二重に作らない（複数のスケジューラーが同時に確認しても 1 件）', () => {
+	it('dispatched にした予約は、別のスケジューラーが確認しても二度処理しない', () => {
 		const clock = { now: AT };
 		const first = setup(clock);
 		const second = setup(clock);
@@ -208,7 +208,7 @@ describe('予約スケジューラー', () => {
 
 	it('同じ動画の録画が動いていて録画ジョブを作れない予約は failed にする', () => {
 		const clock = { now: AT };
-		const { scheduler, dispatched } = setup(clock);
+		const { scheduler, dispatched, published } = setup(clock);
 		const id = insertSchedule(1);
 		// 予約の登録後に、同じ動画の録画が別経路で動き始めた状況（トリガーを経由しない）
 		t.sqlite.exec('DROP TRIGGER recordings_active_video_guard_insert');
@@ -234,6 +234,11 @@ describe('予約スケジューラー', () => {
 		expect(schedule(id)?.status).toBe('failed');
 		expect(recordingsOf(id)).toHaveLength(0);
 		expect(dispatched).toEqual([]);
+		const recorded = t.db.select().from(events).where(eq(events.scheduleId, id)).all();
+		expect(recorded.map((e) => e.eventType)).toEqual(['schedule.failed']);
+		expect(published).toEqual([
+			{ type: 'schedule.updated', data: { scheduleId: id, status: 'failed' } },
+		]);
 	});
 
 	it('予約の開始日時から 2 秒以内に録画プロセスを起動する', async () => {
@@ -248,23 +253,25 @@ describe('予約スケジューラー', () => {
 		});
 		const scheduledAt = new Date(Date.now() + 300);
 		const id = insertSchedule(1, { scheduledAt });
+		// 既定の周期（1 秒）で動かす
 		const scheduler = createScheduler({
 			db: t.db,
 			logger,
-			intervalMs: 100,
 			onDispatched: () => worker?.tick(),
 		});
 		scheduler.start();
 		try {
-			await waitFor(
-				() => recordingsOf(id)[0]?.status,
-				(status) => status === 'recording' || status === 'starting',
+			// 録画プロセスの OS 上の開始時刻（ps で記録した値）で測る
+			const attempt = await waitFor(
+				() =>
+					t.sqlite.prepare('select process_started_at from recording_attempts limit 1').get() as
+						| { process_started_at: number | null }
+						| undefined,
+				(row) => typeof row?.process_started_at === 'number',
 			);
-			const attempt = t.sqlite.prepare('select started_at from recording_attempts limit 1').get() as
-				| { started_at: number }
-				| undefined;
+			// ps の開始時刻は秒単位で切り捨てられる（実際より早く見える）ため、上限の確認としては安全側
 			expect(
-				(attempt?.started_at ?? Number.POSITIVE_INFINITY) - scheduledAt.getTime(),
+				(attempt?.process_started_at ?? Number.POSITIVE_INFINITY) - scheduledAt.getTime(),
 			).toBeLessThan(2_000);
 		} finally {
 			scheduler.stop();

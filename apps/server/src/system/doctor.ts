@@ -125,7 +125,7 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 async function checkTools(deps: DoctorDeps): Promise<CheckResult[]> {
-	const infos = await deps.dependencies.check();
+	const { items: infos } = await deps.dependencies.check();
 	return infos.map((info) => {
 		const label = TOOL_LABELS[info.name] ?? info.name;
 		if (info.status === 'available') {

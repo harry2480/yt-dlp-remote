@@ -26,6 +26,9 @@ function updateGuide(item: DependencyStatusResponse): string {
 			? 'Homebrew 以外で入れたものです。入れた方法（配布元の手順）で更新してください。'
 			: 'Homebrew 以外で入れたものです。入れた方法で更新してください。';
 	}
+	if (item.path && !item.path.startsWith('/')) {
+		return '設定のパスが絶対パスではありません。環境変数で絶対パスを指定してください。';
+	}
 	return item.name === 'ffprobe'
 		? 'Homebrew で FFmpeg を入れると使えます（brew install ffmpeg）。'
 		: `Homebrew で入れてください（brew install ${item.name}）。`;

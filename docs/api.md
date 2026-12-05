@@ -295,8 +295,8 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
   - バージョンはシェルを介さずに調べます。yt-dlp には `--ignore-config` を付けます。利用者の環境変数は引き継ぎません。
   - 返すのは出力の 1 行目から取り出したバージョンだけです。ビルド構成やエラー出力は返しません。結果は 60 秒間使い回します。`?refresh=true` を付けると、使い回さずに確かめ直します（画面の「実行できるか確かめ直す」）。
   - バージョンの表示（`--version` など）を実行できたかで、実行できるかを判定します（`status`）。
-  - `managedBy`：実行ファイルの実体が Homebrew の Cellar にあるか、Homebrew の既定の場所（`/opt/homebrew/`）にあれば `homebrew`、それ以外は `other`、パスが無ければ `null`。
-  - `updateCommand`：Homebrew 管理のときだけ更新のコマンド（`brew upgrade yt-dlp`、FFmpeg・FFprobe は `brew upgrade ffmpeg`）。画面で案内するだけで、サーバーからは実行しません（自動更新は対象外）。
+  - `managedBy`：実行ファイルの実体（シンボリックリンクの先）が Homebrew の `Cellar/<formula>/` にあれば `homebrew`、それ以外は `other`。パスが無いとき・絶対パスでないときは `null`。
+  - `updateCommand`：Homebrew 管理のときだけ更新のコマンド（`brew upgrade <formula>`。formula は実体のパスから取り出すため、FFprobe は `ffmpeg`、版を固定して入れたものは `ffmpeg@7` などになる）。画面で案内するだけで、サーバーからは実行しません（自動更新は対象外）。
   - `updateAllowed`：録画中（`queued`・`waiting`・`starting`・`recording` など未終了の録画がある）なら `false`。画面は更新しないよう警告し、更新の案内を出しません（§22.5）。
   - `checkedAt`：確かめた時刻。
 

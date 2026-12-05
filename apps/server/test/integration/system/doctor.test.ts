@@ -60,33 +60,35 @@ describe('診断（doctor）', () => {
 			() => false,
 		);
 		const dependencies: DependencyChecker = {
-			checkedAt: () => null,
-			check: async () => [
-				{
-					name: 'yt-dlp',
-					path: '/opt/test/yt-dlp',
-					version: '2026.08.19',
-					status: 'available',
-					managedBy: null,
-					updateCommand: null,
-				},
-				{
-					name: 'ffmpeg',
-					path: '/opt/test/ffmpeg',
-					version: '8.1',
-					status: 'available',
-					managedBy: null,
-					updateCommand: null,
-				},
-				{
-					name: 'ffprobe',
-					path: '/opt/test/ffprobe',
-					version: '8.1',
-					status: 'available',
-					managedBy: null,
-					updateCommand: null,
-				},
-			],
+			check: async () => ({
+				at: 0,
+				items: [
+					{
+						name: 'yt-dlp',
+						path: '/opt/test/yt-dlp',
+						version: '2026.08.19',
+						status: 'available',
+						managedBy: null,
+						updateCommand: null,
+					},
+					{
+						name: 'ffmpeg',
+						path: '/opt/test/ffmpeg',
+						version: '8.1',
+						status: 'available',
+						managedBy: null,
+						updateCommand: null,
+					},
+					{
+						name: 'ffprobe',
+						path: '/opt/test/ffprobe',
+						version: '8.1',
+						status: 'available',
+						managedBy: null,
+						updateCommand: null,
+					},
+				],
+			}),
 		};
 		const home = path.join(database.dir, 'home');
 		const plist = path.join(
@@ -173,33 +175,35 @@ describe('診断（doctor）', () => {
 			makeDeps({
 				nodeVersion: 'v20.0.0',
 				dependencies: {
-					checkedAt: () => null,
-					check: async () => [
-						{
-							name: 'yt-dlp',
-							path: null,
-							version: null,
-							status: 'not_configured',
-							managedBy: null,
-							updateCommand: null,
-						},
-						{
-							name: 'ffmpeg',
-							path: '/opt/test/ffmpeg',
-							version: null,
-							status: 'unavailable',
-							managedBy: null,
-							updateCommand: null,
-						},
-						{
-							name: 'ffprobe',
-							path: '/opt/test/ffprobe',
-							version: '8.1',
-							status: 'available',
-							managedBy: null,
-							updateCommand: null,
-						},
-					],
+					check: async () => ({
+						at: 0,
+						items: [
+							{
+								name: 'yt-dlp',
+								path: null,
+								version: null,
+								status: 'not_configured',
+								managedBy: null,
+								updateCommand: null,
+							},
+							{
+								name: 'ffmpeg',
+								path: '/opt/test/ffmpeg',
+								version: null,
+								status: 'unavailable',
+								managedBy: null,
+								updateCommand: null,
+							},
+							{
+								name: 'ffprobe',
+								path: '/opt/test/ffprobe',
+								version: '8.1',
+								status: 'available',
+								managedBy: null,
+								updateCommand: null,
+							},
+						],
+					}),
 				},
 				fetchHealth: async () => null,
 				writable: () => false,

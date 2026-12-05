@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDependencyChecker, isHomebrewManaged, parseVersion } from './dependencies';
+import { createDependencyChecker, homebrewFormula, parseVersion } from './dependencies';
 
 describe('parseVersion', () => {
 	it('yt-dlp・FFmpeg・FFprobe のバージョンを 1 行目から取り出す', () => {
@@ -29,9 +29,9 @@ describe('createDependencyChecker', () => {
 				return '2026.11.30\n';
 			},
 		});
-		expect(await checker.check()).toMatchObject([
+		expect((await checker.check()).items).toMatchObject([
 			{ name: 'yt-dlp', path: '/opt/bin/yt-dlp', version: '2026.11.30', status: 'available' },
-			{ name: 'ffmpeg', path: 'ffmpeg', version: null, status: 'unavailable' },
+			{ name: 'ffmpeg', path: 'ffmpeg', version: null, status: 'unavailable', managedBy: null },
 			{ name: 'ffprobe', path: null, version: null, status: 'not_configured' },
 		]);
 		// 相対パスは実行しない。yt-dlp は利用者の設定ファイルを読まない
@@ -45,8 +45,8 @@ describe('createDependencyChecker', () => {
 				throw new Error('ENOENT');
 			},
 		});
-		const result = await checker.check();
-		expect(result.find((d) => d.name === 'ffprobe')).toMatchObject({ status: 'unavailable' });
+		const { items } = await checker.check();
+		expect(items.find((d) => d.name === 'ffprobe')).toMatchObject({ status: 'unavailable' });
 	});
 
 	it('結果を一定時間使い回す', async () => {
@@ -70,13 +70,67 @@ describe('createDependencyChecker', () => {
 	});
 });
 
-describe('isHomebrewManaged', () => {
-	it('実体が Homebrew の Cellar にあるか、Homebrew の既定の場所なら Homebrew 管理とみなす', () => {
-		expect(
-			isHomebrewManaged('/usr/local/bin/yt-dlp', '/usr/local/Cellar/yt-dlp/2026.11.30/bin/yt-dlp'),
-		).toBe(true);
-		expect(isHomebrewManaged('/opt/homebrew/bin/ffmpeg', null)).toBe(true);
-		expect(isHomebrewManaged('/usr/local/bin/yt-dlp', '/usr/local/bin/yt-dlp')).toBe(false);
-		expect(isHomebrewManaged('/Users/me/bin/yt-dlp', null)).toBe(false);
+describe('homebrewFormula', () => {
+	it('実体のパスの Cellar から formula 名を取り出す', () => {
+		expect(homebrewFormula('/usr/local/Cellar/yt-dlp/2026.11.30/bin/yt-dlp')).toBe('yt-dlp');
+		expect(homebrewFormula('/opt/homebrew/Cellar/ffmpeg/7.1/bin/ffprobe')).toBe('ffmpeg');
+		expect(homebrewFormula('/opt/homebrew/Cellar/ffmpeg@7/7.1/bin/ffmpeg')).toBe('ffmpeg@7');
+	});
+
+	it('Cellar を通らないもの（pip で入れたもの、実体を読めないもの）は Homebrew 管理としない', () => {
+		expect(homebrewFormula('/opt/homebrew/bin/yt-dlp')).toBeNull();
+		expect(homebrewFormula('/usr/local/bin/yt-dlp')).toBeNull();
+		expect(homebrewFormula(null)).toBeNull();
+	});
+});
+
+describe('createDependencyChecker の更新案内', () => {
+	it('実体の formula に合わせて更新のコマンドを案内する', async () => {
+		const checker = createDependencyChecker({
+			paths: { 'yt-dlp': '/opt/homebrew/bin/yt-dlp', ffprobe: '/opt/homebrew/bin/ffprobe' },
+			runVersion: async () => 'ffprobe version 7.1 x\n',
+			realPath: (file) =>
+				file.endsWith('ffprobe') ? '/opt/homebrew/Cellar/ffmpeg@7/7.1/bin/ffprobe' : file,
+		});
+		const { items } = await checker.check();
+		expect(items.find((d) => d.name === 'yt-dlp')).toMatchObject({
+			managedBy: 'other',
+			updateCommand: null,
+		});
+		expect(items.find((d) => d.name === 'ffprobe')).toMatchObject({
+			managedBy: 'homebrew',
+			updateCommand: 'brew upgrade ffmpeg@7',
+		});
+	});
+
+	it('確認の途中で確かめ直しを受けても、重ねて起動せず、結果と時刻を組で返す', async () => {
+		let time = 100;
+		let runs = 0;
+		let release: (() => void) | undefined;
+		const checker = createDependencyChecker({
+			paths: { 'yt-dlp': '/opt/bin/yt-dlp' },
+			runVersion: async () => {
+				runs += 1;
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return '2026.11.30\n';
+			},
+			realPath: () => null,
+			now: () => time,
+		});
+		const first = checker.check(true);
+		time = 200;
+		const second = checker.check(true);
+		release?.();
+		expect((await first).at).toBe(100);
+		expect((await second).at).toBe(100);
+		expect(runs).toBe(1);
+		// 終われば、確かめ直しで再び起動する
+		const third = checker.check(true);
+		await Promise.resolve();
+		release?.();
+		expect((await third).at).toBe(200);
+		expect(runs).toBe(2);
 	});
 });

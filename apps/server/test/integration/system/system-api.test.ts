@@ -70,7 +70,9 @@ describe('システム・設定 API', () => {
 			dependencies: createDependencyChecker({
 				paths: { 'yt-dlp': '/opt/homebrew/bin/yt-dlp', ffmpeg: '/usr/local/bin/ffmpeg' },
 				realPath: (file) =>
-					file === '/usr/local/bin/ffmpeg' ? '/Users/me/bin/ffmpeg-static' : null,
+					file === '/usr/local/bin/ffmpeg'
+						? '/Users/me/bin/ffmpeg-static'
+						: '/opt/homebrew/Cellar/yt-dlp/2026.11.30/libexec/bin/yt-dlp',
 				runVersion: async (file) => {
 					versionRuns += 1;
 					return file.endsWith('yt-dlp')

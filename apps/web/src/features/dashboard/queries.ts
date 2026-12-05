@@ -10,6 +10,7 @@ import {
 } from '@app/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+	DEPENDENCIES_KEY,
 	RECORDINGS_KEY,
 	SCHEDULES_KEY,
 	STORAGE_KEY,
@@ -84,8 +85,6 @@ export function useStorageStatus() {
 		queryFn: () => apiFetch<StorageStatusResponse>('/system/storage'),
 	});
 }
-
-const DEPENDENCIES_KEY = ['system', 'dependencies'] as const;
 
 export function useDependencies() {
 	return useQuery({

@@ -91,11 +91,10 @@ export function createSystemRoutes(deps: SystemRoutesDeps) {
 	app.get('/dependencies', async (c) => {
 		// ?refresh=true で、使い回さずに確かめ直す（GET のまま。外部への送信や状態の変更はしない）
 		const refresh = c.req.query('refresh') === 'true';
-		const items = deps.dependencies ? await deps.dependencies.check(refresh) : [];
-		const checkedAt = deps.dependencies?.checkedAt() ?? null;
+		const result = deps.dependencies ? await deps.dependencies.check(refresh) : null;
 		return c.json<DependenciesResponse>({
-			items,
-			checkedAt: checkedAt === null ? null : new Date(checkedAt).toISOString(),
+			items: result?.items ?? [],
+			checkedAt: result ? new Date(result.at).toISOString() : null,
 			// 録画中に yt-dlp や FFmpeg を入れ替えると、動いている録画が壊れうる
 			updateAllowed: !sleepActivity(deps.db).hasActiveRecordings,
 		});

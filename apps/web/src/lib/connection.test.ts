@@ -19,6 +19,19 @@ describe('createConnectionStore', () => {
 		expect(store.getState()).toEqual({ reachable: true, lastReachedAt: time });
 	});
 
+	it('エラー応答では接続できたことだけを記録し、最終取得日時は変えない', () => {
+		let time = new Date('2026-12-05T12:00:00Z');
+		const store = createConnectionStore(() => time);
+		store.markReachable();
+		store.markUnreachable();
+		time = new Date('2026-12-05T12:10:00Z');
+		store.markReachable(false);
+		expect(store.getState()).toEqual({
+			reachable: true,
+			lastReachedAt: new Date('2026-12-05T12:00:00Z'),
+		});
+	});
+
 	it('状態が変わったときに購読者へ知らせる', () => {
 		const store = createConnectionStore();
 		let calls = 0;

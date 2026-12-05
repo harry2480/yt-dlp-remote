@@ -63,7 +63,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 		markUnreachable();
 		throw new UnreachableError();
 	}
-	markReachable();
+	markReachable(res.ok);
 	if (res.status === 204) return undefined as T;
 	if (!res.ok) {
 		const error = isApiErrorBody(body) ? body.error : undefined;

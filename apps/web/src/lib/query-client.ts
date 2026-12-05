@@ -1,5 +1,5 @@
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
-import { SESSION_QUERY_KEY } from '@/features/auth/session';
+import { resetToLoggedOut } from '@/features/auth/session';
 import { ApiError, isUnauthenticated, UnreachableError } from './api';
 
 /**
@@ -13,7 +13,7 @@ import { ApiError, isUnauthenticated, UnreachableError } from './api';
 export function createQueryClient(): QueryClient {
 	// 他の API でセッション切れが分かったら、ログイン状態を未ログインにする（ログイン画面へ移る）
 	const onError = (error: unknown) => {
-		if (isUnauthenticated(error)) client.setQueryData(SESSION_QUERY_KEY, null);
+		if (isUnauthenticated(error)) resetToLoggedOut(client);
 	};
 	const client: QueryClient = new QueryClient({
 		queryCache: new QueryCache({ onError }),

@@ -26,9 +26,17 @@ export function login(password: string): Promise<SessionResponse> {
 	return apiSend<SessionResponse>('POST', '/auth/login', { password });
 }
 
+/**
+ * 未ログインの状態にする。先にセッションを null にしてログイン画面へ移し、そのあとで他の情報を捨てる
+ * （clear() で先に消すと、表示中の画面が古いセッションを持ったまま遷移しない）
+ */
+export function resetToLoggedOut(queryClient: QueryClient): void {
+	queryClient.setQueryData(SESSION_QUERY_KEY, null);
+	queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== SESSION_QUERY_KEY[0] });
+}
+
 /** ログアウトしてセッションを失効させる。失効できた場合だけ画面の情報を捨てる */
 export async function logout(queryClient: QueryClient): Promise<void> {
 	await apiSend<void>('POST', '/auth/logout');
-	queryClient.clear();
-	queryClient.setQueryData(SESSION_QUERY_KEY, null);
+	resetToLoggedOut(queryClient);
 }

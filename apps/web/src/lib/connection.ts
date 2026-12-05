@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 
 type ConnectionState = {
 	reachable: boolean;
-	/** 最後にサーバーから応答を受け取った日時。キャッシュ表示の「最終取得日時」に使う */
+	/** 最後にサーバーから正常な応答を受け取った日時。キャッシュ表示の「最終取得日時」に使う */
 	lastReachedAt: Date | null;
 };
 
@@ -26,8 +26,10 @@ export function createConnectionStore(now: () => Date = () => new Date()) {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
 		},
-		markReachable() {
-			set({ reachable: true, lastReachedAt: now() });
+		/** サーバーから応答を受け取った。正常な応答のときだけ最終取得日時を更新する */
+		markReachable(succeeded = true) {
+			if (succeeded) set({ reachable: true, lastReachedAt: now() });
+			else if (!state.reachable) set({ ...state, reachable: true });
 		},
 		markUnreachable() {
 			if (state.reachable) set({ ...state, reachable: false });

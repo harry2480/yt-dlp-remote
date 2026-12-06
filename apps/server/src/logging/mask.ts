@@ -56,9 +56,9 @@ export function isSecretKey(key: string): boolean {
  * 置換範囲に `"` と `\\` を含めず、JSON の構造を壊さないようにする。
  */
 const STRING_PATTERNS: readonly [RegExp, string][] = [
-	// Discord Webhook URL
+	// Discord Webhook URL（/api/webhooks/ と、バージョン付きの /api/v10/webhooks/ など）
 	[
-		/https?:\/\/(?:[a-z0-9-]+\.)?(?:discord|discordapp)\.com\/api\/webhooks\/[^\s"'<>\\]+/gi,
+		/https?:\/\/(?:[a-z0-9-]+\.)?(?:discord|discordapp)\.com\/api\/(?:v\d+\/)?webhooks\/[^\s"'<>\\]+/gi,
 		REDACTED,
 	],
 	// このアプリの API トークン（ytlr_ で始まる平文）

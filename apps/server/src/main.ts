@@ -2,6 +2,7 @@ import { statfsSync } from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
 import { API_BASE_PATH } from '@app/shared';
 import { createAdaptorServer } from '@hono/node-server';
 import { createApp } from './app';
@@ -13,6 +14,7 @@ import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
 import { type AppLogger, categoryLogger, createLogger } from './logging/logger';
+import { maskString, maskValue } from './logging/mask';
 import { createYtDlpChannelChecker } from './monitoring/channel-checker';
 import { createChannelMonitor } from './monitoring/channel-monitor';
 import { createDiscordClient } from './notifications/discord-client';
@@ -303,6 +305,16 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	return { config, stop };
 }
 
+/**
+ * ロガーを通らずに標準エラー出力（launchd の stderr.log）へ書くエラーを、機密情報をマスクしてから出す（§15.8）。
+ * ロガーと同じ maskValue を先に通し、キー名（password・apiKey・token・secret など）によるマスクも効かせる。
+ * そのあと文字列にして、値のパターンでもう一度マスクする。メッセージ・スタック・cause は残す
+ */
+export function formatErrorForStderr(error: unknown): string {
+	const masked = maskValue(error);
+	return maskString(typeof masked === 'string' ? masked : inspect(masked, { depth: 4 }));
+}
+
 /** 直接実行されたときだけ起動する（テストからの import では起動しない） */
 function isEntryPoint(): boolean {
 	const entry = process.argv[1];
@@ -319,7 +331,10 @@ function passRestartGuard(env: NodeJS.ProcessEnv): boolean {
 	try {
 		decision = checkRestartGuard(resolveAppPaths(env).runtimeDirectory);
 	} catch (error) {
-		console.error('再起動の記録を読み書きできませんでした。回数を数えずに起動します', error);
+		console.error(
+			'再起動の記録を読み書きできませんでした。回数を数えずに起動します',
+			formatErrorForStderr(error),
+		);
 		return true;
 	}
 	if (decision.action === 'start' && !decision.corrupt) return true;
@@ -355,7 +370,7 @@ function passRestartGuard(env: NodeJS.ProcessEnv): boolean {
 		}
 		logFiles.close();
 	} catch (error) {
-		console.error('ログを書けませんでした', error);
+		console.error('ログを書けませんでした', formatErrorForStderr(error));
 		if (decision.action === 'stop' && process.stdout.isTTY) console.error(message);
 	}
 	// launchd の標準エラー出力（StandardErrorPath）にも残す
@@ -368,7 +383,7 @@ function markCleanExit(runtimeDirectory: string): void {
 	try {
 		recordCleanExit(runtimeDirectory);
 	} catch (error) {
-		console.error('正常に停止したことを記録できませんでした', error);
+		console.error('正常に停止したことを記録できませんでした', formatErrorForStderr(error));
 	}
 }
 
@@ -393,7 +408,7 @@ if (isEntryPoint()) {
 			}
 		})
 		.catch((error) => {
-			console.error('サーバーを起動できませんでした', error);
+			console.error('サーバーを起動できませんでした', formatErrorForStderr(error));
 			process.exit(1);
 		});
 }

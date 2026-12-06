@@ -60,3 +60,34 @@ export function TailscaleStatus({ status }: { status: TailscaleStatusResponse })
 		</>
 	);
 }
+
+/** カードに注意を出すか。公開オリジンが未設定なら、Tailscale の状態を確認できなくても出す */
+export function tailscaleCardNeedsAttention(
+	status: TailscaleStatusResponse | null,
+	publicOriginConfigured: boolean,
+): boolean {
+	return !publicOriginConfigured || (status !== null && tailscaleNeedsAttention(status));
+}
+
+/**
+ * ダッシュボードの Tailscale のカードの中身。公開オリジン（YTLR_PUBLIC_ORIGIN）の警告は、
+ * Tailscale の状態を確認できたかに関係なく出す（§15.4）
+ */
+export function TailscaleCardBody({
+	status,
+	publicOriginConfigured,
+}: {
+	status: TailscaleStatusResponse | null;
+	publicOriginConfigured: boolean;
+}) {
+	return (
+		<>
+			{status ? <TailscaleStatus status={status} /> : '確認できません'}
+			{!publicOriginConfigured && (
+				<p className="font-normal text-destructive text-xs">
+					公開オリジン（YTLR_PUBLIC_ORIGIN）が未設定です。Mac で設定してサーバーを再起動してください
+				</p>
+			)}
+		</>
+	);
+}

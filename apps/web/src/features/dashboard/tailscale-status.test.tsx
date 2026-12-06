@@ -1,7 +1,12 @@
 import type { TailscaleStatusResponse } from '@app/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { TailscaleStatus, tailscaleNeedsAttention } from './tailscale-status';
+import {
+	TailscaleCardBody,
+	TailscaleStatus,
+	tailscaleCardNeedsAttention,
+	tailscaleNeedsAttention,
+} from './tailscale-status';
 
 function status(overrides: Partial<TailscaleStatusResponse> = {}): TailscaleStatusResponse {
 	return {
@@ -57,5 +62,36 @@ describe('Tailscale の状態', () => {
 		const value = status({ funnel: 'on' });
 		expect(renderToStaticMarkup(<TailscaleStatus status={value} />)).toContain('Funnel が有効です');
 		expect(tailscaleNeedsAttention(value)).toBe(true);
+	});
+});
+
+describe('Tailscale のカード（公開オリジンの警告）', () => {
+	const WARNING = '公開オリジン（YTLR_PUBLIC_ORIGIN）が未設定です';
+
+	it('Tailscale の状態を確認できなくても、公開オリジンが未設定なら警告する', () => {
+		const html = renderToStaticMarkup(
+			<TailscaleCardBody status={null} publicOriginConfigured={false} />,
+		);
+		expect(html).toContain('確認できません');
+		expect(html).toContain(WARNING);
+		expect(tailscaleCardNeedsAttention(null, false)).toBe(true);
+	});
+
+	it('状態を確認できたときも、公開オリジンが未設定なら警告する', () => {
+		const html = renderToStaticMarkup(
+			<TailscaleCardBody status={status()} publicOriginConfigured={false} />,
+		);
+		expect(html).toContain('接続中');
+		expect(html).toContain(WARNING);
+		expect(tailscaleCardNeedsAttention(status(), false)).toBe(true);
+	});
+
+	it('公開オリジンを設定していれば警告しない', () => {
+		expect(
+			renderToStaticMarkup(<TailscaleCardBody status={null} publicOriginConfigured />),
+		).not.toContain(WARNING);
+		expect(tailscaleCardNeedsAttention(null, true)).toBe(false);
+		expect(tailscaleCardNeedsAttention(status(), true)).toBe(false);
+		expect(tailscaleCardNeedsAttention(status({ funnel: 'on' }), true)).toBe(true);
 	});
 });

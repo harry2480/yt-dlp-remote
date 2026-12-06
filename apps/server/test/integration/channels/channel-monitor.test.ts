@@ -830,6 +830,72 @@ describe('チャンネル監視と自動録画', () => {
 			expect(recording).toMatchObject({ status: 'recording', stopRequestedAt: null });
 		});
 
+		/** 確認の間（yt-dlp の実行中）に何かを起こす checker */
+		function checkerDuring(during: () => void): ChannelLiveChecker {
+			const inner = createMockChannelChecker({
+				MOCK_YTDLP_CHANNELS_FILE: statesFile,
+				MOCK_YTDLP_CHANNEL_LOG: checkLog,
+			});
+			return {
+				async check(id, signal) {
+					const result = await inner.check(id, signal);
+					during();
+					return result;
+				},
+			};
+		}
+
+		it('確認の間に時間帯が終わったら、返ってきた配信から録画を作らない', async () => {
+			const channelId = insertChannel(CHANNEL_A);
+			insertRule(channelId, { startTime: '20:00', durationMinutes: 30 });
+			setStates({ [CHANNEL_A]: { state: 'live', videoId: VIDEO_A, title: '配信' } });
+			const { monitor, created } = setup({
+				checker: checkerDuring(() => {
+					clock.now = tokyo('2026-12-20T20:30');
+				}),
+			});
+
+			clock.now = tokyo('2026-12-20T20:29');
+			await monitor.runOnce();
+
+			expect(checkedChannels()).toEqual([CHANNEL_A]);
+			expect(allRecordings()).toEqual([]);
+			expect(created).toEqual([]);
+			expect(log.lines().some((line) => line.reason === 'outside_window')).toBe(true);
+		});
+
+		it('確認の間にルールを変えて対象外にしたら録画を作らず、時間帯の中のままなら作る', async () => {
+			const channelId = insertChannel(CHANNEL_A);
+			const ruleId = insertRule(channelId, { startTime: '20:00', durationMinutes: 60 });
+			setStates({ [CHANNEL_A]: { state: 'live', videoId: VIDEO_A, title: '配信' } });
+			let during = () => {
+				t.db
+					.update(channelRules)
+					.set({ startTime: '08:00' })
+					.where(eq(channelRules.id, ruleId))
+					.run();
+			};
+			const { monitor, created } = setup({ checker: checkerDuring(() => during()) });
+
+			clock.now = tokyo('2026-12-20T20:10');
+			await monitor.runOnce();
+			expect(allRecordings()).toEqual([]);
+
+			// ルールを戻し、確認の間に時刻が進んでも時間帯の中なら録画を作る
+			t.db
+				.update(channelRules)
+				.set({ startTime: '20:00' })
+				.where(eq(channelRules.id, ruleId))
+				.run();
+			during = () => {
+				clock.now = tokyo('2026-12-20T20:59');
+			};
+			clock.now = tokyo('2026-12-20T20:20');
+			await monitor.runOnce();
+			expect(allRecordings().map((r) => r.videoId)).toEqual([VIDEO_A]);
+			expect(created).toHaveLength(1);
+		});
+
 		it('一巡の途中で時間帯の外になるようにルールを変えたチャンネルは確認しない', async () => {
 			insertChannel(CHANNEL_A);
 			const changed = insertChannel(CHANNEL_B);

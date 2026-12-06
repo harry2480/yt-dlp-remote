@@ -79,7 +79,7 @@ export function createChannelMonitor(options: ChannelMonitorOptions): ChannelMon
 		const channel = getChannel({ db }, channelId);
 		if (!channel?.enabled) return;
 		// 一巡の途中で時間帯を外れた・ルールを変えたチャンネルも確認しない
-		if (!shouldCheckChannelNow(listRuleWindows({ db }, channel.id), now())) return;
+		if (!shouldCheckChannelNow(listRuleWindows(db, channel.id), now())) return;
 		const channelLogger = logger.child({
 			channelId: channel.id,
 			youtubeChannelId: channel.youtubeChannelId,

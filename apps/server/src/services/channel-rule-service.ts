@@ -131,9 +131,12 @@ export function listRuleWindowsByChannel(deps: ServiceDeps): Map<string, Channel
 	return byChannel;
 }
 
-/** 監視ループ用。1 つのチャンネルのルール（時間帯の判定に使う形） */
-export function listRuleWindows(deps: ServiceDeps, channelId: string): ChannelRuleWindowRow[] {
-	return deps.db
+/** 監視ループ・自動録画の作成用。1 つのチャンネルのルール（時間帯の判定に使う形）。トランザクションの中でも使える */
+export function listRuleWindows(
+	db: Pick<AppDatabase, 'select'>,
+	channelId: string,
+): ChannelRuleWindowRow[] {
+	return db
 		.select()
 		.from(channelRules)
 		.where(eq(channelRules.channelId, channelId))

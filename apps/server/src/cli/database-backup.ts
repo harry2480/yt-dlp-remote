@@ -3,6 +3,7 @@ import path from 'node:path';
 import { resolveServerConfig } from '../config/server-config';
 import { backupDatabase, listBackups, parseBackupName, restoreDatabase } from '../database/backup';
 import { openDatabase } from '../database/client';
+import { exitIfRoot } from '../system/root-guard';
 import { serverLockHeld } from '../system/server-lock';
 
 /**
@@ -112,6 +113,8 @@ async function main(argv: string[]): Promise<number> {
 	return 2;
 }
 
+// root では実行しない（§15.9）。バックアップ・復元したファイルを root の所有にしない
+exitIfRoot();
 try {
 	process.exitCode = await main(process.argv.slice(2));
 } catch (error) {

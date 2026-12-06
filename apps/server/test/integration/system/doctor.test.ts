@@ -5,6 +5,7 @@ import { createSession } from '../../../src/auth/session';
 import { resolveServerConfig } from '../../../src/config/server-config';
 import { openDatabaseReadOnly } from '../../../src/database/client';
 import { settings } from '../../../src/database/schema';
+import { resolveLogDirectories } from '../../../src/logging/log-files';
 import type { DependencyChecker } from '../../../src/system/dependencies';
 import { type DoctorDeps, formatReport, runDoctor } from '../../../src/system/doctor';
 import { createTempDatabase } from '../../helpers/temp-database';
@@ -127,6 +128,7 @@ describe('診断（doctor）', () => {
 						stdout: `state = running\npid = 4321\nenvironment = {\n\tTOKEN => ${SECRETS.launchEnv}\n}\n`,
 					};
 				}
+				if (file === '/bin/ps' && args.includes('uid=')) return { ok: true, stdout: '  501\n' };
 				if (file === '/bin/ps')
 					return { ok: true, stdout: '  100 /usr/bin/caffeinate -i -w 4321\n' };
 				return { ok: false, stdout: '' };
@@ -135,6 +137,8 @@ describe('診断（doctor）', () => {
 			openDatabase: () => openDatabaseReadOnly(path.join(database.dir, 'test.sqlite')),
 			volumeStats: () => ({ totalBytes: 500 * 1024 ** 3, freeBytes: 200 * 1024 ** 3 }),
 			writable: () => true,
+			ownerUid: () => 501,
+			logDirectories: resolveLogDirectories({ YTLR_LOG_DIR: path.join(database.dir, 'logs') }),
 			exists: (file) =>
 				file === storageRoot || file === '/usr/local/bin/tailscale' || file === plist,
 			readPowerSource: async () => ({ onBattery: false, batteryPercent: null }),
@@ -160,6 +164,7 @@ describe('診断（doctor）', () => {
 			['Tailscale Funnel', 'ok'],
 			['Web サーバー', 'ok'],
 			['LaunchAgent', 'ok'],
+			['実行ユーザー', 'ok'],
 			['スリープ防止', 'ok'],
 		]);
 	});
@@ -240,7 +245,7 @@ describe('診断（doctor）', () => {
 			hint: expect.any(String),
 		});
 		expect(results.find((result) => result.label === 'スリープ防止')?.status).toBe('skip');
-		expect(results).toHaveLength(13);
+		expect(results).toHaveLength(14);
 		// DB を読めなくても、既定の最低空き容量（10 GB）で空き容量を判定する
 		const low = await runDoctor(
 			makeDeps({
@@ -322,6 +327,77 @@ describe('診断（doctor）', () => {
 		});
 		expect(failing.find((result) => result.label === 'Tailscale')?.detail).toBe('状態を読めません');
 		expect(failing.find((result) => result.label === 'Web サーバー')?.status).toBe('ok');
+	});
+
+	it('サーバーが root で動いている・データが別のユーザーの所有なら、実行ユーザーを失敗にする', async () => {
+		const base = makeDeps();
+		const rootServer = await runDoctor({
+			...base,
+			run: (file, args, env) =>
+				file === '/bin/ps' && args.includes('uid=')
+					? Promise.resolve({ ok: true, stdout: '    0\n' })
+					: base.run(file, args, env),
+		});
+		expect(rootServer.find((result) => result.label === '実行ユーザー')).toMatchObject({
+			status: 'fail',
+			detail: 'サーバーが root 権限で動いています',
+			hint: expect.stringContaining('sudo を付けない'),
+		});
+
+		const { paths } = base.config;
+		const logs = base.logDirectories;
+		for (const owned of [
+			paths.dataRoot,
+			path.dirname(paths.databaseFile),
+			paths.databaseFile,
+			paths.backupsDirectory,
+			paths.runtimeDirectory,
+			logs.root,
+			logs.application,
+			logs.recordings,
+		]) {
+			const rootOwned = await runDoctor({
+				...base,
+				exists: (file) => file === owned || base.exists(file),
+				ownerUid: (file) => (file === owned ? 0 : 501),
+			});
+			const result = rootOwned.find((item) => item.label === '実行ユーザー');
+			expect(result, owned).toMatchObject({
+				status: 'fail',
+				detail: expect.stringContaining(owned),
+				hint: expect.stringContaining(`chown -R "$(id -un)" '${owned}'`),
+			});
+		}
+		// 空白や単一引用符を含むパスも、貼り付けたときに 1 つの引数になるように囲む
+		const spaced = `${logs.root}/Application Support/it's`;
+		const quoted = await runDoctor({
+			...base,
+			logDirectories: { ...logs, root: spaced },
+			exists: (file) => file === spaced || base.exists(file),
+			ownerUid: (file) => (file === spaced ? 0 : 501),
+		});
+		expect(quoted.find((item) => item.label === '実行ユーザー')?.hint).toContain(
+			`'${logs.root}/Application Support/it'\\''s'`,
+		);
+		// 存在しないパスや、自分の所有のものは問題にしない
+		const own = await runDoctor({
+			...base,
+			exists: (file) => file === paths.runtimeDirectory || base.exists(file),
+		});
+		expect(own.find((result) => result.label === '実行ユーザー')?.status).toBe('ok');
+
+		const stopped = await runDoctor(
+			makeDeps({ runningServers: async () => ({ pids: [], uncertain: false }) }),
+		);
+		expect(stopped.find((result) => result.label === '実行ユーザー')?.status).toBe('ok');
+		const unreadable = await runDoctor({
+			...base,
+			run: (file, args, env) =>
+				file === '/bin/ps' && args.includes('uid=')
+					? Promise.resolve({ ok: false, stdout: '' })
+					: base.run(file, args, env),
+		});
+		expect(unreadable.find((result) => result.label === '実行ユーザー')?.status).toBe('warn');
 	});
 
 	it('一つの項目で例外が起きても、ほかの項目の診断を続ける', async () => {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { checkNode, formatReport, hasCaffeinateFor, parseLaunchctlPrint } from './doctor';
+import {
+	checkNode,
+	formatReport,
+	hasCaffeinateFor,
+	parseLaunchctlPrint,
+	parseProcessUids,
+} from './doctor';
 
 describe('診断', () => {
 	it('Node.js は LTS（偶数・22 以降）を OK、奇数を注意、古い版を失敗にする', () => {
@@ -39,6 +45,12 @@ describe('診断', () => {
 		const ps = ['  100 /usr/bin/caffeinate -i -w 4321', '  200 /usr/bin/caffeinate -d'].join('\n');
 		expect(hasCaffeinateFor(ps, [4321])).toBe(true);
 		expect(hasCaffeinateFor(ps, [9999])).toBe(false);
+	});
+
+	it('ps -o uid= の出力から uid を読み、読めない行があれば null にする', () => {
+		expect(parseProcessUids('  501\n    0\n')).toEqual([501, 0]);
+		expect(parseProcessUids('')).toBeNull();
+		expect(parseProcessUids('  501\nroot\n')).toBeNull();
 	});
 
 	it('失敗・注意の項目に対処を表示し、件数をまとめる', () => {

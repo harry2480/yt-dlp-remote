@@ -1,9 +1,10 @@
-import { accessSync, constants, existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_SETTINGS, type Settings } from '@app/shared';
 import type { resolveServerConfig } from '../config/server-config';
 import { type DatabaseHandle, hasPendingMigrations } from '../database/client';
+import { resolveLogDirectories } from '../logging/log-files';
 import { maskString } from '../logging/mask';
 import { readSettings } from '../services/settings-service';
 import { readVolumeStats, type VolumeStats } from '../storage/capacity';
@@ -43,6 +44,14 @@ const GB = 1024 ** 3;
 
 type ServerConfig = ReturnType<typeof resolveServerConfig>;
 
+/**
+ * 案内に載せるパスを、シェルにそのまま貼り付けても 1 つの引数になるように単一引用符で囲む。
+ * 既定のデータの場所（Library/Application Support/…）には空白が含まれるため
+ */
+function shellQuote(value: string): string {
+	return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 export type DoctorDeps = {
 	config: ServerConfig;
 	nodeVersion: string;
@@ -56,6 +65,10 @@ export type DoctorDeps = {
 	volumeStats: (directory: string) => VolumeStats;
 	writable: (directory: string) => boolean;
 	exists: (file: string) => boolean;
+	/** ファイルの所有者の uid。調べられなければ null */
+	ownerUid: (file: string) => number | null;
+	/** ログの置き場所（YTLR_LOG_DIR など）。実行ユーザーの所有かを確かめる */
+	logDirectories: ReturnType<typeof resolveLogDirectories>;
 	readPowerSource: () => Promise<PowerSource>;
 	/** 開始時刻まで照合した、動いているサーバーの PID と、調べられなかった印があるか */
 	runningServers: () => Promise<{ pids: number[]; uncertain: boolean }>;
@@ -400,6 +413,73 @@ async function checkLaunchAgent(deps: DoctorDeps): Promise<CheckResult> {
 	};
 }
 
+/** `ps -o uid=` の出力から uid を読む。読めない行があれば null */
+export function parseProcessUids(output: string): number[] | null {
+	const lines = output
+		.split('\n')
+		.map((line) => line.trim())
+		.filter((line) => line !== '');
+	if (lines.length === 0 || lines.some((line) => !/^\d+$/.test(line))) return null;
+	return lines.map(Number);
+}
+
+/**
+ * root 権限で動いていないか（§15.9）。サーバー本体と CLI は root での起動を拒否するが、
+ * 古い版や手書きの LaunchDaemon で動いていないか、過去に root で動かしてデータが root の所有に
+ * なっていないかを確かめる
+ */
+async function checkRunAsUser(deps: DoctorDeps): Promise<CheckResult> {
+	const label = '実行ユーザー';
+	const hint =
+		'サーバーを止め、ログインしている一般ユーザーで起動し直してください（sudo を付けない）';
+	const { paths } = deps.config;
+	const logs = deps.logDirectories;
+	// root で動かした後に root の所有で残りやすい場所（データ・DB・バックアップ・実行時の状態・ログ）
+	const candidates = [
+		paths.dataRoot,
+		path.dirname(paths.databaseFile),
+		paths.databaseFile,
+		paths.backupsDirectory,
+		paths.runtimeDirectory,
+		logs.root,
+		logs.application,
+		logs.recordings,
+	];
+	const foreign = [...new Set(candidates)].filter((file) => {
+		if (!deps.exists(file)) return false;
+		const owner = deps.ownerUid(file);
+		return owner !== null && owner !== deps.uid;
+	});
+	if (foreign.length > 0) {
+		return {
+			label,
+			status: 'fail',
+			detail: `ほかのユーザー（root など）の所有です: ${foreign.join('、')}`,
+			hint: `サーバーを止めてから、sudo chown -R "$(id -un)" ${foreign.map(shellQuote).join(' ')} で所有者を戻してください。そのあと一般ユーザーで起動し直してください（sudo を付けない）`,
+		};
+	}
+	const { pids, uncertain } = await deps.runningServers();
+	if (pids.length === 0) {
+		return uncertain
+			? {
+					label,
+					status: 'warn',
+					detail: 'サーバーが動いているかを調べられません',
+					hint: 'しばらくしてから再度実行してください',
+				}
+			: { label, status: 'ok', detail: `一般ユーザー（uid ${deps.uid}）、サーバーは停止中` };
+	}
+	const ps = await deps.run(PS_PATH, ['-o', 'uid=', '-p', pids.join(',')]);
+	const uids = ps.ok ? parseProcessUids(ps.stdout) : null;
+	if (!uids) {
+		return { label, status: 'warn', detail: 'サーバーの実行ユーザーを調べられません' };
+	}
+	if (uids.includes(0)) {
+		return { label, status: 'fail', detail: 'サーバーが root 権限で動いています', hint };
+	}
+	return { label, status: 'ok', detail: `一般ユーザー（uid ${uids.join('、')}）` };
+}
+
 const SLEEP_MODE_LABELS: Record<Settings['prevent_sleep_on_ac'], string> = {
 	always: '常に防ぐ',
 	scheduled_or_recording: '予約・録画があるとき',
@@ -497,6 +577,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
 		results.push(...(await guard('Tailscale', () => checkTailscale(deps))));
 		results.push(...(await guard('Web サーバー', async () => [await checkWebServer(deps)])));
 		results.push(...(await guard('LaunchAgent', async () => [await checkLaunchAgent(deps)])));
+		results.push(...(await guard('実行ユーザー', async () => [await checkRunAsUser(deps)])));
 		results.push(
 			...(await guard('スリープ防止', async () => [
 				await checkSleepPrevention(deps, database.settings, database.handle),
@@ -563,6 +644,14 @@ export function defaultDoctorDeps(
 			}
 		},
 		exists: existsSync,
+		logDirectories: resolveLogDirectories(),
+		ownerUid: (file) => {
+			try {
+				return statSync(file).uid;
+			} catch {
+				return null;
+			}
+		},
 		uid: os.userInfo().uid,
 		home: os.homedir(),
 		...overrides,

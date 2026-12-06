@@ -14,7 +14,7 @@ import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
 import { type AppLogger, categoryLogger, createLogger } from './logging/logger';
-import { maskString } from './logging/mask';
+import { maskString, maskValue } from './logging/mask';
 import { createYtDlpChannelChecker } from './monitoring/channel-checker';
 import { createChannelMonitor } from './monitoring/channel-monitor';
 import { createDiscordClient } from './notifications/discord-client';
@@ -307,10 +307,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 
 /**
  * ロガーを通らずに標準エラー出力（launchd の stderr.log）へ書くエラーを、機密情報をマスクしてから出す（§15.8）。
- * スタックなどの情報は残す
+ * ロガーと同じ maskValue を先に通し、キー名（password・apiKey・token・secret など）によるマスクも効かせる。
+ * そのあと文字列にして、値のパターンでもう一度マスクする。メッセージ・スタック・cause は残す
  */
 export function formatErrorForStderr(error: unknown): string {
-	return maskString(inspect(error, { depth: 4 }));
+	const masked = maskValue(error);
+	return maskString(typeof masked === 'string' ? masked : inspect(masked, { depth: 4 }));
 }
 
 /** 直接実行されたときだけ起動する（テストからの import では起動しない） */

@@ -22,6 +22,21 @@ describe('formatErrorForStderr', () => {
 		expect(output).toContain('main.test.ts');
 	});
 
+	it('Error のプロパティは、キー名でもマスクする', () => {
+		const error = Object.assign(new Error('boom'), {
+			password: 'hunter2',
+			apiKey: 'k3y',
+			token: 'abcdef',
+			secret: 's3',
+		});
+		const output = formatErrorForStderr(error);
+		for (const secret of ['hunter2', 'k3y', 'abcdef', 's3']) {
+			expect(output).not.toContain(secret);
+		}
+		expect(output).toContain('boom');
+		expect(output).toContain(REDACTED);
+	});
+
 	it('Error 以外の値もマスクする', () => {
 		expect(formatErrorForStderr('token=abc123')).not.toContain('abc123');
 	});

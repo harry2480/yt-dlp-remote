@@ -64,7 +64,7 @@ yt-dlp-remote/
     server/               # Hono バックエンド
       src/
         api/  auth/  config/  database/  services/
-        scheduler/  workers/  recording/  storage/
+        scheduler/  monitoring/  workers/  recording/  storage/
         notifications/  system/  events/  middleware/
         main.ts
   packages/
@@ -93,6 +93,7 @@ yt-dlp-remote/
 | `database/`      | SQLite接続、Drizzleスキーマ、マイグレーション、バックアップ                                                       |
 | `services/`      | 録画・予約のユースケース（状態遷移の判定を含む）                                                                  |
 | `scheduler/`     | 予約の定期確認と録画ジョブ生成（§6）                                                                              |
+| `monitoring/`    | チャンネル監視（FR-014）。yt-dlp での配信状態の確認、確認間隔の計算、タイトルの絞り込み                           |
 | `workers/`       | 録画ジョブの取得と実行、再試行                                                                                    |
 | `recording/`     | yt-dlp / FFmpeg の起動、プロセス管理、進捗解析（§7）                                                              |
 | `storage/`       | 保存先の構成（recordings / temporary / partial）、ファイル命名、許可ルート外へのパスの拒否、容量監視（§8、§15.7） |
@@ -127,7 +128,30 @@ yt-dlp-remote/
    - 録画ジョブを作ったら録画ワーカーへ知らせ、周期を待たずに起動させます（§6.3 の2秒以内）。
 5. 以降はスマートフォンとの通信を必要としません。
 
-### 4.3 録画停止（§FR-007）
+### 4.3 チャンネル監視と自動録画（§FR-014）
+
+1. 監視ループは30秒ごとに、有効なチャンネルのうち確認の時期が来たものを DB から読みます。時期は `last_checked_at` と `consecutive_errors` から決めます（SQLite を正本にし、メモリ上のタイマーはきっかけにだけ使います）。
+   - 基本の間隔は `channel_check_interval`（既定5分）です。エラーが続くチャンネルは連続エラー1回ごとに間隔を2倍にし、60分を上限にします。確認に成功すれば連続エラー数を0に戻し、基本の間隔に戻ります。
+   - サーバーを再起動しても、最後に確認した時刻から間隔を数えます（再起動のたびに全チャンネルを確認し直しません）。
+2. チャンネルは1件ずつ順に確認します（同時に問い合わせません）。確認の直前にチャンネルを DB から読み直し、一巡の途中で無効化・削除されたものは飛ばします。YouTube の API キーは使いません。
+3. 確認では、検証済みのチャンネル ID から `https://www.youtube.com/channel/<ID>/live` を組み立て、yt-dlp を `spawn`（`shell: false`、絶対パス）で起動します（§15.5・§15.6）。引数は `--ignore-config --no-playlist --flat-playlist --dump-single-json --skip-download --ignore-no-formats-error --no-warnings --socket-timeout 20 -- <URL>` です。
+   - 時間の上限は60秒、標準出力の上限は8MBです。超えたら確認プロセスを止め、エラーとして記録します。
+   - 出力の JSON の `live_status` が `is_live`（無ければ `is_live` が真）で、`availability` が `public`、`channel_id` が監視しているチャンネルと同じもののだけを録画の対象にします。配信予定の枠（`is_upcoming`）、メンバー限定・限定公開・公開範囲が分からないもの、別のチャンネルの動画は対象にしません。
+   - 「The channel is not currently live」で終わった場合は配信していない、「This live event will begin in …」などで終わった場合は配信予定として、確認の成功とみなします。それ以外の失敗は `last_error` に記録します。記録する文言は失敗の種類ごとの固定の文と、yt-dlp のエラーの最後の1行（機密情報をマスクし、長さを切ったもの）です。
+   - `/live` が1本の動画に解決されず、ライブの一覧（playlist）を返すチャンネルがあります（yt-dlp の `youtube/_tab.py` のテスト「Channel with a real live tab」）。この場合は一覧の先頭10件のうち、`live_status` が `is_live`（無ければ `is_live` が真）で動画 ID が正しいものを最大3件まで候補にします。一覧の項目には公開範囲やチャンネル ID が無いため、候補ごとに検証済みの ID から組み立てた `https://www.youtube.com/watch?v=<ID>` で、同じ引数・時間の上限・出力の上限・中止の決まりに従ってもう一度 yt-dlp に問い合わせ、公開・配信中・`channel_id` が一致することを確かめてから録画の対象にします（`channel_id` が無いものも対象にしません）。候補が無ければ配信していないとみなします。候補を1件も確かめられず、うち1件でも確認に失敗したときはエラーとして記録します。
+   - 【未検証】実際の yt-dlp でチャンネルの `/live` がどう返るか（配信中・配信なし・配信予定・メンバー限定、ライブの一覧を返すチャンネルの一覧の項目に `live_status` が入るか）は、実機で確かめていません（#58）。上の扱いは yt-dlp の公式の仕様と実装（テストを含む）に合わせたものです。
+4. 対象の配信があれば、トランザクションの中でチャンネルの設定を読み直し、次の順に判断して録画ジョブを作ります。
+   - チャンネルが削除・無効化されていれば作りません。
+   - タイトルの絞り込み：NFKC で正規化し小文字にそろえた部分一致です。含むキーワードのどれか1つに一致すれば対象（指定が無ければすべて対象）、除外キーワードに一致すれば対象にしません。正規表現は使いません。
+   - 同じ `video_id` の録画が状態を問わず1件でもあれば作りません（自動では録り直しません）。録画の履歴を削除した動画も、`events` の `recording.history_deleted`（`payload.videoId`）から判断して作りません。この判定は `events` の索引を使わない走査ですが、配信を検知して同じ動画の録画が無いときだけ行い、50万件で1回あたり十数ミリ秒です。同じ動画の未実行の予約があるときも作りません（予約の側で録画します）。
+   - 録画ジョブは `schedule_id` を NULL、`channel_id` に監視元のチャンネル、画質はチャンネルの `quality`、保存先は既定、終了条件は配信終了まで（`stream_end`）、配信開始の待機なし、配信開始時点からの録画は設定の `default_live_from_start`、通知は有効にして作ります。`events` に `recording.requested`（`payload.source` が `channel_monitor`）を記録します。
+5. 作った録画ジョブは SSE の `recording.created` で知らせ、録画ワーカーへ知らせます。以降は即時録画と同じく、録画ワーカーが同時実行の上限などに従って実行します。
+6. サーバーの停止時は、監視ループを止め、実行中の確認プロセスを止めてから（SIGKILL。確認はファイルを書かないため）録画ワーカーを止めます。止めた確認はエラーとして数えません。
+7. チャンネルを削除しても自動録画の履歴は残します（`recordings.channel_id` は `ON DELETE SET NULL`）。
+
+この監視は、配信開始を待つ処理（§FR-003 の「独自ポーリングを行わない」）とは別の処理です。定期録画ルール（§FR-015）による時間帯の制限は #113 で実装します。
+
+### 4.4 録画停止（§FR-007）
 
 停止要求をDBに記録し、ジョブを `stopping` にします。録画プロセスへ正常終了を促し、子プロセスの終了を確認します。必要に応じて結合・修復を行い、FFprobeで検証してから結果を保存します。強制終了は `graceful_stop_timeout`（既定30秒）を超えた場合に限ります。
 

@@ -27,7 +27,7 @@ export type ChannelError = { code: 'conflict'; channelId: string } | { code: 'no
 type Result<T> = ({ ok: true } & T) | { ok: false; error: ChannelError };
 
 /** 保存した JSON 配列を読む。壊れていれば空とみなす（CHECK 制約で JSON であることは保証している） */
-function parseKeywords(value: string): string[] {
+export function parseKeywords(value: string): string[] {
 	try {
 		const parsed: unknown = JSON.parse(value);
 		return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
@@ -156,7 +156,41 @@ export function updateChannel(
 	});
 }
 
-/** チャンネルを削除する。録画済みのファイルや履歴には影響しない */
+/** 監視する（有効な）チャンネル。確認の古い順（未確認を先に）に並べる */
+export function listEnabledChannels(deps: ServiceDeps): ChannelRow[] {
+	return deps.db
+		.select()
+		.from(channels)
+		.where(eq(channels.enabled, true))
+		.orderBy(
+			sql`${channels.lastCheckedAt} is not null`,
+			asc(channels.lastCheckedAt),
+			asc(sql`rowid`),
+		)
+		.all();
+}
+
+/**
+ * 監視の結果を記録する（FR-014、§9.10）。成功なら連続エラー数を 0 に戻し、失敗なら 1 増やす。
+ * 設定の変更ではないため updatedAt は変えない。確認の間に削除されたチャンネルは何もしない（false を返す）
+ */
+export function recordChannelCheck(
+	deps: ServiceDeps,
+	id: string,
+	result: { ok: true } | { ok: false; error: string },
+): boolean {
+	const now = (deps.now ?? (() => new Date()))();
+	const changes = result.ok
+		? { lastCheckedAt: now, lastError: null, consecutiveErrors: 0 }
+		: {
+				lastCheckedAt: now,
+				lastError: result.error,
+				consecutiveErrors: sql`${channels.consecutiveErrors} + 1`,
+			};
+	return deps.db.update(channels).set(changes).where(eq(channels.id, id)).run().changes === 1;
+}
+
+/** チャンネルを削除する。録画済みのファイルや履歴には影響しない（自動録画の channel_id は NULL になる） */
 export function deleteChannel(deps: ServiceDeps, id: string): Result<{ channel: ChannelRow }> {
 	const now = (deps.now ?? (() => new Date()))();
 	const newId = deps.newId ?? randomUUID;

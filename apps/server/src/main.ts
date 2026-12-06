@@ -13,6 +13,8 @@ import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
 import { type AppLogger, categoryLogger, createLogger } from './logging/logger';
+import { createYtDlpChannelChecker } from './monitoring/channel-checker';
+import { createChannelMonitor } from './monitoring/channel-monitor';
 import { createDiscordClient } from './notifications/discord-client';
 import { createNotifier } from './notifications/notifier';
 import { createKeychainWebhookReader } from './notifications/webhook-secret';
@@ -33,7 +35,7 @@ import { createRecordingWorker, type RecordingWorker } from './workers/recording
 
 /**
  * サーバーの起動（要件定義 §2.2、§17）。
- * DB・録画ワーカー・スケジューラー・容量監視・HTTP サーバーを組み立て、SIGTERM / SIGINT で順に止める。
+ * DB・録画ワーカー・スケジューラー・チャンネル監視・容量監視・HTTP サーバーを組み立て、SIGTERM / SIGINT で順に止める。
  * 設定（§19）は起動時に DB から読む。画面で変えた設定は再起動後に反映される。
  */
 
@@ -165,6 +167,16 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		onDispatched: () => recordingWorker.tick(),
 		publish: eventBus.publish,
 	});
+	// チャンネル監視（FR-014）。yt-dlp が見つからなければ確認は起動に失敗し、チャンネルのエラーとして記録される
+	const channelMonitor = createChannelMonitor({
+		db,
+		logger,
+		checker: createYtDlpChannelChecker({ executablePath: ytDlp ?? MISSING_YTDLP }),
+		baseIntervalMs: settings.channel_check_interval * 1_000,
+		liveFromStart: settings.default_live_from_start,
+		onRecordingCreated: () => recordingWorker.tick(),
+		publish: eventBus.publish,
+	});
 
 	const sleepPreventer = createSleepPreventer({
 		policy: {
@@ -262,6 +274,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	recordingWorker.start();
 	workerStarted = true;
 	scheduler.start();
+	channelMonitor.start();
 	sleepPreventer.start();
 	backups.start();
 	notifier.start();
@@ -276,6 +289,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			scheduler.stop();
 			storage.stop();
 			sleepPreventer.stop();
+			// 監視の確認プロセスを止め、録画ジョブを作り終えてから録画ワーカーを止める
+			await channelMonitor.stop();
 			await Promise.all([closed, recordingWorker.shutdown(), backups.stop(), notifier.stop()]);
 			database.close();
 			releaseLock();

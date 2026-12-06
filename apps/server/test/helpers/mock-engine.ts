@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { createYtDlpChannelChecker } from '../../src/monitoring/channel-checker';
 import { createSpawnRecordingEngine } from '../../src/recording/engine';
 import { createMediaPostProcessor } from '../../src/recording/media-post-process';
 
@@ -38,6 +39,17 @@ export function createMockEngine(scenario: MockScenario, env: Record<string, str
 		executablePath: MOCK_YTDLP_PATH,
 		env: { MOCK_YTDLP_SCENARIO: scenario, ...env },
 	});
+}
+
+/**
+ * 模擬録画エンジンでチャンネルの配信状態を確かめる（FR-014）。状態は MOCK_YTDLP_CHANNELS_FILE の JSON で指定する。
+ * 実 YouTube にはアクセスしない
+ */
+export function createMockChannelChecker(
+	env: Record<string, string>,
+	options: { timeoutMs?: number; maxOutputBytes?: number } = {},
+) {
+	return createYtDlpChannelChecker({ executablePath: MOCK_YTDLP_PATH, env, ...options });
 }
 
 export async function waitFor<T>(

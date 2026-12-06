@@ -29,6 +29,13 @@
       "when": 1796521379733,
       "tag": "0003_recordings_channel_id",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796522890140,
+      "tag": "0004_channel_rules",
+      "breakpoints": true
     }
   ]
 }

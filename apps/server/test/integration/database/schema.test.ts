@@ -7,6 +7,7 @@ import {
 	runMigrations,
 } from '../../../src/database/client';
 import {
+	channelRules,
 	channels,
 	recordingAttempts,
 	recordingFiles,
@@ -68,7 +69,7 @@ describe('SQLite スキーマ', () => {
 		t.dispose();
 	});
 
-	it('空の DB にマイグレーションを適用し、§9.1〜§9.10 のテーブルを作る', () => {
+	it('空の DB にマイグレーションを適用し、§9.1〜§9.10.1 のテーブルを作る', () => {
 		const tables = t.sqlite
 			.prepare(
 				"select name from sqlite_master where type = 'table' and name not like '\\_\\_%' escape '\\' and name not like 'sqlite_%' order by name",
@@ -77,6 +78,7 @@ describe('SQLite スキーマ', () => {
 			.map((r) => (r as { name: string }).name);
 		expect(tables).toEqual([
 			'api_tokens',
+			'channel_rules',
 			'channels',
 			'events',
 			'notification_outbox',
@@ -142,6 +144,73 @@ describe('SQLite スキーマ', () => {
 					.values(newChannel({ includeKeywords: 'not json' }))
 					.run(),
 			).toThrow(/CHECK/);
+		});
+	});
+
+	describe('channel_rules（§9.10.1）', () => {
+		function insertChannel(): string {
+			const id = randomUUID();
+			t.db
+				.insert(channels)
+				.values({
+					id,
+					youtubeChannelId: 'UCabcdefghijklmnopqrstuv',
+					name: 'テストチャンネル',
+					enabled: true,
+					quality: '1080p',
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			return id;
+		}
+
+		function newRule(channelId: string, overrides: Partial<typeof channelRules.$inferInsert> = {}) {
+			return {
+				id: randomUUID(),
+				channelId,
+				daysOfWeek: '[5]',
+				startTime: '23:00',
+				durationMinutes: 180,
+				enabled: true,
+				createdAt: now,
+				updatedAt: now,
+				...overrides,
+			} satisfies typeof channelRules.$inferInsert;
+		}
+
+		it('1 つのチャンネルに複数のルールを付けられ、チャンネルを削除するとルールも消える', () => {
+			const channelId = insertChannel();
+			t.db.insert(channelRules).values(newRule(channelId)).run();
+			t.db
+				.insert(channelRules)
+				.values(newRule(channelId, { validUntil: '2027-03-31' }))
+				.run();
+			expect(t.db.select().from(channelRules).all()).toHaveLength(2);
+			t.db.delete(channels).where(eq(channels.id, channelId)).run();
+			expect(t.db.select().from(channelRules).all()).toEqual([]);
+		});
+
+		it('存在しないチャンネルへのルールは外部キー制約で拒否する', () => {
+			expect(() => t.db.insert(channelRules).values(newRule('missing')).run()).toThrow(
+				/FOREIGN KEY/,
+			);
+		});
+
+		it('JSON でない曜日・形式の違う時刻と日付・範囲外の長さは CHECK 制約で拒否する', () => {
+			const channelId = insertChannel();
+			for (const overrides of [
+				{ daysOfWeek: 'not json' },
+				{ startTime: '9:00' },
+				{ startTime: '23:00:00' },
+				{ durationMinutes: 0 },
+				{ durationMinutes: 1441 },
+				{ validUntil: '2027/03/31' },
+			]) {
+				expect(() => t.db.insert(channelRules).values(newRule(channelId, overrides)).run()).toThrow(
+					/CHECK/,
+				);
+			}
 		});
 	});
 

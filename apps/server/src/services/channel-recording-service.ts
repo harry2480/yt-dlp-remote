@@ -1,16 +1,20 @@
 import { randomUUID } from 'node:crypto';
+import { shouldCheckChannelNow } from '@app/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import { type AppDatabase, isActiveVideoConflict } from '../database/client';
 import { channels, events, recordings } from '../database/schema';
 import type { LiveStream } from '../monitoring/channel-live-status';
 import { matchesTitleFilter } from '../monitoring/title-filter';
 import { buildCanonicalWatchUrl, isValidVideoId } from '../recording/youtube-url';
+import { listRuleWindows } from './channel-rule-service';
 import { parseKeywords } from './channel-service';
 
 /**
  * チャンネル監視による自動録画の作成（要件定義 FR-014、§9.2）。
  * 録画ジョブを DB に作るだけで、録画の実行は録画ワーカーが通常の流れ（同時実行の上限など）で行う。
  * チャンネルの設定は作成のトランザクションの中で読み直し、確認の間に無効化・削除・変更されていても最新の設定で判断する。
+ * 定期録画ルール（FR-015）も同じトランザクションの中で読み直し、作成する時刻で時間帯の中かを判定し直す
+ * （確認の間に時間帯が終わった・ルールが変わった場合は作らない。録画中の録画は止めない）。
  */
 
 type ServiceDeps = {
@@ -32,6 +36,8 @@ type ChannelRecordingResult =
 			ok: false;
 			reason: /** チャンネルが削除・無効化された */
 				| 'channel_unavailable'
+				/** 定期録画ルールの時間帯の外（確認の間に時間帯が終わった・ルールが変わった） */
+				| 'outside_window'
 				/** タイトルの絞り込みで対象外 */
 				| 'filtered'
 				/** 同じ動画の録画が状態を問わず既にある（自動では録り直さない） */
@@ -74,6 +80,9 @@ export function createChannelRecording(
 		return deps.db.transaction((tx): ChannelRecordingResult => {
 			const channel = tx.select().from(channels).where(eq(channels.id, channelId)).get();
 			if (!channel?.enabled) return { ok: false, reason: 'channel_unavailable' };
+			if (!shouldCheckChannelNow(listRuleWindows(tx, channel.id), now)) {
+				return { ok: false, reason: 'outside_window' };
+			}
 			const filter = {
 				includeKeywords: parseKeywords(channel.includeKeywords),
 				excludeKeywords: parseKeywords(channel.excludeKeywords),

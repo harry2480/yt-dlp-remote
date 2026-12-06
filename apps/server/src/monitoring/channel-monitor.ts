@@ -1,7 +1,8 @@
-import type { ServerEvent } from '@app/shared';
+import { type ServerEvent, shouldCheckChannelNow } from '@app/shared';
 import type { AppDatabase } from '../database/client';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { createChannelRecording } from '../services/channel-recording-service';
+import { listRuleWindows, listRuleWindowsByChannel } from '../services/channel-rule-service';
 import { getChannel, listEnabledChannels, recordChannelCheck } from '../services/channel-service';
 import type { ChannelLiveChecker } from './channel-checker';
 import { describeCheckError, type LiveStream } from './channel-live-status';
@@ -13,6 +14,8 @@ import { isChannelCheckDue } from './check-interval';
  * - 確認の時期はチャンネルごとに DB の last_checked_at と consecutive_errors から決める（SQLite を正本にする）。
  *   メモリ上のタイマーは「確認の時期が来たチャンネルがあるか」を調べるきっかけにだけ使う
  * - エラーが続くチャンネルは間隔を延ばす（check-interval.ts）
+ * - 有効な定期録画ルールを持つチャンネルは、どれかのルールの時間帯の中だけ確認する（FR-015、@app/shared の channel-rule-window.ts）。
+ *   時間帯が終わっても、作った録画は止めない（録画は配信終了まで続く）
  * - 作った録画ジョブは録画ワーカーが通常の流れで実行する
  * - この監視は、FR-003 の「独自ポーリングを行わない」（登録した配信の開始待ち）とは別の処理である
  */
@@ -75,6 +78,8 @@ export function createChannelMonitor(options: ChannelMonitorOptions): ChannelMon
 		// 一巡の途中で無効化・削除されたチャンネルは確認しない（一覧を読んだ後の変更に追従する）
 		const channel = getChannel({ db }, channelId);
 		if (!channel?.enabled) return;
+		// 一巡の途中で時間帯を外れた・ルールを変えたチャンネルも確認しない
+		if (!shouldCheckChannelNow(listRuleWindows(db, channel.id), now())) return;
 		const channelLogger = logger.child({
 			channelId: channel.id,
 			youtubeChannelId: channel.youtubeChannelId,
@@ -136,8 +141,11 @@ export function createChannelMonitor(options: ChannelMonitorOptions): ChannelMon
 		let due: { id: string }[];
 		try {
 			const at = now();
-			due = listEnabledChannels({ db }).filter((channel) =>
-				isChannelCheckDue(channel, options.baseIntervalMs, at),
+			const rules = listRuleWindowsByChannel({ db });
+			due = listEnabledChannels({ db }).filter(
+				(channel) =>
+					shouldCheckChannelNow(rules.get(channel.id) ?? [], at) &&
+					isChannelCheckDue(channel, options.baseIntervalMs, at),
 			);
 		} catch (error) {
 			logger.error(

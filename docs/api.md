@@ -47,30 +47,33 @@
 }
 ```
 
-| code                      | HTTP | 意味                                                 |
-| ------------------------- | ---- | ---------------------------------------------------- |
-| `VALIDATION_ERROR`        | 400  | 入力形式の不正（`details` に Zod の検証結果）        |
-| `INVALID_YOUTUBE_URL`     | 400  | 対応していない URL（`details.reason` に理由）        |
-| `RECORDING_CONFLICT`      | 409  | 同一動画 ID の未完了の録画・予約がある（§9.11）      |
-| `RECORDING_NOT_FOUND`     | 404  | 録画ジョブが存在しない                               |
-| `RECORDING_NOT_STOPPABLE` | 409  | 終了済みの録画を停止しようとした                     |
-| `SCHEDULE_NOT_FOUND`      | 404  | 予約が存在しない                                     |
-| `SCHEDULE_NOT_EDITABLE`   | 409  | 実行を開始した予約を変更・取消しようとした           |
-| `SCHEDULE_IN_PAST`        | 400  | 録画開始日時が過去                                   |
-| `INVALID_END_CONDITION`   | 400  | 終了時刻が録画開始日時以前                           |
-| `STORAGE_FULL`            | 507  | 保存先の空き容量不足（`details` に空き容量と必要量） |
-| `STORAGE_CHECK_FAILED`    | 503  | 保存先の空き容量を確かめられない                     |
-| `TOO_MANY_CONNECTIONS`    | 503  | SSE の同時接続数の上限に達した                       |
-| `RECORDING_NOT_RETRYABLE` | 409  | 失敗・中断以外の録画を再実行しようとした             |
-| `RECORDING_ACTIVE`        | 409  | 未終了の録画の履歴・ファイルを削除しようとした       |
-| `RECORDING_HAS_FILES`     | 409  | ファイルが残る録画の履歴を削除しようとした           |
-| `FILE_NOT_FOUND`          | 404  | 録画ファイルが存在しない                             |
-| `FILE_NOT_DELETABLE`      | 409  | 削除できる場所にないファイルを削除しようとした       |
-| `STORAGE_UNAVAILABLE`     | 503  | 保存先が設定されていない                             |
-| `SETTING_NOT_EDITABLE`    | 400  | 画面から変更できない設定を変更しようとした           |
-| `INSUFFICIENT_SCOPE`      | 403  | API トークンのスコープ不足・トークンで使えない API   |
-| `API_TOKEN_NOT_FOUND`     | 404  | 失効させる API トークンが存在しない                  |
-| `INTERNAL_ERROR`          | 500  | 内部エラー                                           |
+| code                      | HTTP | 意味                                                     |
+| ------------------------- | ---- | -------------------------------------------------------- |
+| `VALIDATION_ERROR`        | 400  | 入力形式の不正（`details` に Zod の検証結果）            |
+| `INVALID_YOUTUBE_URL`     | 400  | 対応していない URL（`details.reason` に理由）            |
+| `RECORDING_CONFLICT`      | 409  | 同一動画 ID の未完了の録画・予約がある（§9.11）          |
+| `RECORDING_NOT_FOUND`     | 404  | 録画ジョブが存在しない                                   |
+| `RECORDING_NOT_STOPPABLE` | 409  | 終了済みの録画を停止しようとした                         |
+| `SCHEDULE_NOT_FOUND`      | 404  | 予約が存在しない                                         |
+| `SCHEDULE_NOT_EDITABLE`   | 409  | 実行を開始した予約を変更・取消しようとした               |
+| `SCHEDULE_IN_PAST`        | 400  | 録画開始日時が過去                                       |
+| `INVALID_END_CONDITION`   | 400  | 終了時刻が録画開始日時以前                               |
+| `STORAGE_FULL`            | 507  | 保存先の空き容量不足（`details` に空き容量と必要量）     |
+| `STORAGE_CHECK_FAILED`    | 503  | 保存先の空き容量を確かめられない                         |
+| `TOO_MANY_CONNECTIONS`    | 503  | SSE の同時接続数の上限に達した                           |
+| `RECORDING_NOT_RETRYABLE` | 409  | 失敗・中断以外の録画を再実行しようとした                 |
+| `RECORDING_ACTIVE`        | 409  | 未終了の録画の履歴・ファイルを削除しようとした           |
+| `RECORDING_HAS_FILES`     | 409  | ファイルが残る録画の履歴を削除しようとした               |
+| `FILE_NOT_FOUND`          | 404  | 録画ファイルが存在しない                                 |
+| `FILE_NOT_DELETABLE`      | 409  | 削除できる場所にないファイルを削除しようとした           |
+| `STORAGE_UNAVAILABLE`     | 503  | 保存先が設定されていない                                 |
+| `SETTING_NOT_EDITABLE`    | 400  | 画面から変更できない設定を変更しようとした               |
+| `INSUFFICIENT_SCOPE`      | 403  | API トークンのスコープ不足・トークンで使えない API       |
+| `CHANNEL_CONFLICT`        | 409  | 同じチャンネル ID が登録済み                             |
+| `CHANNEL_NOT_FOUND`       | 404  | チャンネルが存在しない                                   |
+| `CHANNEL_RULE_NOT_FOUND`  | 404  | 定期録画ルールが存在しない（別のチャンネルのものを含む） |
+| `API_TOKEN_NOT_FOUND`     | 404  | 失効させる API トークンが存在しない                      |
+| `INTERNAL_ERROR`          | 500  | 内部エラー                                               |
 
 ## 2. 認証API
 
@@ -380,15 +383,19 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 
 ## 7. チャンネルAPI
 
-監視するチャンネルの登録・管理（要件定義 FR-014、§9.10）。監視と自動録画はサーバーの監視ループが行います（[architecture.md](architecture.md) §4.3）。
+監視するチャンネルと定期録画ルール（監視する時間帯）の登録・管理（要件定義 FR-014・FR-015、§9.10・§9.10.1）。監視と自動録画はサーバーの監視ループが行います（[architecture.md](architecture.md) §4.3）。
 
-| Method | Endpoint        | 用途                                         |
-| ------ | --------------- | -------------------------------------------- |
-| GET    | `/channels`     | チャンネル一覧（登録した順）                 |
-| POST   | `/channels`     | チャンネル登録                               |
-| GET    | `/channels/:id` | チャンネル詳細                               |
-| PATCH  | `/channels/:id` | チャンネル変更（有効・無効の切り替えを含む） |
-| DELETE | `/channels/:id` | チャンネル削除                               |
+| Method | Endpoint                      | 用途                                         |
+| ------ | ----------------------------- | -------------------------------------------- |
+| GET    | `/channels`                   | チャンネル一覧（登録した順）                 |
+| POST   | `/channels`                   | チャンネル登録                               |
+| GET    | `/channels/:id`               | チャンネル詳細                               |
+| PATCH  | `/channels/:id`               | チャンネル変更（有効・無効の切り替えを含む） |
+| DELETE | `/channels/:id`               | チャンネル削除                               |
+| GET    | `/channels/:id/rules`         | 定期録画ルール一覧（登録した順）             |
+| POST   | `/channels/:id/rules`         | 定期録画ルール登録                           |
+| PATCH  | `/channels/:id/rules/:ruleId` | 定期録画ルール変更                           |
+| DELETE | `/channels/:id/rules/:ruleId` | 定期録画ルール削除                           |
 
 セッションでのみ使えます（API トークンのスコープはありません）。変更系の要求は Origin を検証します。
 
@@ -417,7 +424,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 - `POST /channels`：SQLite への保存が完了してから `201` とチャンネルを返します。同じチャンネル ID が登録済みなら `409`（`CHANNEL_CONFLICT`、`details.channelId` に登録済みのチャンネルの ID）を返します。
 - `GET /channels`：`{ items }` を登録した順に返します。登録数は少ない前提のため、ページネーションはありません。
 - `PATCH /channels/:id`：`name`・`enabled`・`quality`・`includeKeywords`・`excludeKeywords` のうち変更する項目だけを送ります。チャンネル ID は変えられません（`400`）。有効・無効の切り替えは `{ "enabled": false }` のように送ります。監視の状態（`lastCheckedAt`・`lastError`・`consecutiveErrors`）は変えません。同じ内容を再送しても設定値は変わりません（`updatedAt` とイベントは記録します）。
-- `DELETE /channels/:id`：チャンネルを削除し、`204` を返します。録画済みの動画や履歴には影響しません（自動録画の `channel_id` は NULL になります）。削除済みのチャンネルには `404`（`CHANNEL_NOT_FOUND`）を返します。
+- `DELETE /channels/:id`：チャンネルを削除し、`204` を返します。録画済みの動画や履歴には影響しません（自動録画の `channel_id` は NULL になります）。チャンネルの定期録画ルールも削除します（`ON DELETE CASCADE`）。削除済みのチャンネルには `404`（`CHANNEL_NOT_FOUND`）を返します。
 - 登録・変更・削除は `channel.created`・`channel.updated`・`channel.deleted` イベント（events テーブル）に残します。SSE には流しません。
 - 監視間隔は設定の `channel_check_interval`（秒、既定 300、180〜3600）です（§5.2）。設定の変更はサーバーの再起動後に反映されます。
 
@@ -428,6 +435,45 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 - `consecutiveErrors`：連続した失敗の回数です。成功すると 0 に戻ります。次の確認までの間隔は `channel_check_interval × 2^consecutiveErrors`（上限 60 分）です。
 - 公開で配信中の動画を検知すると、録画 API と同じ録画ジョブを作ります（`schedule_id` は NULL、終了条件は配信終了まで、画質はチャンネルの `quality`）。録画の一覧・詳細・停止は録画 API（§3）で扱います。作成は SSE の `recording.created` で知らせます。録画の履歴を削除した動画も、自動では録り直しません。
 - 監視の状態（`lastCheckedAt` など）の更新は SSE に流しません。画面はチャンネル一覧を取り直したときに最新の状態を表示します。
+
+### 7.4 定期録画ルール（監視する時間帯）
+
+チャンネルを監視する時間帯を指定します（要件定義 FR-015）。予約は前もって作らず、時間帯の中で配信を検知したときに録画を作ります（§7.3）。
+
+```json
+{
+	"daysOfWeek": [5, 6],
+	"startTime": "23:00",
+	"durationMinutes": 180,
+	"validUntil": "2027-03-31",
+	"enabled": true
+}
+```
+
+- `daysOfWeek`：必須。曜日の配列（0 が日曜、6 が土曜）。1つ以上。重複を除いて昇順に保存します。7つすべてなら毎日です。
+- `startTime`：必須。開始時刻（Asia/Tokyo の `HH:mm`、`00:00`〜`23:59`）。
+- `durationMinutes`：必須。時間帯の長さ（分、1〜1440）。日をまたいでもかまいません（例：`23:00` から180分なら翌 `2:00` まで）。
+- `validUntil`（既定 `null`）：有効期限（Asia/Tokyo の日付 `YYYY-MM-DD`）。その日の終わりまで有効です。`null` なら無期限です。過去の日付も受け付けます（期限切れのルールとして扱います。下の「監視への反映」を参照）。
+- `enabled`（既定 `true`）：ルールを使うかどうか。
+- 未知の項目は `400`（`VALIDATION_ERROR`）です。
+
+動作：
+
+- 応答は `{ id, channelId, daysOfWeek, startTime, durationMinutes, validUntil, enabled, createdAt, updatedAt }` です。`createdAt`・`updatedAt` は UTC の ISO 8601 です。
+- `GET /channels/:id/rules`：`{ items }` を登録した順に返します。ページネーションはありません。
+- `POST /channels/:id/rules`：SQLite への保存が完了してから `201` とルールを返します。1つのチャンネルに複数のルールを付けられます。
+- `PATCH /channels/:id/rules/:ruleId`：変更する項目だけを送ります。`{ "validUntil": null }` で無期限に戻せます。
+- `DELETE /channels/:id/rules/:ruleId`：ルールを削除し、`204` を返します。
+- チャンネルが無ければ `404`（`CHANNEL_NOT_FOUND`）、ルールが無い・別のチャンネルのルールなら `404`（`CHANNEL_RULE_NOT_FOUND`）を返します。
+- 登録・変更・削除は `channel_rule.created`・`channel_rule.updated`・`channel_rule.deleted` イベント（events テーブル、`payload` に `channelId`・`ruleId`）に残します。SSE には流しません。
+- ルールの変更は次の監視の一巡（30秒ごと）から反映されます。ルールの変更・削除や時間帯の終わりで、録画中の録画は止めません。
+
+監視への反映：
+
+- 有効なルール（`enabled` が真のもの）が無いチャンネルは、チャンネルが有効な間は常に確認します。有効なルールが1件でもあれば、どれかのルールの時間帯の中だけ確認します。
+- 有効期限を過ぎたルールも有効なルールとして数え、どの時間帯にも入らないものとして扱います。有効なルールがすべて期限切れのチャンネルは確認しません。期限を延ばすかルールを削除すると再開します。無効なルールしか無いチャンネルは常に確認します（要件定義 FR-015、利用者の判断）。
+- 曜日と有効期限は、時間帯の開始時刻の日付（Asia/Tokyo）で判定します。期限の日に始まった時間帯は、日をまたいでも終わりまで続きます。
+- 判定はサーバー時刻を基準にし、Asia/Tokyo（夏時間なし、+09:00）の壁時計に直して行います。設定の `timezone` に関係なく Asia/Tokyo 固定です。画面の「監視する時間帯」の説明も、同じ判定（`@app/shared` の `channelMonitoringState`）で表示します。
 
 ## 8. 未決事項
 

@@ -318,3 +318,38 @@ export const channels = sqliteTable(
 		check('channels_exclude_keywords_check', sql`json_valid(${col(t.excludeKeywords)})`),
 	],
 );
+
+/**
+ * 定期録画ルール（§9.10.1、FR-015）。チャンネルを監視する時間帯を表す。1 つのチャンネルに複数付けられる。
+ * 時刻と日付は Asia/Tokyo の文字列で保存する（壁時計の時刻のため UTC に変換しない。夏時間は無い）。
+ * チャンネルを削除するとルールも削除する（ON DELETE CASCADE）
+ */
+export const channelRules = sqliteTable(
+	'channel_rules',
+	{
+		id: text('id').primaryKey(),
+		channelId: text('channel_id')
+			.notNull()
+			.references(() => channels.id, { onDelete: 'cascade' }),
+		/** 曜日（0 = 日曜 〜 6 = 土曜）の JSON 配列。すべての曜日なら毎日 */
+		daysOfWeek: text('days_of_week').notNull(),
+		/** 開始時刻（Asia/Tokyo の HH:mm） */
+		startTime: text('start_time').notNull(),
+		durationMinutes: integer('duration_minutes').notNull(),
+		/** 有効期限（Asia/Tokyo の日付 YYYY-MM-DD。その日の終わりまで有効）。NULL なら無期限 */
+		validUntil: text('valid_until'),
+		enabled: flag('enabled').notNull(),
+		createdAt: timestamp('created_at').notNull(),
+		updatedAt: timestamp('updated_at').notNull(),
+	},
+	(t) => [
+		index('channel_rules_channel_id_idx').on(t.channelId),
+		check('channel_rules_days_of_week_check', sql`json_valid(${col(t.daysOfWeek)})`),
+		check('channel_rules_start_time_check', sql`${col(t.startTime)} glob '[0-2][0-9]:[0-5][0-9]'`),
+		check('channel_rules_duration_check', sql`${col(t.durationMinutes)} between 1 and 1440`),
+		check(
+			'channel_rules_valid_until_check',
+			sql`${col(t.validUntil)} is null or ${col(t.validUntil)} glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`,
+		),
+	],
+);

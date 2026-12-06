@@ -9,7 +9,6 @@ dist/
 *.tsbuildinfo
 .turbo/
 coverage/
-.vercel/
 .terraform/
 playwright-report/
 test-results/
@@ -18,7 +17,6 @@ looper/output/
 settings.local.json
 
 .vscode/settings.json
-.vercel
 
 # PR用の撮影結果（ローカルのみ）
 tests/e2e/.artifacts/

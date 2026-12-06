@@ -1,0 +1,33 @@
+import { expect, login, test } from './support/fixtures';
+
+/** ログイン・ログアウト（要件定義 §15.2、§24.3） */
+test.describe('ログイン・ログアウト', () => {
+	test('未ログインではログイン画面へ移り、誤ったパスワードでは入れない', async ({ page }) => {
+		await page.goto('/history');
+		await expect(page).toHaveURL(/\/login\?next=%2Fhistory$/);
+
+		await page.getByLabel('パスワード').fill('wrong-password-for-e2e');
+		await page.getByRole('button', { name: 'ログイン' }).click();
+		await expect(page.getByRole('alert')).toBeVisible();
+		await expect(page).toHaveURL(/\/login/);
+	});
+
+	test('ログインすると元の画面へ戻り、ログアウトすると画面を開けなくなる', async ({ page }) => {
+		await login(page);
+		await expect(page.getByRole('navigation', { name: 'メインメニュー' })).toBeVisible();
+
+		// スマートフォンではボトムナビの「設定」からログアウトする
+		await page
+			.getByRole('navigation', { name: 'メインメニュー' })
+			.getByRole('link', { name: '設定' })
+			.click();
+		await expect(page.getByRole('heading', { name: '設定', level: 1 })).toBeVisible();
+		await page.getByRole('button', { name: 'ログアウト' }).click();
+		await expect(page.getByRole('button', { name: 'ログイン' })).toBeVisible();
+
+		// セッションは失効しており、再読み込みしてもログイン画面のまま
+		await page.goto('/settings');
+		await expect(page).toHaveURL(/\/login\?next=%2Fsettings$/);
+		await expect(page.getByLabel('パスワード')).toBeVisible();
+	});
+});

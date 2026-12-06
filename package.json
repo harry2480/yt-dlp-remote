@@ -8,10 +8,11 @@
 		"start": "pnpm --filter server start",
 		"lint": "biome check .",
 		"lint:fix": "biome check --write .",
-		"typecheck": "pnpm -r --if-present typecheck",
-		"verify": "pnpm lint && pnpm typecheck && pnpm test:unit && pnpm depcruise",
+		"typecheck": "pnpm -r --if-present typecheck && tsc -p tests/e2e",
+		"verify": "pnpm lint && pnpm typecheck && pnpm test:unit && pnpm depcruise && pnpm test:e2e",
 		"test:unit": "pnpm -r --if-present test:unit",
 		"test:integration": "pnpm -r --if-present test:integration",
+		"test:e2e": "playwright test",
 		"depcruise": "depcruise apps packages --config .dependency-cruiser.cjs",
 		"knip": "knip",
 		"merge": "bash scripts/merge-pr.sh",
@@ -23,9 +24,12 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6",
+		"@playwright/test": "^1.65.2",
+		"@types/node": "^22.18.8",
 		"dependency-cruiser": "^18.9.0",
 		"knip": "^6.52.0",
-		"simple-git-hooks": "^2.14.0"
+		"simple-git-hooks": "^2.14.0",
+		"typescript": "^5.9.3"
 	},
 	"pnpm": {
 		"overrides": {

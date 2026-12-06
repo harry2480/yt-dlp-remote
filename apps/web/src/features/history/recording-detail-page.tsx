@@ -6,7 +6,7 @@ import {
 } from '@app/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Lock } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
 import { RECORDINGS_KEY } from '@/features/events/event-effects';
@@ -46,9 +46,12 @@ function Item({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
+	const titleId = useId();
 	return (
-		<section className="mt-6">
-			<h2 className="mb-2 font-bold text-base">{title}</h2>
+		<section aria-labelledby={titleId} className="mt-6">
+			<h2 id={titleId} className="mb-2 font-bold text-base">
+				{title}
+			</h2>
 			{children}
 		</section>
 	);

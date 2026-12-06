@@ -76,6 +76,7 @@ function toRecordingResponse(row: RecordingRow, size: number): RecordingResponse
 		retryCount: row.retryCount,
 		errorCode: row.errorCode,
 		errorMessage: row.errorMessage,
+		protected: row.protected,
 		totalFileSize: Number(size),
 		requestedAt: row.requestedAt.toISOString(),
 		startedAt: iso(row.startedAt),
@@ -213,7 +214,7 @@ function refreshAvailability(deps: ServiceDeps, file: FileRow): FileRow {
  * 保存先ルートが見えているか。外付けの保存先がマウントされていない間は、
  * ファイルが全部見つからないように見えるため、状態を変えない
  */
-function storageReachable(storageRoot: string | undefined): boolean {
+export function storageReachable(storageRoot: string | undefined): boolean {
 	if (!storageRoot) return false;
 	try {
 		return lstatSync(storageRoot, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -467,9 +468,168 @@ export function deleteRecordingFile(
 	};
 }
 
-/** 許可ディレクトリ（recordings/・partial/）の中にあるか。シンボリックリンクによる逸脱も含めて確かめる */
-function isInDeletableDirectory(storageRoot: string, filePath: string): boolean {
-	return DELETABLE_DIRECTORIES.some((directory) => {
+type SetProtectionResult =
+	| { ok: true; recording: RecordingResponse; changed: boolean }
+	| { ok: false; error: 'not_found' };
+
+/**
+ * 録画の保護を付け外しする（§8.5）。保護を付けた録画は自動削除の対象外にする。
+ * どの状態の録画にも付けられる（録画中に付けておけば、終わった後も自動削除しない）。
+ * 同じ値を再送しても変えず、イベントも記録しない
+ */
+export function setRecordingProtection(
+	deps: ServiceDeps,
+	id: string,
+	value: boolean,
+): SetProtectionResult {
+	const now = (deps.now ?? (() => new Date()))();
+	const newId = deps.newId ?? randomUUID;
+	return deps.db.transaction((tx): SetProtectionResult => {
+		const current = tx.select().from(recordings).where(eq(recordings.id, id)).get();
+		if (!current) return { ok: false, error: 'not_found' };
+		const changed = current.protected !== value;
+		if (changed) {
+			tx.update(recordings)
+				.set({ protected: value, updatedAt: now })
+				.where(eq(recordings.id, id))
+				.run();
+			tx.insert(events)
+				.values({
+					id: newId(),
+					recordingId: id,
+					eventType: value ? 'recording.protected' : 'recording.unprotected',
+					severity: 'info',
+					payload: null,
+					createdAt: now,
+				})
+				.run();
+		}
+		const row = tx
+			.select({ recording: recordings, size: totalFileSize })
+			.from(recordings)
+			.where(eq(recordings.id, id))
+			.get();
+		if (!row) return { ok: false, error: 'not_found' };
+		return { ok: true, recording: toRecordingResponse(row.recording, row.size), changed };
+	});
+}
+
+/** 自動削除の結果。deleted 以外では削除していない */
+type AutoDeleteFileResult =
+	| 'deleted'
+	/** ファイルがアプリの外で消えていた。deleted にせず missing にする（§8.5、§8.6） */
+	| 'missing'
+	/** 録画の状態・保護・保持期間などの条件を満たさなくなった */
+	| 'not_eligible'
+	/** recordings/ の外、通常のファイルでない、検証の後に差し替えられた */
+	| 'not_deletable';
+
+/**
+ * 保持期間を過ぎた完了録画の動画ファイルを 1 件、自動削除する（§8.5、§15.7）。
+ * 対象の判定（auto-delete-policy.ts）の後に条件が変わっていないかを、削除の直前に DB で確かめ直す
+ * （保護を付けられた、検証に失敗した、など）。削除できるのは保存先ルートの recordings/ にある通常のファイルだけで、
+ * 部分ファイル（partial/）と一時ファイル（temporary/）は消さない。削除の手順は手動の削除（deleteRecordingFile）と同じ
+ * unlinkVerifiedFile を使う。ファイルの行は消さず availability_status を deleted にし、イベントに記録する
+ */
+export function autoDeleteRecordingFile(
+	deps: ServiceDeps & { storageRoot: string },
+	target: { recordingId: string; fileId: string },
+	isEligible: (recording: RecordingRow, files: FileRow[]) => boolean,
+	detail: { retentionDays: number },
+): AutoDeleteFileResult {
+	const now = (deps.now ?? (() => new Date()))();
+	const newId = deps.newId ?? randomUUID;
+	const recording = deps.db
+		.select()
+		.from(recordings)
+		.where(eq(recordings.id, target.recordingId))
+		.get();
+	const files = deps.db
+		.select()
+		.from(recordingFiles)
+		.where(eq(recordingFiles.recordingId, target.recordingId))
+		.all();
+	const file = files.find((f) => f.id === target.fileId);
+	if (!recording || !file || file.availabilityStatus !== AVAILABLE) return 'not_eligible';
+	if (!isEligible(recording, files)) return 'not_eligible';
+
+	// 削除前の対象検証（§15.7）：recordings/ の中の、シンボリックリンクでない通常ファイルだけ。
+	// recordings/ 自体が保存先の外へのシンボリックリンクに差し替えられていても消さないよう、
+	// 保存先ルートの中にあることも確かめる
+	const onlyRecordings = ['recordings'] as const;
+	if (
+		!isInDeletableDirectory(deps.storageRoot, file.filePath, onlyRecordings) ||
+		!isWithinStorageRoot(deps.storageRoot, file.filePath)
+	) {
+		return 'not_deletable';
+	}
+	const stat = lstatSync(file.filePath, { throwIfNoEntry: false });
+	if (stat && !stat.isFile()) return 'not_deletable';
+	const removed = stat
+		? unlinkVerifiedFile(deps.storageRoot, file.filePath, stat, onlyRecordings)
+		: 'missing';
+	if (removed === 'changed') return 'not_deletable';
+	if (removed === 'missing') {
+		// アプリの外で消えたファイルは、自動削除したことにしない（§8.6 の missing と区別する）
+		deps.db
+			.update(recordingFiles)
+			.set({ availabilityStatus: MISSING, updatedAt: now })
+			.where(and(eq(recordingFiles.id, file.id), eq(recordingFiles.availabilityStatus, AVAILABLE)))
+			.run();
+		return 'missing';
+	}
+	deps.db.transaction((tx) => {
+		tx.update(recordingFiles)
+			.set({ availabilityStatus: DELETED, updatedAt: now })
+			.where(eq(recordingFiles.id, file.id))
+			.run();
+		tx.insert(events)
+			.values({
+				id: newId(),
+				recordingId: recording.id,
+				eventType: 'recording.file_auto_deleted',
+				severity: 'info',
+				payload: JSON.stringify({
+					fileId: file.id,
+					fileType: file.fileType,
+					fileSize: file.fileSize,
+					retentionDays: detail.retentionDays,
+				}),
+				createdAt: now,
+			})
+			.run();
+	});
+	return 'deleted';
+}
+
+/** 保存先ルートの中にあるか（シンボリックリンクを解決して確かめる） */
+function isWithinStorageRoot(storageRoot: string, filePath: string): boolean {
+	try {
+		assertWithinRoot(storageRoot, filePath);
+		return true;
+	} catch (error) {
+		if (
+			error instanceof PathOutsideRootError ||
+			(error as NodeJS.ErrnoException).code === 'ENOENT'
+		) {
+			return false;
+		}
+		throw error;
+	}
+}
+
+/** 削除してよい置き場所。自動削除は完成ファイルの recordings/ に限る（部分ファイルを自動削除しない） */
+type DeletableDirectory = (typeof DELETABLE_DIRECTORIES)[number];
+
+/**
+ * 許可ディレクトリ（既定は recordings/・partial/）の中にあるか。シンボリックリンクによる逸脱も含めて確かめる
+ */
+function isInDeletableDirectory(
+	storageRoot: string,
+	filePath: string,
+	directories: readonly DeletableDirectory[] = DELETABLE_DIRECTORIES,
+): boolean {
+	return directories.some((directory) => {
 		try {
 			assertWithinRoot(path.join(storageRoot, directory), filePath);
 			return true;
@@ -499,8 +659,9 @@ export function unlinkVerifiedFile(
 	storageRoot: string,
 	filePath: string,
 	verified: { dev: number; ino: number },
+	directories: readonly DeletableDirectory[] = DELETABLE_DIRECTORIES,
 ): 'deleted' | 'missing' | 'changed' {
-	if (!isInDeletableDirectory(storageRoot, filePath)) return 'changed';
+	if (!isInDeletableDirectory(storageRoot, filePath, directories)) return 'changed';
 	const current = lstatSync(filePath, { throwIfNoEntry: false });
 	if (!current) return 'missing';
 	if (!current.isFile() || current.dev !== verified.dev || current.ino !== verified.ino) {

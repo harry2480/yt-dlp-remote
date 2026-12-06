@@ -31,6 +31,7 @@ function recording(overrides: Partial<RecordingResponse> = {}): RecordingRespons
 		retryCount: 0,
 		errorCode: 'YTDLP_FAILED',
 		errorMessage: HOSTILE_ERROR,
+		protected: false,
 		totalFileSize: 0,
 		requestedAt: '2026-12-01T00:00:00.000Z',
 		startedAt: null,

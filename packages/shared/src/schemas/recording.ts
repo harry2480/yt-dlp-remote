@@ -37,6 +37,11 @@ export const createRecordingResponseSchema = z.object({
 
 export type CreateRecordingResponse = z.infer<typeof createRecordingResponseSchema>;
 
+/** PATCH /api/v1/recordings/:id のリクエスト。変えられるのは保護（§8.5）だけ */
+export const updateRecordingRequestSchema = z.object({ protected: z.boolean() }).strict();
+
+export type UpdateRecordingRequest = z.infer<typeof updateRecordingRequestSchema>;
+
 /** 構造化エラーレスポンス（§11.1） */
 export type ApiErrorResponse = {
 	error: { code: string; message: string; details?: unknown };
@@ -82,6 +87,8 @@ export type RecordingResponse = {
 	retryCount: number;
 	errorCode: string | null;
 	errorMessage: string | null;
+	/** 保護（自動削除の対象外にする、§8.5） */
+	protected: boolean;
 	/** 削除していないファイルの合計サイズ（バイト） */
 	totalFileSize: number;
 	/** 以下の日時はすべて UTC の ISO 8601 */

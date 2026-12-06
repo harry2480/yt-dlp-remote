@@ -5,6 +5,7 @@ import {
 	createRecordingRequestSchema,
 	RECORDING_STATUSES,
 	type ServerEvent,
+	updateRecordingRequestSchema,
 } from '@app/shared';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -22,6 +23,7 @@ import {
 	getRecordingLogs,
 	listRecordings,
 	retryRecording,
+	setRecordingProtection,
 } from '../services/recording-history';
 import {
 	createImmediateRecording,
@@ -212,6 +214,33 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		);
 		if (!detail) return notFound(c);
 		return c.json(detail);
+	});
+
+	/** 保護の付け外し（§8.5）。保護を付けた録画は自動削除の対象外にする */
+	app.patch('/:id', async (c) => {
+		const id = c.req.param('id');
+		const body = await c.req.json().catch(() => undefined);
+		const parsed = updateRecordingRequestSchema.safeParse(body);
+		if (!parsed.success) {
+			return errorResponse(
+				c,
+				400,
+				'VALIDATION_ERROR',
+				'入力内容が正しくありません',
+				parsed.error.issues,
+			);
+		}
+		const result = setRecordingProtection({ db: deps.db }, id, parsed.data.protected);
+		if (!result.ok) return notFound(c);
+		if (result.changed) {
+			c.get('logger')
+				.child({ category: 'recording', recordingId: id })
+				.info(
+					{ protected: parsed.data.protected },
+					parsed.data.protected ? '録画に保護を付けました' : '録画の保護を外しました',
+				);
+		}
+		return c.json(result.recording);
 	});
 
 	app.get('/:id/logs', (c) => {

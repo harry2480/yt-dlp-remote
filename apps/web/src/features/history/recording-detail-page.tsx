@@ -5,7 +5,7 @@ import {
 	type RecordingLogsResponse,
 } from '@app/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Lock } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
@@ -215,6 +215,10 @@ export function RecordingDetailPage() {
 		mutationFn: (kind: 'stop' | 'retry') => apiSend('POST', `/recordings/${id}/${kind}`),
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: RECORDINGS_KEY }),
 	});
+	const protection = useMutation({
+		mutationFn: (value: boolean) => apiSend('PATCH', `/recordings/${id}`, { protected: value }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: RECORDINGS_KEY }),
+	});
 	const removeHistory = useMutation({
 		mutationFn: () => apiSend('DELETE', `/recordings/${id}`),
 		onSuccess: () => {
@@ -314,6 +318,16 @@ export function RecordingDetailPage() {
 						再試行
 					</button>
 				)}
+				<button
+					type="button"
+					disabled={protection.isPending}
+					aria-pressed={recording.protected}
+					onClick={() => protection.mutate(!recording.protected)}
+					className="inline-flex items-center gap-1 rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+				>
+					<Lock aria-hidden className="size-4" />
+					{recording.protected ? '保護を外す' : '保護する'}
+				</button>
 				{!active && (
 					<button
 						type="button"
@@ -335,9 +349,14 @@ export function RecordingDetailPage() {
 					履歴を削除するには、先にファイルを削除してください（履歴の削除では動画ファイルを消しません）。
 				</p>
 			)}
-			{(action.isError || removeHistory.isError) && (
+			<p className="mt-1 text-muted-foreground text-xs">
+				{recording.protected
+					? '保護しています。録画ファイルの自動削除の対象になりません（手動では削除できます）。'
+					: '保護すると、録画ファイルの自動削除の対象になりません。'}
+			</p>
+			{(action.isError || removeHistory.isError || protection.isError) && (
 				<p role="alert" className="mt-2 text-destructive text-sm">
-					{errorMessage(action.error ?? removeHistory.error)}
+					{errorMessage(action.error ?? removeHistory.error ?? protection.error)}
 				</p>
 			)}
 
@@ -363,6 +382,7 @@ export function RecordingDetailPage() {
 							: '-'}
 					</Item>
 					<Item label="再試行回数">{recording.retryCount} 回</Item>
+					<Item label="保護">{recording.protected ? 'あり（自動削除しない）' : 'なし'}</Item>
 					{(recording.errorCode || recording.errorMessage) && (
 						<Item label="エラー">
 							<span className="text-destructive">

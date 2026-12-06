@@ -95,7 +95,13 @@ const editableSettingsShape = {
 		.max(24 * 7),
 	/** 日（既定 7 日） */
 	db_backup_retention: z.number().int().min(1).max(365),
+	/** 録画ファイルの自動削除（§8.5。既定 false） */
 	auto_delete_recordings: z.boolean(),
+	/**
+	 * 日（既定 30 日）。録画の終了日時から数える（§8.5）。
+	 * 範囲は要件定義に無いため、1 日〜3650 日（約 10 年）とする
+	 */
+	auto_delete_retention_days: z.number().int().min(1).max(3650),
 	/**
 	 * 秒（既定 5 分、下限 3 分。FR-014）。
 	 * エラーが続くチャンネルの間隔は 60 分まで延ばすため、基本の間隔も 60 分までとする
@@ -147,6 +153,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	db_backup_interval: 24,
 	db_backup_retention: 7,
 	auto_delete_recordings: false,
+	auto_delete_retention_days: 30,
 	channel_check_interval: 5 * MINUTE,
 	prevent_sleep_on_ac: 'always',
 	prevent_sleep_on_battery: false,

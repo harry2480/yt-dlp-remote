@@ -8,12 +8,15 @@ import { toolEnv } from './engine';
  * 録画後の処理（要件定義 §7.7、§FR-007 手順6）。
  * - FFprobe でファイルの読み取り可能性を検証し、コーデックと長さを取り出す
  * - 録画の停止などで yt-dlp が結合しなかった形式別のファイル（`<動画ID>.f137.mp4` と `<動画ID>.f140.m4a` など）を、
- *   FFmpeg で再エンコードせずに（`-c copy`）結合する
+ *   FFmpeg で再エンコードせずに（`-c copy`）結合する。書きかけの部分ファイル（`<動画ID>.f399.mp4.part` など）も対象にする。
+ *   `--live-from-start` の録画は SIGINT で止まらず SIGKILL で終わるため、映像と音声が部分ファイルのまま残る（#143）
  *
  * 元のファイルは削除しない（§7.6、§7.7）。結合先が既にあれば上書きしない（`-n`）。
  * FFmpeg・FFprobe は shell を使わず、固定の絶対パスで起動する（§15.5）。
  *
- * 【未検証】実際の録画で yt-dlp が形式別のファイルを残す条件と、そのファイルを結合できることは実機で確かめていない（#58）。
+ * 実機では、`--live-from-start` の録画を止めたときに残った映像（AV1）と音声（AAC）の部分ファイルを、
+ * 同じ引数の FFmpeg で結合して再生できることを確かめた（docs/testing.md §3.2）。
+ * 【未検証】部分ファイルでない形式別のファイルだけが残る条件は、実機で確かめていない（#58）。
  */
 
 export type ProbeResult =
@@ -60,9 +63,14 @@ type MediaPostProcessorOptions = {
 /** 結合に必要な空き容量の見積もり（元ファイルの合計に対する倍率） */
 const MERGE_SPACE_FACTOR = 1.1;
 
-/** 形式別のファイル名（yt-dlp が結合前に作る `<動画ID>.f<format_id>.<拡張子>`）。部分ファイルは含まない */
+/**
+ * 形式別のファイル名（yt-dlp が結合前に作る `<動画ID>.f<format_id>.<拡張子>`）と、その部分ファイル（末尾が `.part`）。
+ * 断片ファイル（`.part-FragN`）は含まない。1 つ目のグループは形式 ID、2 つ目は部分ファイルの印
+ */
 function formatFilePattern(videoId: string): RegExp {
-	return new RegExp(`^${escapeVideoId(videoId)}\\.f\\d+(?:-\\d+)?\\.(?:mp4|m4a|webm|mkv)$`);
+	return new RegExp(
+		`^${escapeVideoId(videoId)}\\.f(\\d+(?:-\\d+)?)\\.(?:mp4|m4a|webm|mkv)(\\.part)?$`,
+	);
 }
 
 /** 結合済みのファイル名（出力テンプレート `<動画ID>.<拡張子>` どおり） */
@@ -249,10 +257,26 @@ export function createMediaPostProcessor(options: MediaPostProcessorOptions): Me
 		const merged = mergedFilePattern(videoId);
 		if (names.some((name) => merged.test(name))) return { status: 'not_needed' };
 		const pattern = formatFilePattern(videoId);
-		const sources = names
-			.filter((name) => pattern.test(name))
-			.map((name) => path.join(directory, name))
-			.filter((file) => statSync(file).isFile() && statSync(file).size > 0);
+		const candidates = names
+			.map((name) => ({ name, match: pattern.exec(name) }))
+			.filter(
+				(candidate): candidate is { name: string; match: RegExpExecArray } =>
+					candidate.match !== null,
+			)
+			.map(({ name, match }) => ({
+				path: path.join(directory, name),
+				formatId: match[1] ?? '',
+				partial: match[2] !== undefined,
+			}))
+			.filter((file) => statSync(file.path).isFile() && statSync(file.path).size > 0);
+		// 同じ形式に完成したファイルがあれば、部分ファイルは使わない。完成したファイルを先に調べる
+		const completedFormats = new Set(
+			candidates.filter((file) => !file.partial).map((file) => file.formatId),
+		);
+		const sources = candidates
+			.filter((file) => !file.partial || !completedFormats.has(file.formatId))
+			.sort((a, b) => Number(a.partial) - Number(b.partial) || a.path.localeCompare(b.path))
+			.map((file) => file.path);
 		if (sources.length < 2) return { status: 'not_needed' };
 
 		const skip = (reason: string): MergeResult => ({

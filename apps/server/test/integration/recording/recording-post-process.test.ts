@@ -3,7 +3,7 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
-import { recordingFiles, recordings } from '../../../src/database/schema';
+import { recordingAttempts, recordingFiles, recordings } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
 import { createRecordingWorker, type RecordingWorker } from '../../../src/workers/recording-worker';
@@ -119,6 +119,74 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 		for (const file of files) expect(existsSync(file.filePath)).toBe(true);
 	});
 
+	it('SIGINT で止まらず SIGKILL で終わった録画の、映像と音声の部分ファイルを結合する（#143）', async () => {
+		worker = createRecordingWorker({
+			db: t.db,
+			engine: createMockEngine('unmerged-partial'),
+			logger,
+			storageRoot: t.dir,
+			pollIntervalMs: 50,
+			gracefulStopTimeoutMs: 200,
+			retryPolicy: { maxAttempts: 0, initialDelayMs: 10, maxDelayMs: 40 },
+			postProcessor: createMockPostProcessor(),
+		});
+		const app = createApp({
+			db: t.db,
+			logger,
+			onRecordingQueued: () => worker?.tick(),
+			onRecordingStopRequested: (recordingId) => void worker?.requestStop(recordingId),
+		});
+		const headers = authenticatedHeaders(t.db);
+		const created = await app.request('/api/v1/recordings', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', ...headers },
+			body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${VIDEO}`, waitForLive: false }),
+		});
+		const { id } = (await created.json()) as { id: string };
+		await waitFor(
+			() => t.db.select().from(recordings).where(eq(recordings.id, id)).get(),
+			(r) => r?.status === 'recording',
+		);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const stopped = await app.request(`/api/v1/recordings/${id}/stop`, {
+			method: 'POST',
+			headers,
+		});
+		expect(stopped.status).toBe(202);
+		const finished = await waitFor(
+			() => t.db.select().from(recordings).where(eq(recordings.id, id)).get(),
+			(r) => ['completed', 'partial', 'failed'].includes(r?.status ?? ''),
+		);
+		expect(finished).toMatchObject({ status: 'completed', stopReason: 'user_requested' });
+		const [attempt] = t.db
+			.select()
+			.from(recordingAttempts)
+			.where(eq(recordingAttempts.recordingId, id))
+			.all();
+		expect(attempt?.exitSignal).toBe('SIGKILL');
+
+		const files = t.db
+			.select()
+			.from(recordingFiles)
+			.where(eq(recordingFiles.recordingId, id))
+			.all();
+		const video = files.find((file) => file.fileType === 'video');
+		expect(video).toMatchObject({ verificationStatus: 'verified', containerFormat: 'mp4' });
+		expect(video?.filePath.startsWith(path.join(t.dir, 'recordings'))).toBe(true);
+		const sources = files.filter((file) => file.fileType === 'partial');
+		expect(sources.map((file) => path.basename(file.filePath)).sort()).toEqual([
+			`${VIDEO}.f140.mp4.part`,
+			`${VIDEO}.f399.mp4.part`,
+		]);
+		// 結合結果は元の部分ファイルをつなげたもの（模擬 FFmpeg）。元のファイルは削除しない
+		const sourceBytes = sources.reduce((sum, file) => sum + readFileSync(file.filePath).length, 0);
+		expect(sourceBytes).toBeGreaterThan(0);
+		expect(video && readFileSync(video.filePath).length).toBe(sourceBytes);
+		for (const source of sources) {
+			expect(source.filePath.startsWith(path.join(t.dir, 'partial'))).toBe(true);
+		}
+	});
+
 	it('作業領域が足りなければ結合せず、元のファイルを残す', async () => {
 		const { files } = await record('unmerged', {}, 100);
 		expect(files.some((file) => file.fileType === 'video')).toBe(false);
@@ -156,6 +224,49 @@ describe('createMediaPostProcessor の結合', () => {
 			status: 'merged',
 			outputPath: path.join(directory, `${VIDEO}.mkv`),
 		});
+	});
+
+	it('映像と音声の部分ファイル（.part）を結合する', async () => {
+		const directory = path.join(t.dir, 'attempt');
+		mkdirSync(directory);
+		writeFileSync(path.join(directory, `${VIDEO}.f399.mp4.part`), Buffer.alloc(30));
+		writeFileSync(path.join(directory, `${VIDEO}.f140.mp4.part`), Buffer.alloc(10));
+		writeFileSync(path.join(directory, `${VIDEO}.f399.mp4.ytdl`), '{}');
+		const result = await createMockPostProcessor().mergeLeftoverFormats(directory, VIDEO);
+		expect(result).toMatchObject({
+			status: 'merged',
+			outputPath: path.join(directory, `${VIDEO}.mp4`),
+		});
+		expect(
+			result.status === 'merged' && result.sourcePaths.map((p) => path.basename(p)).sort(),
+		).toEqual([`${VIDEO}.f140.mp4.part`, `${VIDEO}.f399.mp4.part`]);
+		expect(readFileSync(path.join(directory, `${VIDEO}.mp4`)).length).toBe(40);
+		// 元の部分ファイルは残す
+		expect(existsSync(path.join(directory, `${VIDEO}.f399.mp4.part`))).toBe(true);
+		expect(existsSync(path.join(directory, `${VIDEO}.f140.mp4.part`))).toBe(true);
+	});
+
+	it('同じ形式に完成したファイルと部分ファイルがあれば、完成したファイルを使う', async () => {
+		const directory = path.join(t.dir, 'attempt');
+		mkdirSync(directory);
+		writeFileSync(path.join(directory, `${VIDEO}.f137.mp4`), Buffer.alloc(30));
+		writeFileSync(path.join(directory, `${VIDEO}.f137.mp4.part`), Buffer.alloc(5));
+		writeFileSync(path.join(directory, `${VIDEO}.f140.m4a.part`), Buffer.alloc(10));
+		const result = await createMockPostProcessor().mergeLeftoverFormats(directory, VIDEO);
+		expect(result.status).toBe('merged');
+		expect(
+			result.status === 'merged' && result.sourcePaths.map((p) => path.basename(p)).sort(),
+		).toEqual([`${VIDEO}.f137.mp4`, `${VIDEO}.f140.m4a.part`]);
+		expect(readFileSync(path.join(directory, `${VIDEO}.mp4`)).length).toBe(40);
+	});
+
+	it('断片ファイル（.part-FragN）は結合の対象にしない', async () => {
+		const directory = path.join(t.dir, 'attempt');
+		mkdirSync(directory);
+		writeFileSync(path.join(directory, `${VIDEO}.f137.mp4.part-Frag1`), Buffer.alloc(10));
+		writeFileSync(path.join(directory, `${VIDEO}.f140.m4a.part-Frag1`), Buffer.alloc(10));
+		const result = await createMockPostProcessor().mergeLeftoverFormats(directory, VIDEO);
+		expect(result.status).toBe('not_needed');
 	});
 
 	it('映像と音声がそろわなければ結合しない', async () => {

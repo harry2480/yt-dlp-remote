@@ -284,6 +284,21 @@ describe('認証', () => {
 				expect(t.db.select().from(sessions).all()).toHaveLength(1);
 			});
 
+			it('短くして失効したセッションは、有効期間を長く戻しても復活しない', async () => {
+				const old = createSession(t.db, new Date(Date.now() - 2 * DAY_MS));
+				setSessionExpiration(1);
+				expect((await checkSession(old.token)).status).toBe(401);
+				setSessionExpiration(30);
+				expect((await checkSession(old.token)).status).toBe(401);
+				// 切り詰めた期限を DB に保存している
+				const row = t.db
+					.select()
+					.from(sessions)
+					.where(eq(sessions.tokenHash, hashToken(old.token)))
+					.get();
+				expect(row?.expiresAt.getTime()).toBe((row?.createdAt.getTime() ?? 0) + DAY_MS);
+			});
+
 			it('有効期間を長くしても、既存のセッションの期限は延ばさない', async () => {
 				setSessionExpiration(1);
 				const { token, expiresAt } = createSession(t.db);

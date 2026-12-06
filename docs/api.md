@@ -89,7 +89,7 @@ pnpm --filter server admin:set-password            # 対話入力（エコーし
 printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 ```
 
-- セットアップコマンドは、データディレクトリを 0700、DB ファイルを 0600 にします。
+- セットアップコマンドとサーバーの起動時に、データのルートと `database/` を 0700、DB ファイルと存在する `-wal`・`-shm` を 0600 にします（既存のものも絞ります）。
 - パスワードは 12〜256 文字。Argon2id（m=19456, t=2, p=1）のハッシュだけを `settings` に保存します。変更すると既存のセッションはすべて失効します。
 - `POST /auth/login`（`{ "password": "..." }`）に成功すると `__Host-ytlr_session` Cookie（HttpOnly・Secure・SameSite=Strict・Path=/、有効期限は設定 `session_expiration`、既定 30 日）を発行します。応答の `expiresAt` はその期限です。DB にはトークンの SHA-256 ハッシュだけを保存します。
 - 失敗が 15 分間に 5 回に達すると、`429`（`TOO_MANY_LOGIN_ATTEMPTS`、`Retry-After` 付き）を返します。照合中の試行も回数に含めるので、並列に送っても上限を超えて照合されません。単一ユーザーのため接続元を問わず合算します。そのため、Tailnet 内の別の端末からの失敗で管理者が一時的にログインできなくなることがあります。このリスクは受け入れる設計です。急いで解除する場合はサーバーを再起動します（回数はメモリ上でだけ数えています）。

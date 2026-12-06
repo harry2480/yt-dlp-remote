@@ -1,4 +1,4 @@
-import { mkdirSync, statfsSync } from 'node:fs';
+import { statfsSync } from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +8,7 @@ import { createApp } from './app';
 import { resolveAppPaths } from './config/paths';
 import { resolveServerConfig } from './config/server-config';
 import { createBackupScheduler, runMigrationsWithBackup } from './database/backup';
-import { openDatabase } from './database/client';
+import { openPrivateDatabase } from './database/private-files';
 import { createEventBus } from './events/event-bus';
 import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
@@ -63,8 +63,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 
 	// DB を開く前に印を残し、復元コマンドが動いているサーバーの DB を差し替えないようにする
 	const releaseLock = await acquireServerLock(config.paths.runtimeDirectory);
-	mkdirSync(path.dirname(config.paths.databaseFile), { recursive: true, mode: 0o700 });
-	const database = openDatabase(config.paths.databaseFile);
+	// データのルートと database/ を 0700、DB と -wal・-shm を 0600 にする（既存のものも絞る）
+	const database = openPrivateDatabase(config.paths);
 	const preMigration = await runMigrationsWithBackup(database, config.paths.backupsDirectory);
 	if (preMigration) {
 		appLogger.info(

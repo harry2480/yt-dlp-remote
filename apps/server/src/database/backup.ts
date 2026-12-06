@@ -10,6 +10,7 @@ import {
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { type DatabaseHandle, hasPendingMigrations, runMigrations } from './client';
+import { ensurePrivateDirectory } from './private-files';
 
 /**
  * DB のバックアップと復元（要件定義 §9.12、§22.4）。
@@ -49,11 +50,6 @@ export function listBackups(directory: string): BackupFile[] {
 		})
 		.filter((entry): entry is BackupFile => entry !== null)
 		.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-}
-
-function ensurePrivateDirectory(directory: string): void {
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
-	chmodSync(directory, 0o700);
 }
 
 /**

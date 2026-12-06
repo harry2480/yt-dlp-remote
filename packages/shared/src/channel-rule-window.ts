@@ -1,8 +1,11 @@
 /**
  * 定期録画ルール（チャンネルを監視する時間帯）の判定（要件定義 FR-015）。
- * 判定はサーバー時刻（UTC の瞬間）を Asia/Tokyo の壁時計に直して行う。Asia/Tokyo は夏時間が無いため +09:00 固定で計算する。
+ * サーバーの監視ループと画面の表示で同じ判定を使う。判定の正本はサーバー時刻で行う監視ループで、画面は表示の目安に使う。
+ * 時刻は Asia/Tokyo の壁時計に直して判定する。Asia/Tokyo は夏時間が無いため +09:00 固定で計算する（設定の timezone は使わない）。
  *
- * - 有効なルールの無いチャンネルは常に確認する。有効なルールが 1 件でもあれば、どれかのルールの時間帯の中だけ確認する
+ * - 有効（enabled）なルールの無いチャンネルは常に確認する。無効にしたルールは数えない
+ * - 有効なルールが 1 件でもあれば、どれかのルールの時間帯の中だけ確認する。
+ *   有効期限を過ぎたルールも数え続け、どの時間帯にも入らない（すべて期限切れなら確認しない。利用者の判断）
  * - 時間帯は日をまたいでよい。曜日と有効期限は、時間帯の開始時刻の日付（Asia/Tokyo）で判定する
  * - 有効期限はその日の終わり（Asia/Tokyo）まで有効。期限の日に始まった時間帯は、日をまたいでも終わりまで続く
  */
@@ -17,6 +20,15 @@ type ChannelRuleWindow = {
 	validUntil: string | null;
 	enabled: boolean;
 };
+
+/**
+ * チャンネルの監視の状態。
+ * - always：有効なルールが無いため常に監視する
+ * - in_window：どれかのルールの時間帯の中のため監視する
+ * - out_of_window：どのルールの時間帯の外のため監視しない
+ * - expired：有効なルールがすべて期限切れのため監視しない（期限を延ばすかルールを消すと再開する）
+ */
+type ChannelMonitoringState = 'always' | 'in_window' | 'out_of_window' | 'expired';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -66,18 +78,28 @@ export function isWithinRuleWindow(rule: ChannelRuleWindow, now: Date): boolean 
 }
 
 /**
- * ルールが「有効なルール」として監視を時間帯に絞るか。無効にしたルールと、有効期限を過ぎたルールは数えない。
- * 期限の日に始まった時間帯が日をまたいで続いている間は、まだ有効とみなす
+ * ルールの有効期限が過ぎ、この先どの時間帯にも入らないか。
+ * 期限の日に始まった時間帯が日をまたいで続いている間は、まだ期限切れとしない
  */
-export function isRuleInEffect(rule: ChannelRuleWindow, now: Date): boolean {
-	if (!rule.enabled) return false;
-	if (rule.validUntil === null || dateString(tokyoDayNumber(now)) <= rule.validUntil) return true;
-	return isWithinRuleWindow(rule, now);
+export function isChannelRuleExpired(rule: ChannelRuleWindow, now: Date): boolean {
+	if (rule.validUntil === null || dateString(tokyoDayNumber(now)) <= rule.validUntil) return false;
+	return !isWithinRuleWindow(rule, now);
+}
+
+/** チャンネルの監視の状態を、そのチャンネルのルールから求める */
+export function channelMonitoringState(
+	rules: readonly ChannelRuleWindow[],
+	now: Date,
+): ChannelMonitoringState {
+	const enabled = rules.filter((rule) => rule.enabled);
+	if (enabled.length === 0) return 'always';
+	if (enabled.some((rule) => isWithinRuleWindow(rule, now))) return 'in_window';
+	if (enabled.every((rule) => isChannelRuleExpired(rule, now))) return 'expired';
+	return 'out_of_window';
 }
 
 /** いまチャンネルを確認するか。有効なルールが無ければ常に確認し、あればどれかの時間帯の中だけ確認する */
 export function shouldCheckChannelNow(rules: readonly ChannelRuleWindow[], now: Date): boolean {
-	const effective = rules.filter((rule) => isRuleInEffect(rule, now));
-	if (effective.length === 0) return true;
-	return effective.some((rule) => isWithinRuleWindow(rule, now));
+	const state = channelMonitoringState(rules, now);
+	return state === 'always' || state === 'in_window';
 }

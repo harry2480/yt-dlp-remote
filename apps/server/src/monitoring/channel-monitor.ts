@@ -1,4 +1,4 @@
-import type { ServerEvent } from '@app/shared';
+import { type ServerEvent, shouldCheckChannelNow } from '@app/shared';
 import type { AppDatabase } from '../database/client';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { createChannelRecording } from '../services/channel-recording-service';
@@ -7,7 +7,6 @@ import { getChannel, listEnabledChannels, recordChannelCheck } from '../services
 import type { ChannelLiveChecker } from './channel-checker';
 import { describeCheckError, type LiveStream } from './channel-live-status';
 import { isChannelCheckDue } from './check-interval';
-import { shouldCheckChannelNow } from './rule-window';
 
 /**
  * チャンネル監視（要件定義 FR-014）。
@@ -15,7 +14,7 @@ import { shouldCheckChannelNow } from './rule-window';
  * - 確認の時期はチャンネルごとに DB の last_checked_at と consecutive_errors から決める（SQLite を正本にする）。
  *   メモリ上のタイマーは「確認の時期が来たチャンネルがあるか」を調べるきっかけにだけ使う
  * - エラーが続くチャンネルは間隔を延ばす（check-interval.ts）
- * - 有効な定期録画ルールを持つチャンネルは、どれかのルールの時間帯の中だけ確認する（FR-015、rule-window.ts）。
+ * - 有効な定期録画ルールを持つチャンネルは、どれかのルールの時間帯の中だけ確認する（FR-015、@app/shared の channel-rule-window.ts）。
  *   時間帯が終わっても、作った録画は止めない（録画は配信終了まで続く）
  * - 作った録画ジョブは録画ワーカーが通常の流れで実行する
  * - この監視は、FR-003 の「独自ポーリングを行わない」（登録した配信の開始待ち）とは別の処理である

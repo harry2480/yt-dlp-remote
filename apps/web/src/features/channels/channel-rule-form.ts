@@ -2,11 +2,11 @@ import {
 	CHANNEL_RULE_MAX_DURATION_MINUTES,
 	type ChannelRuleResponse,
 	type CreateChannelRuleRequest,
+	channelMonitoringState,
 	createChannelRuleRequestSchema,
 	type UpdateChannelRuleRequest,
 	updateChannelRuleRequestSchema,
 } from '@app/shared';
-import { toTokyoLocal } from '@/lib/datetime';
 
 /**
  * 定期録画ルール（チャンネルを監視する時間帯、要件定義 FR-015）の入力。
@@ -140,7 +140,24 @@ export function describeChannelRule(
 	return `${days} ${rule.startTime} から ${formatDuration(rule.durationMinutes)}（${nextDay}${endText} まで）`;
 }
 
-/** 有効期限を過ぎたか（Asia/Tokyo の今日が期限の日より後か）。表示用の目安で、判定はサーバーが行う */
-export function isChannelRuleExpired(validUntil: string | null, now: Date = new Date()): boolean {
-	return validUntil !== null && toTokyoLocal(now).slice(0, 10) > validUntil;
+/**
+ * チャンネルの監視の状態の説明。サーバーの監視ループと同じ判定（channelMonitoringState）で分類する。
+ * 画面を開いた時点の目安で、実際の判定はサーバー時刻で行う
+ */
+export function describeMonitoringState(
+	rules: readonly ChannelRuleResponse[],
+	now: Date = new Date(),
+): string {
+	switch (channelMonitoringState(rules, now)) {
+		case 'always':
+			return rules.length === 0
+				? '時間帯の指定はありません（常に監視します）。'
+				: '有効な時間帯が無いため、常に監視します。';
+		case 'in_window':
+			return 'いまは時間帯の中のため監視しています。';
+		case 'out_of_window':
+			return 'いまは時間帯の外のため監視していません。有効な時間帯のどれかの中だけ監視します。';
+		case 'expired':
+			return '有効な時間帯がすべて期限切れのため監視していません。期限を延ばすか時間帯を削除すると再開します。';
+	}
 }

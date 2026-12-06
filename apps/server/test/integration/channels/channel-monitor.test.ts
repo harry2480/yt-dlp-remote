@@ -689,13 +689,18 @@ describe('チャンネル監視と自動録画', () => {
 			expect(checkedChannels()).toEqual([CHANNEL_A]);
 		});
 
-		it('有効なルールのどれかの時間帯の中だけ確認し、無効・期限切れのルールだけなら常に確認する', async () => {
+		it('有効なルールのどれかの時間帯の中だけ確認し、無効なルールしか無いチャンネルは常に確認する', async () => {
 			const both = insertChannel(CHANNEL_A);
 			insertRule(both, { startTime: '08:00', durationMinutes: 60 });
 			insertRule(both, { startTime: '20:00', durationMinutes: 60 });
-			const inactive = insertChannel(CHANNEL_B);
-			insertRule(inactive, { startTime: '08:00', durationMinutes: 60, enabled: false });
-			insertRule(inactive, { startTime: '08:00', durationMinutes: 60, validUntil: '2026-12-19' });
+			const disabledOnly = insertChannel(CHANNEL_B);
+			insertRule(disabledOnly, { startTime: '08:00', durationMinutes: 60, enabled: false });
+			insertRule(disabledOnly, {
+				startTime: '08:00',
+				durationMinutes: 60,
+				enabled: false,
+				validUntil: '2026-12-19',
+			});
 			const { monitor } = setup();
 
 			clock.now = tokyo('2026-12-20T12:00');
@@ -707,7 +712,35 @@ describe('チャンネル監視と自動録画', () => {
 			expect(checkedChannels()).toEqual([CHANNEL_B, CHANNEL_A, CHANNEL_B]);
 		});
 
-		it('有効期限の日の終わり（Asia/Tokyo）までは確認し、次の日からは時間帯を外れたものとして常に確認に戻る', async () => {
+		it('有効なルールがすべて期限切れのチャンネルは確認せず、期限を延ばすと再開する', async () => {
+			const expired = insertChannel(CHANNEL_A);
+			const ruleId = insertRule(expired, {
+				daysOfWeek: '[0,1,2,3,4,5,6]',
+				startTime: '00:00',
+				durationMinutes: 24 * 60,
+				validUntil: '2026-12-19',
+			});
+			// 無効なルールが別にあっても、期限切れの有効なルールがあれば確認しない
+			insertRule(expired, { enabled: false });
+			insertChannel(CHANNEL_B);
+			const { monitor } = setup();
+
+			clock.now = tokyo('2026-12-20T12:00');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_B]);
+			expect(channel(expired).lastCheckedAt).toBeNull();
+
+			t.db
+				.update(channelRules)
+				.set({ validUntil: '2026-12-31' })
+				.where(eq(channelRules.id, ruleId))
+				.run();
+			clock.now = tokyo('2026-12-20T12:05');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_B, CHANNEL_A, CHANNEL_B]);
+		});
+
+		it('有効期限の日の終わり（Asia/Tokyo）までは確認し、次の日からは確認しない', async () => {
 			const channelId = insertChannel(CHANNEL_A);
 			insertRule(channelId, {
 				daysOfWeek: '[0,1,2,3,4,5,6]',
@@ -723,10 +756,51 @@ describe('チャンネル監視と自動録画', () => {
 			await monitor.runOnce();
 			expect(checkedChannels()).toEqual([CHANNEL_A]);
 
-			// 期限を過ぎたルールは有効なルールとして数えない（ルールの無いチャンネルと同じく常に確認する）
-			clock.now = tokyo('2026-12-21T00:00');
+			// 期限を過ぎたルールも数え続け、どの時間帯にも入らない（利用者の判断）
+			for (const at of ['2026-12-21T00:00', '2026-12-21T20:00', '2026-12-21T20:30']) {
+				clock.now = tokyo(at);
+				await monitor.runOnce();
+			}
+			expect(checkedChannels()).toEqual([CHANNEL_A]);
+		});
+
+		it('エラーが続いたチャンネルも次の時間帯の開始時刻ちょうどに確認し、時間帯の中では延ばした間隔を守る', async () => {
+			const channelId = insertChannel(CHANNEL_A);
+			insertRule(channelId, {
+				daysOfWeek: '[0,1,2,3,4,5,6]',
+				startTime: '20:00',
+				durationMinutes: 120,
+			});
+			setStates({ [CHANNEL_A]: { state: 'error' } });
+			const { monitor } = setup();
+
+			// 前日の時間帯でエラーが 3 回続く（エラーのたびに間隔は 10 分 → 20 分 → 40 分と延びる）
+			for (const at of ['2026-12-19T20:00', '2026-12-19T20:10', '2026-12-19T20:30']) {
+				clock.now = tokyo(at);
+				await monitor.runOnce();
+			}
+			expect(channel(channelId).consecutiveErrors).toBe(3);
+			expect(checkedChannels()).toHaveLength(3);
+			// 時間帯の中では延ばした間隔（40 分後の 21:10）まで確認しない。時間帯の外でも確認しない
+			for (const at of ['2026-12-19T21:09', '2026-12-19T22:00', '2026-12-20T19:59']) {
+				clock.now = tokyo(at);
+				await monitor.runOnce();
+			}
+			expect(checkedChannels()).toHaveLength(3);
+
+			// 翌日の開始時刻ちょうどに確認する
+			clock.now = tokyo('2026-12-20T20:00');
 			await monitor.runOnce();
-			expect(checkedChannels()).toEqual([CHANNEL_A, CHANNEL_A]);
+			expect(checkedChannels()).toHaveLength(4);
+			expect(channel(channelId).consecutiveErrors).toBe(4);
+
+			// 時間帯の中でも、延ばした間隔（5 分 × 2^4 = 80 分 → 上限 60 分）を守る
+			clock.now = tokyo('2026-12-20T20:59');
+			await monitor.runOnce();
+			expect(checkedChannels()).toHaveLength(4);
+			clock.now = tokyo('2026-12-20T21:00');
+			await monitor.runOnce();
+			expect(checkedChannels()).toHaveLength(5);
 		});
 
 		it('時間帯が終わっても、録画中の録画は止めない', async () => {

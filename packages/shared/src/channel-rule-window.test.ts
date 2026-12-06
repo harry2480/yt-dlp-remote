@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isRuleInEffect, isWithinRuleWindow, shouldCheckChannelNow } from './rule-window';
+import {
+	channelMonitoringState,
+	isChannelRuleExpired,
+	isWithinRuleWindow,
+	shouldCheckChannelNow,
+} from './channel-rule-window';
 
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 const SUN = 0;
@@ -94,40 +99,64 @@ describe('isWithinRuleWindow', () => {
 	});
 });
 
-describe('isRuleInEffect', () => {
-	it('無期限・期限内のルールは有効、無効にしたルールは有効でない', () => {
-		const at = tokyo('2026-12-20T12:00');
-		expect(isRuleInEffect(rule(), at)).toBe(true);
-		expect(isRuleInEffect(rule({ validUntil: '2026-12-20' }), at)).toBe(true);
-		expect(isRuleInEffect(rule({ enabled: false }), at)).toBe(false);
+describe('isChannelRuleExpired', () => {
+	it('無期限・期限の日までのルールは期限切れでない', () => {
+		const at = tokyo('2026-12-20T23:59');
+		expect(isChannelRuleExpired(rule(), at)).toBe(false);
+		expect(isChannelRuleExpired(rule({ validUntil: '2026-12-20' }), at)).toBe(false);
 	});
 
-	it('期限を過ぎたルールは有効でない。ただし期限の日に始まった時間帯が続く間は有効', () => {
+	it('期限の翌日（Asia/Tokyo）からは期限切れ。ただし期限の日に始まった時間帯が続く間は期限切れでない', () => {
+		// UTC では 12/20 15:00 だが Asia/Tokyo では 12/21 00:00
+		expect(
+			isChannelRuleExpired(rule({ validUntil: '2026-12-20' }), new Date('2026-12-20T15:00:00Z')),
+		).toBe(true);
 		const overnight = rule({ startTime: '23:00', validUntil: '2026-12-20' });
-		expect(isRuleInEffect(overnight, tokyo('2026-12-21T01:00'))).toBe(true);
-		expect(isRuleInEffect(overnight, tokyo('2026-12-21T02:00'))).toBe(false);
+		expect(isChannelRuleExpired(overnight, tokyo('2026-12-21T01:00'))).toBe(false);
+		expect(isChannelRuleExpired(overnight, tokyo('2026-12-21T02:00'))).toBe(true);
 	});
 });
 
-describe('shouldCheckChannelNow', () => {
+describe('channelMonitoringState・shouldCheckChannelNow', () => {
 	const at = tokyo('2026-12-20T12:00');
 
 	it('ルールが無いチャンネルは常に確認する', () => {
+		expect(channelMonitoringState([], at)).toBe('always');
 		expect(shouldCheckChannelNow([], at)).toBe(true);
 	});
 
-	it('有効なルールが無い（無効・期限切れだけ）なら常に確認する', () => {
-		expect(
-			shouldCheckChannelNow([rule({ enabled: false }), rule({ validUntil: '2026-12-19' })], at),
-		).toBe(true);
+	it('無効なルールしか無いなら、時間帯に関係なく常に確認する', () => {
+		const rules = [rule({ enabled: false }), rule({ enabled: false, validUntil: '2026-12-19' })];
+		expect(channelMonitoringState(rules, at)).toBe('always');
+		expect(shouldCheckChannelNow(rules, at)).toBe(true);
 	});
 
 	it('有効なルールがあれば、どれかの時間帯の中だけ確認する', () => {
 		const evening = rule({ startTime: '20:00' });
 		const noon = rule({ startTime: '11:30', durationMinutes: 60 });
+		expect(channelMonitoringState([evening], at)).toBe('out_of_window');
 		expect(shouldCheckChannelNow([evening], at)).toBe(false);
+		expect(channelMonitoringState([evening, noon], at)).toBe('in_window');
 		expect(shouldCheckChannelNow([evening, noon], at)).toBe(true);
 		// 無効なルールの時間帯の中でも、有効なルールの時間帯の外なら確認しない
 		expect(shouldCheckChannelNow([evening, { ...noon, enabled: false }], at)).toBe(false);
+	});
+
+	it('有効なルールがすべて期限切れなら確認しない（期限切れのルールも数え続ける）', () => {
+		const expired = rule({ startTime: '11:30', validUntil: '2026-12-19' });
+		expect(channelMonitoringState([expired], at)).toBe('expired');
+		expect(shouldCheckChannelNow([expired], at)).toBe(false);
+		// 無効なルールが別にあっても同じ
+		expect(channelMonitoringState([expired, rule({ enabled: false })], at)).toBe('expired');
+		// 期限内のルールが 1 件でもあれば、時間帯の外というだけ
+		expect(channelMonitoringState([expired, rule({ startTime: '20:00' })], at)).toBe(
+			'out_of_window',
+		);
+	});
+
+	it('期限の日に始まった時間帯は、日をまたいでも終わりまで確認する', () => {
+		const overnight = rule({ startTime: '23:00', validUntil: '2026-12-20' });
+		expect(channelMonitoringState([overnight], tokyo('2026-12-21T01:00'))).toBe('in_window');
+		expect(channelMonitoringState([overnight], tokyo('2026-12-21T02:00'))).toBe('expired');
 	});
 });

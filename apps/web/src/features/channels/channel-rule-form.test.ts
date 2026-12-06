@@ -6,8 +6,8 @@ import {
 	type ChannelRuleForm,
 	channelRuleToForm,
 	describeChannelRule,
+	describeMonitoringState,
 	emptyChannelRuleForm,
-	isChannelRuleExpired,
 } from './channel-rule-form';
 
 function form(overrides: Partial<ChannelRuleForm> = {}): ChannelRuleForm {
@@ -99,12 +99,24 @@ describe('describeChannelRule', () => {
 	});
 });
 
-describe('isChannelRuleExpired', () => {
-	it('Asia/Tokyo の今日が期限の日より後なら期限切れ', () => {
-		// UTC では 12/20 15:00 だが Asia/Tokyo では 12/21 00:00
-		const at = new Date('2026-12-20T15:00:00Z');
-		expect(isChannelRuleExpired('2026-12-20', at)).toBe(true);
-		expect(isChannelRuleExpired('2026-12-21', at)).toBe(false);
-		expect(isChannelRuleExpired(null, at)).toBe(false);
+describe('describeMonitoringState', () => {
+	// Asia/Tokyo の 2026-12-20（日曜）12:00
+	const at = new Date('2026-12-20T12:00:00+09:00');
+	const base = { ...RULE, daysOfWeek: [0, 1, 2, 3, 4, 5, 6], validUntil: null };
+
+	it('サーバーの判定と同じ分類で、監視しているかどうかを表す', () => {
+		expect(describeMonitoringState([], at)).toContain('常に監視します');
+		expect(describeMonitoringState([{ ...base, enabled: false }], at)).toBe(
+			'有効な時間帯が無いため、常に監視します。',
+		);
+		expect(describeMonitoringState([{ ...base, startTime: '11:30' }], at)).toContain(
+			'時間帯の中のため監視しています',
+		);
+		expect(describeMonitoringState([{ ...base, startTime: '20:00' }], at)).toContain(
+			'時間帯の外のため監視していません',
+		);
+		expect(
+			describeMonitoringState([{ ...base, startTime: '11:30', validUntil: '2026-12-19' }], at),
+		).toContain('すべて期限切れのため監視していません');
 	});
 });

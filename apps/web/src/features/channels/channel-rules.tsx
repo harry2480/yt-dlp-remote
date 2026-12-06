@@ -1,4 +1,4 @@
-import type { ChannelRuleResponse } from '@app/shared';
+import { type ChannelRuleResponse, isChannelRuleExpired } from '@app/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useId, useState } from 'react';
 import { Field, INPUT_CLASS } from '@/features/new-recording/recording-options-fields';
@@ -11,8 +11,8 @@ import {
 	channelRuleToForm,
 	dayLabel,
 	describeChannelRule,
+	describeMonitoringState,
 	emptyChannelRuleForm,
-	isChannelRuleExpired,
 	WEEKDAY_ORDER,
 } from './channel-rule-form';
 import { errorMessage, SmallButton } from './channel-ui';
@@ -115,7 +115,9 @@ function RuleFields({
 					className={INPUT_CLASS}
 				/>
 			</Field>
-			<p className="text-muted-foreground text-xs">期限の日の終わり（日本時間）まで有効です。</p>
+			<p className="text-muted-foreground text-xs">
+				期限の日の終わり（日本時間）まで有効です。有効な時間帯がすべて期限切れになると、このチャンネルの監視をやめます。
+			</p>
 			<label className="flex items-center gap-2 text-sm">
 				<input
 					type="checkbox"
@@ -228,7 +230,7 @@ function RuleRow({ rule }: { rule: ChannelRuleResponse }) {
 		mutationFn: () => apiSend('DELETE', path),
 		onSuccess: invalidate,
 	});
-	const expired = isChannelRuleExpired(rule.validUntil);
+	const expired = isChannelRuleExpired(rule, new Date());
 	const inactive = !rule.enabled || expired;
 
 	return (
@@ -318,20 +320,21 @@ export function ChannelRules({ channelId }: { channelId: string }) {
 				<p role="alert" className="text-destructive text-xs">
 					時間帯を取得できませんでした。
 				</p>
-			) : items.length === 0 ? (
-				<p className="text-muted-foreground text-xs">
-					時間帯の指定はありません（常に監視します）。
-				</p>
 			) : (
 				<>
-					<ul className="divide-y">
-						{items.map((rule) => (
-							<RuleRow key={rule.id} rule={rule} />
-						))}
-					</ul>
-					<p className="text-muted-foreground text-xs">
-						有効な時間帯のどれかの中だけ監視します。時間帯が終わっても、録画中の録画は配信終了まで続けます。
-					</p>
+					{items.length > 0 && (
+						<ul className="divide-y">
+							{items.map((rule) => (
+								<RuleRow key={rule.id} rule={rule} />
+							))}
+						</ul>
+					)}
+					<p className="text-muted-foreground text-xs">{describeMonitoringState(items)}</p>
+					{items.length > 0 && (
+						<p className="text-muted-foreground text-xs">
+							時間帯が終わっても、録画中の録画は配信終了まで続けます。
+						</p>
+					)}
 				</>
 			)}
 			{creating && (

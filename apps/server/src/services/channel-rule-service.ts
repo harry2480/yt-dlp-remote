@@ -10,7 +10,7 @@ import { channelRules, channels, events } from '../database/schema';
 
 /**
  * 定期録画ルール（チャンネルを監視する時間帯）の登録・管理（要件定義 FR-015、§9.10.1）。
- * 予約は前もって作らない。監視ループがルールを読み、時間帯の中だけチャンネルを確認する（monitoring/rule-window.ts）
+ * 予約は前もって作らない。監視ループがルールを読み、時間帯の中だけチャンネルを確認する（@app/shared の channel-rule-window.ts）
  */
 
 type ServiceDeps = {

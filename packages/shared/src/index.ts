@@ -1,3 +1,4 @@
+export * from './channel-rule-window';
 export * from './constants/api';
 export * from './constants/events';
 export * from './constants/recording';

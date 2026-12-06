@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { resolveServerConfig } from '../config/server-config';
 import { backupDatabase, listBackups, parseBackupName, restoreDatabase } from '../database/backup';
-import { openDatabase } from '../database/client';
+import { openPrivateDatabase } from '../database/private-files';
 import { exitIfRoot } from '../system/root-guard';
 import { serverLockHeld } from '../system/server-lock';
 
@@ -53,8 +53,9 @@ async function main(argv: string[]): Promise<number> {
 			process.stderr.write(`データベースがありません: ${databaseFile}\n`);
 			return 1;
 		}
-		// サーバーが動いていても、オンラインバックアップなので整合した内容を取れる
-		const handle = openDatabase(databaseFile);
+		// サーバーが動いていても、オンラインバックアップなので整合した内容を取れる。
+		// 開くときにデータのルート・database/ を 0700、DB と -wal・-shm を 0600 に絞る（サーバーの起動時と同じ）
+		const handle = openPrivateDatabase(config.paths);
 		try {
 			const backup = await backupDatabase(handle.sqlite, backupsDirectory, { reason: 'manual' });
 			process.stdout.write(`バックアップしました: ${backup.file}\n`);

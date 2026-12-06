@@ -268,7 +268,7 @@ function SettingsForm({ saved }: { saved: Settings }) {
 	return (
 		<div className="max-w-2xl space-y-6">
 			<Note>
-				録画の既定値は次の録画の入力から、ログインの有効期間はすぐに使われます（短くすると、ログイン中の端末にも効きます）。それ以外の項目は、サーバーの再起動後に反映されます。
+				録画の既定値は次の録画の入力から、ログインの有効期間はすぐに使われます（短くすると、ログイン中の端末にも効きます）。録画ファイルの自動削除は次の確認（1時間ごと）から使われます。それ以外の項目は、サーバーの再起動後に反映されます。
 			</Note>
 			<div role="alert" className="space-y-1">
 				{errors.map((text, index) => (
@@ -378,7 +378,17 @@ function SettingsForm({ saved }: { saved: Settings }) {
 					onChange={(value) =>
 						save({ auto_delete_recordings: value }, '録画ファイルを自動で削除する')
 					}
+					hint="保持日数を過ぎた完了録画の動画ファイルだけを削除します（1時間ごとに確認）。部分録画・中断した録画・保護を付けた録画・検証に失敗したファイルがある録画は削除しません。空き容量が少なくても、それを理由には削除しません。履歴は残ります。"
 				/>
+				{number(
+					numberField(
+						'auto_delete_retention_days',
+						'自動削除までの保持日数',
+						'日',
+						1,
+						'録画の終了日時から数えます。自動削除を有効にしたときだけ使います',
+					),
+				)}
 			</Card>
 
 			<Card title="通知">

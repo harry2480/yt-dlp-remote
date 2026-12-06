@@ -24,6 +24,7 @@ import { createKeychainWebhookReader } from './notifications/webhook-secret';
 import { createSpawnRecordingEngine, isFfprobeOutsideFfmpegDirectory } from './recording/engine';
 import { createMediaPostProcessor, type MediaPostProcessor } from './recording/media-post-process';
 import { createScheduler } from './scheduler/scheduler';
+import { createAutoDeleteScheduler } from './services/auto-delete-service';
 import { readSettings } from './services/settings-service';
 import { ensureStorageLayout } from './storage/layout';
 import { createStorageMonitor } from './storage/storage-monitor';
@@ -174,6 +175,14 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	});
 	const recordingWorker = worker;
 	let workerStarted = false;
+	// 録画ファイルの自動削除（§8.5）。設定が無効なら何もしない。設定は実行のたびに読む
+	const autoDelete = createAutoDeleteScheduler({
+		db,
+		storageRoot: config.storageRoot,
+		logger: categoryLogger(logger, 'recording'),
+		activeRecordingIds: () => recordingWorker.activeRecordingIds(),
+		publish: eventBus.publish,
+	});
 	const scheduler = createScheduler({
 		db,
 		logger,
@@ -294,6 +303,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	channelMonitor.start();
 	sleepPreventer.start();
 	backups.start();
+	autoDelete.start();
 	notifier.start();
 
 	let stopping: Promise<void> | undefined;
@@ -304,6 +314,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			// SSE など開いたままの接続が残ると close が終わらないため、接続を切る
 			server.closeAllConnections();
 			scheduler.stop();
+			autoDelete.stop();
 			storage.stop();
 			sleepPreventer.stop();
 			// 監視の確認プロセスを止め、録画ジョブを作り終えてから録画ワーカーを止める

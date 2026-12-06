@@ -125,6 +125,8 @@ export const recordings = sqliteTable(
 		retryCount: integer('retry_count').notNull().default(0),
 		errorCode: text('error_code'),
 		errorMessage: text('error_message'),
+		/** 保護。付けた録画は自動削除の対象外にする（§8.5、§9.2） */
+		protected: flag('protected').notNull().default(false),
 		createdAt: timestamp('created_at').notNull(),
 		updatedAt: timestamp('updated_at').notNull(),
 	},

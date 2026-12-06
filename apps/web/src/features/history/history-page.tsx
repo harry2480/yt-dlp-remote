@@ -1,5 +1,6 @@
 import type { RecordingListResponse, RecordingResponse } from '@app/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Lock } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
@@ -71,7 +72,15 @@ export function HistoryRow({ recording }: { recording: RecordingResponse }) {
 						<p className="break-words font-medium text-sm">
 							{recording.title ?? recording.videoId}
 						</p>
-						<StatusBadge status={recording.status} />
+						<div className="flex shrink-0 items-center gap-1">
+							{recording.protected && (
+								<span className="inline-flex items-center gap-0.5 rounded-pill bg-muted px-2 py-0.5 text-xs">
+									<Lock aria-hidden className="size-3" />
+									保護
+								</span>
+							)}
+							<StatusBadge status={recording.status} />
+						</div>
 					</div>
 					{recording.channelName && (
 						<p className="text-muted-foreground text-xs">{recording.channelName}</p>

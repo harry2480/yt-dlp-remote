@@ -137,18 +137,19 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 
 ## 3. 録画API
 
-| Method | Endpoint                                 | 用途                                   |
-| ------ | ---------------------------------------- | -------------------------------------- |
-| GET    | `/recordings`                            | 録画一覧（検索・絞り込み・並び替え）   |
-| POST   | `/recordings`                            | 即時録画                               |
-| GET    | `/recordings/:id`                        | 録画詳細                               |
-| POST   | `/recordings/:id/stop`                   | 録画停止                               |
-| POST   | `/recordings/:id/retry`                  | 再実行                                 |
-| DELETE | `/recordings/:id`                        | 履歴削除（動画ファイルは削除しない）   |
-| DELETE | `/recordings/:id/files/:fileId`          | ファイル削除（録画中のファイルは不可） |
-| GET    | `/recordings/:id/logs`                   | 録画ログ                               |
-| GET    | `/recordings/:id/files/:fileId/video`    | 動画再生（Range 対応）                 |
-| GET    | `/recordings/:id/files/:fileId/download` | 動画のダウンロード（Range 対応）       |
+| Method | Endpoint                                 | 用途                                     |
+| ------ | ---------------------------------------- | ---------------------------------------- |
+| GET    | `/recordings`                            | 録画一覧（検索・絞り込み・並び替え）     |
+| POST   | `/recordings`                            | 即時録画                                 |
+| GET    | `/recordings/:id`                        | 録画詳細                                 |
+| PATCH  | `/recordings/:id`                        | 保護の付け外し（自動削除の対象外にする） |
+| POST   | `/recordings/:id/stop`                   | 録画停止                                 |
+| POST   | `/recordings/:id/retry`                  | 再実行                                   |
+| DELETE | `/recordings/:id`                        | 履歴削除（動画ファイルは削除しない）     |
+| DELETE | `/recordings/:id/files/:fileId`          | ファイル削除（録画中のファイルは不可）   |
+| GET    | `/recordings/:id/logs`                   | 録画ログ                                 |
+| GET    | `/recordings/:id/files/:fileId/video`    | 動画再生（Range 対応）                   |
+| GET    | `/recordings/:id/files/:fileId/download` | 動画のダウンロード（Range 対応）         |
 
 録画履歴の削除と動画ファイルの削除は別のAPIです（§FR-011）。
 
@@ -192,6 +193,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
   - 並び替え：`sort` は `createdAt`（既定）/ `startedAt` / `finishedAt` / `size`（削除していないファイルの合計サイズ）、`order` は `desc`（既定）/ `asc`。未開始・未終了で日時が無い録画は、向きにかかわらず末尾に置きます。
   - ページネーション：`limit`（既定 100、最大 500）と `offset` のオフセット方式です。
 - `GET /recordings/:id`：録画と、ファイルの一覧（`files`）を返します。終わった録画は、ファイルが実際にあるかを確かめ、アプリの外で移動・削除されていれば `availabilityStatus` を `missing` にします（履歴は消しません、§8.6）。戻ってきたファイルは `available` に戻します。ファイルはサーバー上の絶対パスを返さず、ファイル名（`fileName`）と保存先ルートからのディレクトリ（`directory`）だけを返します（§15.7）。`playable` は、ブラウザでそのまま再生できる形式（コンテナが mp4・m4v・mov・webm で、映像のコーデックが分かっていれば H.264・HEVC・VP8・VP9・AV1）かを表します。
+- 一覧・詳細の録画には `protected`（保護。自動削除の対象外にする、§3.5）を含めます。
 - `GET /recordings/:id/logs`：試行ごとの結果（`attempts`）と、録画に関するイベント（`events`、新しいもの 1,000 件までを古い順に）を返します。yt-dlp の出力そのものは保存しておらず、返しません。
 
 ### 3.4 履歴とファイルの削除
@@ -216,6 +218,15 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
   - 削除していないファイルが残っている録画には `409`（`RECORDING_HAS_FILES`、`details.fileIds`）を返します。ファイルの行を消すと、そのファイルを API（ファイルID）から管理できなくなるためです。先にファイルを削除します。
   - 未終了の録画には `409`（`RECORDING_ACTIVE`）を返します。
   - 試行の記録は一緒に削除し、イベントは録画との関連を外して残します。削除したことを `recording.history_deleted` イベントに残します。
+
+### 3.5 保護と自動削除
+
+- `PATCH /recordings/:id`（`{ "protected": true }`）：録画に保護を付け外しし、`200` と録画（一覧と同じ形）を返します（要件定義 §8.5）。
+  - 変えられるのは `protected` だけです。ほかの項目・未知の項目・真偽値でない値には `400`（`VALIDATION_ERROR`）、無い録画には `404`（`RECORDING_NOT_FOUND`）を返します。
+  - どの状態の録画にも付けられます（録画中に付けておけば、終わった後も自動削除しません）。保護は手動のファイル削除・履歴削除を止めません。
+  - 値が変わったときだけ `recording.protected` / `recording.unprotected` イベントを記録し、SSE へ録画の今の状態の `recording.*`（`completed` なら `recording.completed`）を送ります。画面はそれで一覧・詳細を取り直します。§14.1 に種別の無い状態（`waiting`・`starting`・`processing`）では送りません。同じ値を再送しても同じ応答を返します。
+  - セッションでのみ使えます（API トークンでは使えません）。
+- 録画ファイルの自動削除は、設定 `auto_delete_recordings`（既定 `false`）が有効なときだけ動きます。API はありません（サーバーが定期的に行います。[architecture.md](architecture.md) §8.2）。削除したファイルは `availabilityStatus` が `deleted` になり、録画のログに `recording.file_auto_deleted`（`payload` は `fileId`・`fileType`・`fileSize`・`retentionDays`）が残ります。録画の履歴は残ります。ファイルを削除した録画については、SSE へ `recording.completed` をもう一度送ります。
 
 ## 4. 予約API
 
@@ -325,14 +336,15 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 
 ### 5.2 設定 API
 
-- `GET /settings`：`{ settings, readOnly }` を返します。`settings` は §19 の設定名をそのままキーにします。単位は、時間が秒（`channel_check_interval` も秒）、`log_retention`・`db_backup_retention`・`session_expiration` が日、`db_backup_interval` が時間、`minimum_free_disk` がバイトです。
+- `GET /settings`：`{ settings, readOnly }` を返します。`settings` は §19 の設定名をそのままキーにします。単位は、時間が秒（`channel_check_interval` も秒）、`log_retention`・`db_backup_retention`・`auto_delete_retention_days`・`session_expiration` が日、`db_backup_interval` が時間、`minimum_free_disk` がバイトです。
 - `PATCH /settings`：変更する項目だけを送ります。保存後の `{ settings, readOnly }` を返します。
   - `timezone` は IANA のタイムゾーン名を正規の表記（例: `Asia/Tokyo`）にして保存します。`+09:00` のようなオフセット表記は受け付けません。
   - `server_host`・`server_port` は変更できません。`400`（`SETTING_NOT_EDITABLE`、`details.keys`）を返します（§19）。保存先の許可ルートは設定項目に含めず、API から変更できません（§15.7）。
   - 未知の項目、範囲外の値、`retry_max_delay` が `retry_initial_delay` より短くなる変更には `400`（`VALIDATION_ERROR`）を返します。
   - `channel_check_interval` は 3 分（180 秒）未満と 60 分（3600 秒）を超える値を `400`（`VALIDATION_ERROR`）にします（要件定義 FR-014・§19。エラーが続くチャンネルの間隔を 60 分まで延ばすため、基本の間隔の上限も 60 分にしています）。
+  - `auto_delete_retention_days`（自動削除までの保持日数、既定 30 日）は 1〜3650 日の整数です。範囲は要件定義に無いため、実装で決めました。
   - DB には既定値と違う項目だけを保存し（既定値に戻した項目は消します）、変更した項目名を `settings.updated` イベントに残します。保存値が壊れていれば既定値を使います。
-  - 変更した設定を動いている録画ワーカーなどへ反映するのは、起動処理の配線（#42）で行います。
+  - 変更した設定を動いている録画ワーカーなどへ反映するのは、起動処理の配線（#42）で行います。`auto_delete_recordings`・`auto_delete_retention_days` は、自動削除の確認（1 時間ごと）のたびに読み直すため、再起動しなくても次の確認から使われます。
 
 ## 6. SSE
 

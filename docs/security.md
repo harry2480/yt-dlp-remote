@@ -126,6 +126,9 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 
 これらは構造化ログ・診断結果・エラーレスポンスに含めません。
 
+- ログは出力の直前に、キー名と値のパターンでマスクします（`logging/mask.ts`）。Discord Webhook URL は、`/api/webhooks/` とバージョン付きの `/api/v10/webhooks/` などの両方を対象にします。
+- 起動に失敗したときなど、ロガーを通らずに標準エラー出力（launchd の `stderr.log`）へ書くエラーも、同じパターンでマスクしてから出します（`main.ts`）。
+
 ## 7. 秘密情報の保存
 
 - Discord Webhook URLなど、復号が必要な秘密情報は macOS Keychain に保存します。

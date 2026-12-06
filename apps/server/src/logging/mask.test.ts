@@ -51,6 +51,22 @@ describe('maskString', () => {
 		expect(maskString('https://canary.discordapp.com/api/webhooks/1/x')).toBe(REDACTED);
 	});
 
+	it('バージョン付きのパスの Discord Webhook URL も置換する', () => {
+		for (const url of [
+			'https://discord.com/api/v10/webhooks/123456/abcDEF-xyz_789',
+			'https://discord.com/api/v9/webhooks/1/secret?wait=true',
+			'https://ptb.discordapp.com/api/v6/webhooks/1/secret',
+		]) {
+			expect(maskString(`送信失敗: ${url} へ接続できません`)).toBe(
+				`送信失敗: ${REDACTED} へ接続できません`,
+			);
+		}
+		// Webhook 以外の Discord の API は対象にしない
+		expect(maskString('https://discord.com/api/v10/channels/1')).toBe(
+			'https://discord.com/api/v10/channels/1',
+		);
+	});
+
 	it('このアプリの API トークンの平文を置換する', () => {
 		const token = `ytlr_${'A'.repeat(43)}`;
 		expect(maskString(`漏れたトークン ${token} です`)).toBe(`漏れたトークン ${REDACTED} です`);

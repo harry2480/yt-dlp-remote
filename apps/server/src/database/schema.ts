@@ -7,6 +7,7 @@ import {
 } from '@app/shared';
 import { type SQL, sql } from 'drizzle-orm';
 import {
+	type AnySQLiteColumn,
 	check,
 	index,
 	integer,
@@ -93,6 +94,13 @@ export const recordings = sqliteTable(
 		id: text('id').primaryKey(),
 		// 予約は物理削除せず cancelled にする前提。予約由来の録画と即時録画を区別できなくなるため削除を拒否する（§9.2）
 		scheduleId: text('schedule_id').references(() => schedules.id, { onDelete: 'restrict' }),
+		/**
+		 * チャンネル監視による自動録画の監視元（FR-014、§9.2）。手動の録画と予約由来の録画は NULL。
+		 * チャンネルを削除しても録画の履歴は残すため、削除時は NULL にする
+		 */
+		channelId: text('channel_id').references((): AnySQLiteColumn => channels.id, {
+			onDelete: 'set null',
+		}),
 		videoId: text('video_id').notNull(),
 		sourceUrl: text('source_url').notNull(),
 		title: text('title'),
@@ -138,6 +146,9 @@ export const recordings = sqliteTable(
 			.where(inList(t.status, ACTIVE_RECORDING_STATUSES)),
 		index('recordings_status_idx').on(t.status),
 		index('recordings_created_at_idx').on(t.createdAt),
+		// 自動録画の重複判定（同じ動画の録画が 1 件でもあるか）と、チャンネル削除時の外部キーの処理に使う
+		index('recordings_video_id_idx').on(t.videoId),
+		index('recordings_channel_id_idx').on(t.channelId),
 	],
 );
 

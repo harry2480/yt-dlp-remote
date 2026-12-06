@@ -12,6 +12,7 @@
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
 //   MOCK_YTDLP_DELAY_MS: delayed-start での配信開始までの待機（既定 200）
 //   MOCK_YTDLP_ARGS_LOG: 受け取った引数を JSON で書き出すファイル
+//   --dump-single-json を受け取ったら、チャンネルの配信状態の確認として動く（checkChannel を参照）
 import { appendFileSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
@@ -29,6 +30,93 @@ if (!args.includes('--ignore-config') || separator === -1 || separator !== args.
 	process.exit(2);
 }
 const url = args[separator + 1];
+
+// チャンネルの配信状態の確認（--dump-single-json、FR-014）。録画はせず、状態に応じた JSON かエラーを出して終わる
+if (args.includes('--dump-single-json')) {
+	await checkChannel(url);
+}
+
+/**
+ * MOCK_YTDLP_CHANNELS_FILE の JSON（チャンネル ID → 状態）を確認のたびに読む。状態は
+ *   { state: 'live' | 'upcoming' | 'members' | 'other-channel', videoId, title }
+ *   | { state: 'offline' | 'upcoming-error' | 'error' | 'secret-error' | 'hang' | 'huge' | 'invalid' }
+ * 登録の無いチャンネルは offline。MOCK_YTDLP_CHANNEL_LOG があれば、確認の開始と終了を 1 行ずつ追記する
+ */
+async function checkChannel(channelUrl) {
+	const { readFileSync } = await import('node:fs');
+	const match = /^https:\/\/www\.youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})\/live$/.exec(
+		channelUrl,
+	);
+	if (!match) {
+		process.stderr.write('ERROR: mock: チャンネルの URL ではありません\n');
+		process.exit(2);
+	}
+	const channelId = match[1];
+	const log = (line) => {
+		if (process.env.MOCK_YTDLP_CHANNEL_LOG) {
+			appendFileSync(process.env.MOCK_YTDLP_CHANNEL_LOG, `${line} ${channelId}\n`);
+		}
+	};
+	log('start');
+	const file = process.env.MOCK_YTDLP_CHANNELS_FILE;
+	const states = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
+	const entry = states[channelId] ?? { state: 'offline' };
+	// 並行して確認していないかをテストで確かめられるよう、少し時間をかける
+	await new Promise((resolve) =>
+		setTimeout(resolve, Number(process.env.MOCK_YTDLP_CHANNEL_DELAY_MS ?? 20)),
+	);
+	const video = (overrides) => ({
+		id: entry.videoId,
+		title: entry.title,
+		channel: 'Mock Channel',
+		channel_id: channelId,
+		live_status: 'is_live',
+		is_live: true,
+		availability: 'public',
+		formats: [],
+		...overrides,
+	});
+	const done = (code, stdout, stderr) => {
+		if (stdout) process.stdout.write(stdout);
+		if (stderr) process.stderr.write(stderr);
+		log('end');
+		process.exit(code);
+	};
+	switch (entry.state) {
+		case 'live':
+			return done(0, JSON.stringify(video({})));
+		case 'upcoming':
+			return done(0, JSON.stringify(video({ live_status: 'is_upcoming', is_live: false })));
+		case 'members':
+			return done(0, JSON.stringify(video({ availability: 'subscriber_only' })));
+		case 'other-channel':
+			return done(0, JSON.stringify(video({ channel_id: 'UCzzzzzzzzzzzzzzzzzzzzzz' })));
+		case 'upcoming-error':
+			return done(
+				1,
+				'',
+				`ERROR: [youtube] ${entry.videoId}: This live event will begin in 3 hours.\n`,
+			);
+		case 'error':
+			return done(1, '', 'ERROR: [youtube:tab] HTTP Error 429: Too Many Requests\n');
+		case 'secret-error':
+			return done(1, '', 'ERROR: request failed: https://example.com/?token=SECRETVALUE123\n');
+		case 'invalid':
+			return done(0, 'not json');
+		case 'huge':
+			// 書き終えてから終わる（process.exit はパイプへの書き込みを待たない）
+			process.stdout.write('x'.repeat(4 * 1024 * 1024), () => done(0, ''));
+			await new Promise(() => undefined);
+			return;
+		case 'hang':
+			setInterval(() => undefined, 1_000);
+			await new Promise(() => undefined);
+			return;
+		default:
+			return done(1, '', `ERROR: [youtube:tab] ${channelId}: The channel is not currently live\n`);
+	}
+}
+
 const videoId = new URL(url).searchParams.get('v');
 const template = args[args.indexOf('-o') + 1];
 const outputPath = template.replace('%(id)s', videoId).replace('%(ext)s', 'mp4');

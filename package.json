@@ -24,22 +24,21 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.6",
 		"dependency-cruiser": "^18.9.0",
-		"knip": "^5.85.0",
-		"simple-git-hooks": "^2.14.0",
-		"supabase": "^2.117.0",
-		"vercel": "^50.33.1"
+		"knip": "^6.52.0",
+		"simple-git-hooks": "^2.14.0"
 	},
 	"pnpm": {
+		"overrides": {
+			"@esbuild-kit/core-utils>esbuild": "^0.25.0"
+		},
 		"onlyBuiltDependencies": [
 			"@biomejs/biome",
 			"esbuild",
 			"sharp",
-			"simple-git-hooks",
-			"supabase"
+			"simple-git-hooks"
 		],
 		"ignoredBuiltDependencies": [
-			"better-sqlite3",
-			"supabase"
+			"better-sqlite3"
 		]
 	}
 }

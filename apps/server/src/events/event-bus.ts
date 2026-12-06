@@ -5,7 +5,7 @@ import type { ServerEvent } from '@app/shared';
  * 履歴を持たず、その時点の購読者へ渡すだけにする（§14.2 イベント履歴を無制限に蓄積しない）。
  * 再接続した画面は API で最新の状態を取り直す。
  */
-export type EventListener = (event: ServerEvent) => void;
+type EventListener = (event: ServerEvent) => void;
 
 export type EventBus = {
 	publish(event: ServerEvent): void;

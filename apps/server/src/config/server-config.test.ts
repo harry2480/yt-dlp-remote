@@ -48,6 +48,13 @@ describe('resolveServerConfig', () => {
 		});
 	});
 
+	it('動画のメタデータの取得は既定で行い、YTLR_METADATA_LOOKUP=off で止められる', () => {
+		expect(resolveServerConfig({}, none).metadataLookup).toBe(true);
+		expect(resolveServerConfig({ YTLR_METADATA_LOOKUP: 'on' }, none).metadataLookup).toBe(true);
+		expect(resolveServerConfig({ YTLR_METADATA_LOOKUP: 'off' }, none).metadataLookup).toBe(false);
+		expect(() => resolveServerConfig({ YTLR_METADATA_LOOKUP: 'no' }, none)).toThrow();
+	});
+
 	it('Web UI は index.html があるときだけ配信する', () => {
 		const config = resolveServerConfig(
 			{ YTLR_WEB_DIR: '/srv/web' },

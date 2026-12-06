@@ -146,8 +146,9 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		);
 	}
 	const missedGraceMs = settings.missed_schedule_grace * 1_000;
-	// 画面のプレビューと録画開始時のタイトル取得で、取得結果のキャッシュを共有する（§15.6、§20.2）
-	const metadata = createMetadataResolver();
+	// 画面のプレビューと録画開始時のタイトル取得で、取得結果のキャッシュを共有する（§15.6、§20.2）。
+	// YTLR_METADATA_LOOKUP=off（テスト用）なら取得せず、どちらも「取得できなかった」として扱う
+	const metadata = config.metadataLookup ? createMetadataResolver() : undefined;
 	worker = createRecordingWorker({
 		db,
 		engine: createSpawnRecordingEngine({

@@ -107,17 +107,18 @@ scripts/install/install-launchagent.sh --load   # 生成して、launchctl で�
 
 `pnpm build` で Web UI をビルドし、`pnpm start` で起動します。サーバーは `127.0.0.1` だけで待ち受け、Web UI と API を同じオリジンで提供します。Web UI のビルド結果が無い場合は API だけを提供し、警告を記録します。
 
-| 環境変数              | 内容                                                         | 既定値                                                                                   |
-| --------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `YTLR_PORT`           | 待受ポート（待受アドレスは変更不可）                         | `3000`                                                                                   |
-| `YTLR_PUBLIC_ORIGIN`  | 公開オリジン（Tailscale Serve の URL）。カンマ区切りで複数可 | 未設定（Origin のホスト一致で判定）                                                      |
-| `YTLR_YTDLP_PATH`     | yt-dlp の絶対パス                                            | `/opt/homebrew/bin`、`/usr/local/bin` の順に探す                                         |
-| `YTLR_FFMPEG_PATH`    | FFmpeg の絶対パス                                            | 同上                                                                                     |
-| `YTLR_FFPROBE_PATH`   | FFprobe の絶対パス                                           | 同上                                                                                     |
-| `YTLR_DATA_DIR`       | アプリケーションデータ（DB など）の置き場所                  | `~/Library/Application Support/YouTubeLiveRecorder`                                      |
-| `YTLR_RECORDINGS_DIR` | 録画データの保存先の絶対パス                                 | `~/Movies/YouTubeLiveRecorder`                                                           |
-| `YTLR_WEB_DIR`        | Web UI のビルド結果の絶対パス                                | `apps/web/dist`                                                                          |
-| `YTLR_LOG_DIR`        | ログの置き場所                                               | `~/Library/Logs/YouTubeLiveRecorder`（`YTLR_DATA_DIR` を指定した場合はその下の `logs/`） |
+| 環境変数               | 内容                                                                                                                             | 既定値                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `YTLR_PORT`            | 待受ポート（待受アドレスは変更不可）                                                                                             | `3000`                                                                                   |
+| `YTLR_PUBLIC_ORIGIN`   | 公開オリジン（Tailscale Serve の URL）。カンマ区切りで複数可                                                                     | 未設定（Origin のホスト一致で判定）                                                      |
+| `YTLR_YTDLP_PATH`      | yt-dlp の絶対パス                                                                                                                | `/opt/homebrew/bin`、`/usr/local/bin` の順に探す                                         |
+| `YTLR_FFMPEG_PATH`     | FFmpeg の絶対パス                                                                                                                | 同上                                                                                     |
+| `YTLR_FFPROBE_PATH`    | FFprobe の絶対パス                                                                                                               | 同上                                                                                     |
+| `YTLR_DATA_DIR`        | アプリケーションデータ（DB など）の置き場所                                                                                      | `~/Library/Application Support/YouTubeLiveRecorder`                                      |
+| `YTLR_RECORDINGS_DIR`  | 録画データの保存先の絶対パス                                                                                                     | `~/Movies/YouTubeLiveRecorder`                                                           |
+| `YTLR_WEB_DIR`         | Web UI のビルド結果の絶対パス                                                                                                    | `apps/web/dist`                                                                          |
+| `YTLR_LOG_DIR`         | ログの置き場所                                                                                                                   | `~/Library/Logs/YouTubeLiveRecorder`（`YTLR_DATA_DIR` を指定した場合はその下の `logs/`） |
+| `YTLR_METADATA_LOOKUP` | テスト用。`off` で動画のメタデータ（oEmbed）を取得しない。録画のタイトルは記録せず、画面のプレビューも「取得できなかった」になる | `on`                                                                                     |
 
 - Tailscale で公開する本番では、`YTLR_PUBLIC_ORIGIN` を必ず設定します（[security.md](security.md) §4）。
 - 画面から変更した設定（§19）は DB に保存され、次回の起動時に反映されます。

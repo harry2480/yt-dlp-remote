@@ -7,7 +7,8 @@ import { resolveAppPaths } from './paths';
 /**
  * サーバーの起動設定（要件定義 §2.2、§19）。
  * 待受アドレスは 127.0.0.1 に固定し、外部公開は Tailscale Serve に限る（§15.1）。
- * 環境変数で変えられるのは、ポート・データの置き場所・依存ツールのパス・公開オリジンだけ。
+ * 環境変数で変えられるのは、ポート・データの置き場所・依存ツールのパス・公開オリジンと、
+ * テスト用の動画メタデータ取得の停止だけ。
  */
 
 /** Web UI から変更できないネットワーク設定。待受アドレスは環境変数でも変えない */
@@ -35,6 +36,11 @@ type ServerConfig = {
 	executables: Partial<Record<ExecutableName, string>>;
 	/** 公開オリジン（Tailscale Serve の URL）。変更系リクエストの Origin をこれと照合する */
 	allowedOrigins: string[];
+	/**
+	 * 動画のメタデータを oEmbed から取得するか（§12.4、§15.6）。YTLR_METADATA_LOOKUP=off で止める（テスト用。
+	 * E2E で実 YouTube へ問い合わせないため）。取得先の URL は変えられない
+	 */
+	metadataLookup: boolean;
 };
 
 function resolvePort(value: string | undefined): number {
@@ -81,6 +87,12 @@ function resolveOrigins(value: string | undefined): string[] {
 		});
 }
 
+function resolveMetadataLookup(value: string | undefined): boolean {
+	if (value === undefined || value === '' || value === 'on') return true;
+	if (value === 'off') return false;
+	throw new Error('YTLR_METADATA_LOOKUP は on か off で指定してください');
+}
+
 /** 既定の Web UI の置き場所（apps/web/dist） */
 const DEFAULT_WEB_ROOT = fileURLToPath(new URL('../../../web/dist', import.meta.url));
 
@@ -105,5 +117,6 @@ export function resolveServerConfig(
 			ffprobe: resolveExecutable('ffprobe', env, exists),
 		},
 		allowedOrigins: resolveOrigins(env.YTLR_PUBLIC_ORIGIN),
+		metadataLookup: resolveMetadataLookup(env.YTLR_METADATA_LOOKUP),
 	};
 }

@@ -1682,7 +1682,7 @@ const RECORDING_EXTENSIONS = new Set(['mp4', 'mkv', 'webm', 'm4a', 'mp3', 'opus'
 function classifyOutputFile(name: string): 'video' | 'partial' | undefined {
 	if (name.endsWith('.part') || /\.part-Frag\d+/.test(name)) return 'partial';
 	// 結合前の形式別ファイル（例: video.f137.mp4）や一時ファイル（.temp.mp4）は結果ではない
-	if (/\.f\d+(-\d+)?\.\w+$/.test(name) || /\.temp\.\w+$/.test(name)) return undefined;
+	if (/\.f\d+(-[0-9a-z]+)?\.\w+$/.test(name) || /\.temp\.\w+$/.test(name)) return undefined;
 	const extension = path.extname(name).slice(1).toLowerCase();
 	return RECORDING_EXTENSIONS.has(extension) ? 'video' : undefined;
 }

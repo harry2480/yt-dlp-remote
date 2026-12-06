@@ -7,6 +7,8 @@
 //     never-live: --wait-for-video を受け取ったら配信開始を待ち続ける（止められるまで終わらない）
 //     auth-required: ログインを求められて終了コード 1 で終わる
 //     unmerged: 結合前の形式別のファイル（.f137.mp4 と .f140.m4a）だけを残して正常終了する
+//     unmerged-partial: --live-from-start の録画のように、映像と音声の部分ファイル（.f399.mp4.part と .f140.mp4.part）を
+//       書き続け、SIGINT を無視する（SIGKILL で止められるまで終わらない。docs/testing.md §3.2）
 //     flaky: 1 回目の試行だけ動画を書いてからネットワークエラーで終了し、2 回目以降は正常終了する
 //   --progress-template があれば、進捗を [progress] {JSON} の行で出す（なければ [download] N bytes）
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
@@ -183,7 +185,7 @@ function finish(code) {
 if (scenario === 'never-live' || scenario === 'never-live-flaky') {
 	// 配信が始まらないまま待機し続ける。止められたら何も書かずに終わる
 	process.on('SIGINT', () => process.exit(1));
-} else if (scenario === 'ignore-sigint') {
+} else if (scenario === 'ignore-sigint' || scenario === 'unmerged-partial') {
 	process.on('SIGINT', () => process.stdout.write('[mock] SIGINT を無視します\n'));
 } else {
 	process.on('SIGINT', () => {
@@ -229,6 +231,24 @@ switch (scenario) {
 		await sleep(50);
 		finish(0);
 		break;
+	case 'unmerged-partial': {
+		// 実際の yt-dlp と同じく、形式ごとに部分ファイルと再開用の .ytdl を作り、映像と音声を並行して書き足す
+		const video = outputPath.replace(/\.mp4$/, '.f399.mp4.part');
+		const audio = outputPath.replace(/\.mp4$/, '.f140.mp4.part');
+		for (const file of [video, audio]) {
+			writeFileSync(file, '');
+			writeFileSync(file.replace(/\.part$/, '.ytdl'), '{}');
+			process.stdout.write(`[download] Destination: ${file.replace(/\.part$/, '')}\n`);
+		}
+		let bytes = 0;
+		progressTimer = setInterval(() => {
+			bytes += 1024;
+			appendFileSync(video, Buffer.alloc(768));
+			appendFileSync(audio, Buffer.alloc(256));
+			writeProgress(bytes);
+		}, 20);
+		break;
+	}
 	case 'never-live-flaky':
 		// 1 回目の試行は待機中にネットワークエラーで終わり、2 回目以降は配信が始まらないまま待ち続ける
 		if (outputPath.includes('/attempt-1/')) {

@@ -29,6 +29,7 @@ export type MockScenario =
 	| 'fragments'
 	| 'flaky'
 	| 'unmerged'
+	| 'unmerged-partial'
 	| 'never-live'
 	| 'never-live-flaky'
 	| 'auth-required';

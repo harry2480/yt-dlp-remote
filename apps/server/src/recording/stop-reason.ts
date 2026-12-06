@@ -75,7 +75,10 @@ export function isIntendedStop(reason: StopReason): boolean {
 
 type FinalStatusInput = {
 	reason: StopReason;
-	/** FFprobe で読み取り可能と確認できたファイルがある */
+	/**
+	 * 録画の動画ファイルがある（yt-dlp が完成させたもの、または録画後に結合したもの）。
+	 * FFprobe の検証の成否は問わない。検証に失敗しても録画の状態は変えない（§7.7）
+	 */
 	hasValidFile: boolean;
 	/** 録画（recording）まで進んだことがある */
 	recordingStarted: boolean;

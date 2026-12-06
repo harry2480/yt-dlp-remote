@@ -65,11 +65,12 @@ const MERGE_SPACE_FACTOR = 1.1;
 
 /**
  * 形式別のファイル名（yt-dlp が結合前に作る `<動画ID>.f<format_id>.<拡張子>`）と、その部分ファイル（末尾が `.part`）。
+ * format_id には `137-1`・`140-drc` のような接尾辞が付くことがある。
  * 断片ファイル（`.part-FragN`）は含まない。1 つ目のグループは形式 ID、2 つ目は部分ファイルの印
  */
 function formatFilePattern(videoId: string): RegExp {
 	return new RegExp(
-		`^${escapeVideoId(videoId)}\\.f(\\d+(?:-\\d+)?)\\.(?:mp4|m4a|webm|mkv)(\\.part)?$`,
+		`^${escapeVideoId(videoId)}\\.f(\\d+(?:-[0-9a-z]+)?)\\.(?:mp4|m4a|webm|mkv)(\\.part)?$`,
 	);
 }
 

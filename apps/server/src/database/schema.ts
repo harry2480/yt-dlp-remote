@@ -19,7 +19,6 @@ import {
 /**
  * SQLite スキーマ（要件定義 §9）。
  * 日時はすべて UTC の UNIX ミリ秒（integer）で保存し、表示時に Asia/Tokyo へ変換する（§6.5）。
- * channels（§9.10）は後続フェーズで追加する。
  *
  * 注意：
  * - drizzle-kit が列変更のためにテーブルを作り直すと、そのテーブルのトリガー（0001_active_video_guard）も消える。
@@ -273,5 +272,38 @@ export const notificationOutbox = sqliteTable(
 	(t) => [
 		uniqueIndex('notification_outbox_event_destination_uq').on(t.eventId, t.destination),
 		index('notification_outbox_status_next_retry_idx').on(t.status, t.nextRetryAt),
+	],
+);
+
+/**
+ * 監視するチャンネル（§9.10、FR-014）。
+ * キーワードは文字列の JSON 配列で保存する。監視の状態（last_checked_at など）は監視の処理が更新する
+ */
+export const channels = sqliteTable(
+	'channels',
+	{
+		id: text('id').primaryKey(),
+		/** YouTube のチャンネル ID（UC で始まる 24 文字）。内部の id と区別するためこの名前にする */
+		youtubeChannelId: text('youtube_channel_id').notNull(),
+		name: text('name').notNull(),
+		enabled: flag('enabled').notNull(),
+		quality: text('quality', { enum: RECORDING_QUALITIES }).notNull(),
+		/** 含むキーワード（文字列の JSON 配列） */
+		includeKeywords: text('include_keywords').notNull().default('[]'),
+		/** 除外キーワード（文字列の JSON 配列） */
+		excludeKeywords: text('exclude_keywords').notNull().default('[]'),
+		lastCheckedAt: timestamp('last_checked_at'),
+		lastError: text('last_error'),
+		/** 連続したエラーの回数。監視間隔を延ばすのに使う */
+		consecutiveErrors: integer('consecutive_errors').notNull().default(0),
+		createdAt: timestamp('created_at').notNull(),
+		updatedAt: timestamp('updated_at').notNull(),
+	},
+	(t) => [
+		uniqueIndex('channels_youtube_channel_id_uq').on(t.youtubeChannelId),
+		check('channels_quality_check', checkIn(t.quality, RECORDING_QUALITIES)),
+		check('channels_consecutive_errors_check', sql`${col(t.consecutiveErrors)} >= 0`),
+		check('channels_include_keywords_check', sql`json_valid(${col(t.includeKeywords)})`),
+		check('channels_exclude_keywords_check', sql`json_valid(${col(t.excludeKeywords)})`),
 	],
 );

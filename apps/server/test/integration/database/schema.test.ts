@@ -7,6 +7,7 @@ import {
 	runMigrations,
 } from '../../../src/database/client';
 import {
+	channels,
 	recordingAttempts,
 	recordingFiles,
 	recordings,
@@ -67,7 +68,7 @@ describe('SQLite スキーマ', () => {
 		t.dispose();
 	});
 
-	it('空の DB にマイグレーションを適用し、§9.1〜§9.9 のテーブルを作る', () => {
+	it('空の DB にマイグレーションを適用し、§9.1〜§9.10 のテーブルを作る', () => {
 		const tables = t.sqlite
 			.prepare(
 				"select name from sqlite_master where type = 'table' and name not like '\\_\\_%' escape '\\' and name not like 'sqlite_%' order by name",
@@ -76,6 +77,7 @@ describe('SQLite スキーマ', () => {
 			.map((r) => (r as { name: string }).name);
 		expect(tables).toEqual([
 			'api_tokens',
+			'channels',
 			'events',
 			'notification_outbox',
 			'recording_attempts',
@@ -85,6 +87,62 @@ describe('SQLite スキーマ', () => {
 			'sessions',
 			'settings',
 		]);
+	});
+
+	describe('channels（§9.10）', () => {
+		const CHANNEL_ID = 'UCabcdefghijklmnopqrstuv';
+
+		function newChannel(overrides: Partial<typeof channels.$inferInsert> = {}) {
+			return {
+				id: randomUUID(),
+				youtubeChannelId: CHANNEL_ID,
+				name: 'テストチャンネル',
+				enabled: true,
+				quality: '1080p',
+				createdAt: now,
+				updatedAt: now,
+				...overrides,
+			} satisfies typeof channels.$inferInsert;
+		}
+
+		it('キーワードは空の JSON 配列、連続エラー数は 0 で始まる', () => {
+			const channel = newChannel();
+			t.db.insert(channels).values(channel).run();
+			const row = t.db.select().from(channels).where(eq(channels.id, channel.id)).get();
+			expect(row).toMatchObject({
+				includeKeywords: '[]',
+				excludeKeywords: '[]',
+				consecutiveErrors: 0,
+				lastCheckedAt: null,
+				lastError: null,
+			});
+		});
+
+		it('同じチャンネル ID は 2 件登録できない', () => {
+			t.db.insert(channels).values(newChannel()).run();
+			expect(() => t.db.insert(channels).values(newChannel()).run()).toThrow(/UNIQUE/);
+		});
+
+		it('定義外の画質・負の連続エラー数・JSON でないキーワードは CHECK 制約で拒否する', () => {
+			expect(() =>
+				t.db
+					.insert(channels)
+					.values(newChannel({ quality: '4320p' as '1080p' }))
+					.run(),
+			).toThrow(/CHECK/);
+			expect(() =>
+				t.db
+					.insert(channels)
+					.values(newChannel({ consecutiveErrors: -1 }))
+					.run(),
+			).toThrow(/CHECK/);
+			expect(() =>
+				t.db
+					.insert(channels)
+					.values(newChannel({ includeKeywords: 'not json' }))
+					.run(),
+			).toThrow(/CHECK/);
+		});
 	});
 
 	it('WAL モードと外部キー制約を有効にして開く', () => {

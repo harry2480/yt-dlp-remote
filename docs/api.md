@@ -319,11 +319,12 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 
 ### 5.2 設定 API
 
-- `GET /settings`：`{ settings, readOnly }` を返します。`settings` は §19 の設定名をそのままキーにします。単位は、時間が秒、`log_retention`・`db_backup_retention`・`session_expiration` が日、`db_backup_interval` が時間、`minimum_free_disk` がバイトです。
+- `GET /settings`：`{ settings, readOnly }` を返します。`settings` は §19 の設定名をそのままキーにします。単位は、時間が秒（`channel_check_interval` も秒）、`log_retention`・`db_backup_retention`・`session_expiration` が日、`db_backup_interval` が時間、`minimum_free_disk` がバイトです。
 - `PATCH /settings`：変更する項目だけを送ります。保存後の `{ settings, readOnly }` を返します。
   - `timezone` は IANA のタイムゾーン名を正規の表記（例: `Asia/Tokyo`）にして保存します。`+09:00` のようなオフセット表記は受け付けません。
   - `server_host`・`server_port` は変更できません。`400`（`SETTING_NOT_EDITABLE`、`details.keys`）を返します（§19）。保存先の許可ルートは設定項目に含めず、API から変更できません（§15.7）。
   - 未知の項目、範囲外の値、`retry_max_delay` が `retry_initial_delay` より短くなる変更には `400`（`VALIDATION_ERROR`）を返します。
+  - `channel_check_interval` は 3 分（180 秒）未満と 60 分（3600 秒）を超える値を `400`（`VALIDATION_ERROR`）にします（要件定義 FR-014・§19。エラーが続くチャンネルの間隔を 60 分まで延ばすため、基本の間隔の上限も 60 分にしています）。
   - DB には既定値と違う項目だけを保存し（既定値に戻した項目は消します）、変更した項目名を `settings.updated` イベントに残します。保存値が壊れていれば既定値を使います。
   - 変更した設定を動いている録画ワーカーなどへ反映するのは、起動処理の配線（#42）で行います。
 
@@ -374,7 +375,50 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 - 送信が追いつかない接続（未送信が100件を超えた接続）はサーバーから切断します。クライアントは再接続して API で最新の状態を取得します。
 - ハートビートのたびにセッションを確かめ、ログアウト・期限切れで失効していれば切断します。
 
-## 7. 未決事項
+## 7. チャンネルAPI
+
+監視するチャンネルの登録・管理（要件定義 FR-014、§9.10）。監視と自動録画は別の機能（#112）で行います。
+
+| Method | Endpoint        | 用途                                         |
+| ------ | --------------- | -------------------------------------------- |
+| GET    | `/channels`     | チャンネル一覧（登録した順）                 |
+| POST   | `/channels`     | チャンネル登録                               |
+| GET    | `/channels/:id` | チャンネル詳細                               |
+| PATCH  | `/channels/:id` | チャンネル変更（有効・無効の切り替えを含む） |
+| DELETE | `/channels/:id` | チャンネル削除                               |
+
+セッションでのみ使えます（API トークンのスコープはありません）。変更系の要求は Origin を検証します。
+
+### 7.1 登録リクエスト例
+
+```json
+{
+	"youtubeChannelId": "UCxxxxxxxxxxxxxxxxxxxxxx",
+	"name": "配信者の名前",
+	"enabled": true,
+	"quality": "1080p",
+	"includeKeywords": ["歌枠", "ゲーム"],
+	"excludeKeywords": ["切り抜き"]
+}
+```
+
+- `youtubeChannelId`：必須。`^UC[A-Za-z0-9_-]{22}$` に一致するチャンネル ID だけを受け付けます（要件定義 §15.6）。URL や @ハンドルは受け付けません（画面では `https://www.youtube.com/channel/<ID>` の URL から ID を取り出して送ります）。サーバーはこの値から外部へ問い合わせません。
+- `name`：必須。表示用の名前（前後の空白を除いて 1〜100 文字）。サーバーは YouTube からチャンネル名を取得しません。
+- `enabled`（既定 `true`）、`quality`（既定 `1080p`。録画 API と同じ値）。
+- `includeKeywords`・`excludeKeywords`（既定 `[]`）：文字列の配列。1 つ 100 文字まで、それぞれ 50 個まで。前後の空白を除き、空のものと重複を除いて保存します。照合（部分一致・NFKC で正規化・大文字小文字を区別しない）は監視の処理で行います。
+- 未知の項目は `400`（`VALIDATION_ERROR`）です。
+
+### 7.2 チャンネル API の動作
+
+- 応答は `{ id, youtubeChannelId, name, url, enabled, quality, includeKeywords, excludeKeywords, lastCheckedAt, lastError, consecutiveErrors, createdAt, updatedAt }` です。`url` はチャンネル ID から組み立てた `https://www.youtube.com/channel/<ID>` です。日時は UTC の ISO 8601 で、`lastCheckedAt` は未確認なら `null` です。
+- `POST /channels`：SQLite への保存が完了してから `201` とチャンネルを返します。同じチャンネル ID が登録済みなら `409`（`CHANNEL_CONFLICT`、`details.channelId` に登録済みのチャンネルの ID）を返します。
+- `GET /channels`：`{ items }` を登録した順に返します。登録数は少ない前提のため、ページネーションはありません。
+- `PATCH /channels/:id`：`name`・`enabled`・`quality`・`includeKeywords`・`excludeKeywords` のうち変更する項目だけを送ります。チャンネル ID は変えられません（`400`）。有効・無効の切り替えは `{ "enabled": false }` のように送ります。監視の状態（`lastCheckedAt`・`lastError`・`consecutiveErrors`）は変えません。同じ内容を再送しても結果は変わりません。
+- `DELETE /channels/:id`：チャンネルを削除し、`204` を返します。録画済みの動画や履歴には影響しません。削除済みのチャンネルには `404`（`CHANNEL_NOT_FOUND`）を返します。
+- 登録・変更・削除は `channel.created`・`channel.updated`・`channel.deleted` イベント（events テーブル）に残します。SSE には流しません。
+- 監視間隔は設定の `channel_check_interval`（秒、既定 300、180〜3600）です（§5.2）。
+
+## 8. 未決事項
 
 - エラーレスポンスの具体的なJSON形式
 - 冪等性キーの仕組み：予約 API は DB の一意制約と内容の一致で扱う（§4.3）。録画 API の扱いは未決

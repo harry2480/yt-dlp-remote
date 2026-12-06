@@ -1,6 +1,7 @@
 import { API_BASE_PATH, type PowerStatusResponse } from '@app/shared';
 import { Hono } from 'hono';
 import { createAuthRoutes } from './api/auth';
+import { createChannelRoutes } from './api/channels';
 import { createEventRoutes } from './api/events';
 import { createMetadataRoutes } from './api/metadata';
 import { createRecordingRoutes } from './api/recordings';
@@ -115,6 +116,7 @@ export function createApp(deps: AppDeps) {
 		}),
 	);
 	app.route(`${API_BASE_PATH}/schedules`, createScheduleRoutes({ db: deps.db, publish }));
+	app.route(`${API_BASE_PATH}/channels`, createChannelRoutes({ db: deps.db }));
 	app.route(`${API_BASE_PATH}/health`, createHealthRoutes({ db: deps.db }));
 	app.route(
 		`${API_BASE_PATH}/system`,

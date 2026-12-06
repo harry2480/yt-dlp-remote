@@ -19,6 +19,9 @@ export const SLEEP_PREVENTION_MODES = [
 	'never',
 ] as const;
 
+/** チャンネルの確認間隔の下限（秒、FR-014・§19） */
+const CHANNEL_CHECK_INTERVAL_MIN = 3 * MINUTE;
+
 function seconds(min: number, max: number) {
 	return z.number().int().min(min).max(max);
 }
@@ -93,6 +96,11 @@ const editableSettingsShape = {
 	/** 日（既定 7 日） */
 	db_backup_retention: z.number().int().min(1).max(365),
 	auto_delete_recordings: z.boolean(),
+	/**
+	 * 秒（既定 5 分、下限 3 分。FR-014）。
+	 * エラーが続くチャンネルの間隔は 60 分まで延ばすため、基本の間隔も 60 分までとする
+	 */
+	channel_check_interval: seconds(CHANNEL_CHECK_INTERVAL_MIN, HOUR),
 	prevent_sleep_on_ac: z.enum(SLEEP_PREVENTION_MODES),
 	prevent_sleep_on_battery: z.boolean(),
 	discord_notification: z.boolean(),
@@ -139,6 +147,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	db_backup_interval: 24,
 	db_backup_retention: 7,
 	auto_delete_recordings: false,
+	channel_check_interval: 5 * MINUTE,
 	prevent_sleep_on_ac: 'always',
 	prevent_sleep_on_battery: false,
 	discord_notification: false,

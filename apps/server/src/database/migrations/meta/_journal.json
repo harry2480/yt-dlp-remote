@@ -15,6 +15,13 @@
       "when": 1796466615546,
       "tag": "0001_active_video_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796520551578,
+      "tag": "0002_channels",
+      "breakpoints": true
     }
   ]
 }

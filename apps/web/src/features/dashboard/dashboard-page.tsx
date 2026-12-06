@@ -1,9 +1,15 @@
 import type { PowerStatusResponse, RecordingResponse } from '@app/shared';
-import { CalendarPlus, CircleAlert, Radio } from 'lucide-react';
+import { CalendarPlus, ChevronRight, CircleAlert, Radio } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
 import { useRecordingProgress } from '@/features/events/use-server-events';
+import {
+	confirmStop,
+	StopRecordingButton,
+	StopRecordingError,
+	useStopRecording,
+} from '@/features/history/stop-recording';
 import { useConnection } from '@/lib/connection';
 import { formatDateTime } from '@/lib/format';
 import { formatBytes, RECORDING_STATUS_LABELS, SLEEP_PREVENTION_LABELS } from '@/lib/labels';
@@ -159,35 +165,62 @@ function DependencyCard() {
 	);
 }
 
+/** 録画中・待機中の 1 行。名前から録画詳細を開け、止められる録画はその場で停止できる（§12.3） */
+export function ActiveRecordingRow({
+	recording,
+	progress,
+}: {
+	recording: RecordingResponse;
+	progress?: string;
+}) {
+	const stop = useStopRecording(recording.id);
+	return (
+		<li className="space-y-1 p-3">
+			<div className="flex items-start justify-between gap-3">
+				<div className="min-w-0 flex-1 space-y-1">
+					<Link
+						to={`/recordings/${recording.id}`}
+						className="inline-flex max-w-full items-start gap-0.5 font-medium text-primary text-sm underline underline-offset-2"
+					>
+						<span className="min-w-0 break-words">{recordingName(recording)}</span>
+						<ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0" />
+					</Link>
+					{recording.startedAt && (
+						<p className="text-muted-foreground text-xs">
+							開始 {formatDateTime(new Date(recording.startedAt))}
+						</p>
+					)}
+					{progress && (
+						<p className="truncate font-mono text-muted-foreground text-xs">{progress}</p>
+					)}
+				</div>
+				<div className="flex shrink-0 flex-col items-end gap-2">
+					<span className="rounded-pill bg-muted px-2 py-0.5 text-xs">
+						{RECORDING_STATUS_LABELS[recording.status]}
+					</span>
+					<StopRecordingButton
+						status={recording.status}
+						pending={stop.isPending}
+						onStop={() => confirmStop(() => stop.mutate())}
+					/>
+				</div>
+			</div>
+			<StopRecordingError error={stop.error} />
+		</li>
+	);
+}
+
 function ActiveRecordings({ items }: { items: RecordingResponse[] }) {
 	const progress = useRecordingProgress();
 	if (items.length === 0) return <Muted>録画中・待機中の録画はありません。</Muted>;
 	return (
 		<ul className="divide-y rounded-card border bg-card">
 			{items.map((recording) => (
-				<li key={recording.id} className="space-y-1 p-3">
-					<div className="flex items-start justify-between gap-2">
-						<Link
-							to={`/recordings/${recording.id}`}
-							className="min-w-0 break-words font-medium text-sm hover:underline"
-						>
-							{recordingName(recording)}
-						</Link>
-						<span className="shrink-0 rounded-pill bg-muted px-2 py-0.5 text-xs">
-							{RECORDING_STATUS_LABELS[recording.status]}
-						</span>
-					</div>
-					{recording.startedAt && (
-						<p className="text-muted-foreground text-xs">
-							開始 {formatDateTime(new Date(recording.startedAt))}
-						</p>
-					)}
-					{progress[recording.id] && (
-						<p className="truncate font-mono text-muted-foreground text-xs">
-							{progress[recording.id]}
-						</p>
-					)}
-				</li>
+				<ActiveRecordingRow
+					key={recording.id}
+					recording={recording}
+					progress={progress[recording.id]}
+				/>
 			))}
 		</ul>
 	);

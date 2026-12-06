@@ -11,6 +11,7 @@ import { Link } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
 import { useSettings } from '@/features/dashboard/queries';
 import { RECORDINGS_KEY, SCHEDULES_KEY } from '@/features/events/event-effects';
+import { canStopRecording, confirmStop } from '@/features/history/stop-recording';
 import type { NewRecordingForm } from '@/features/new-recording/build-request';
 import {
 	Field,
@@ -254,13 +255,11 @@ function DispatchedRecording({ recording }: { recording: RecordingResponse }) {
 				</p>
 			)}
 			<div className="flex flex-wrap gap-2">
-				{active && recording.status !== 'stopping' && recording.status !== 'processing' && (
+				{canStopRecording(recording.status) && (
 					<SmallButton
 						destructive
 						disabled={action.isPending}
-						onClick={() => {
-							if (window.confirm('録画を停止しますか？')) action.mutate('stop');
-						}}
+						onClick={() => confirmStop(() => action.mutate('stop'))}
 					>
 						録画を停止
 					</SmallButton>

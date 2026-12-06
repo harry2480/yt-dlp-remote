@@ -35,6 +35,32 @@ test.describe('録画', () => {
 		await expect(recentResultRow(page, videoId)).toContainText('正常完了');
 	});
 
+	test('ホームの録画中の一覧から録画を停止する', async ({ loggedInPage: page }) => {
+		const videoId = uniqueVideoId('long');
+
+		await page.goto('/recordings/new');
+		await submitRecording(page, videoId, '即時録画');
+
+		await page.goto('/');
+		const row = activeRecordingRow(page, videoId);
+		await expect(row).toContainText('録画中');
+
+		// 確認を断ったら停止を送らない
+		page.once('dialog', (dialog) => dialog.dismiss());
+		await row.getByRole('button', { name: '停止', exact: true }).click();
+		await expect(row).toContainText('録画中');
+
+		page.once('dialog', (dialog) => {
+			expect(dialog.message()).toBe('録画を停止しますか？');
+			void dialog.accept();
+		});
+		await row.getByRole('button', { name: '停止', exact: true }).click();
+
+		await expect(activeRecordingRow(page, videoId)).toHaveCount(0, { timeout: 20_000 });
+		await expect(recentResultRow(page, videoId)).toContainText('正常完了');
+		await expect(dashboardCard(page, '録画中')).toContainText('0 件');
+	});
+
 	test('配信開始を待ってから録画を始める', async ({ loggedInPage: page }) => {
 		const videoId = uniqueVideoId('delayedStart');
 

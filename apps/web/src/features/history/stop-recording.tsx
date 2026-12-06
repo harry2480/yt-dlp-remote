@@ -50,12 +50,17 @@ export function useStopRecording(id: string) {
 	});
 }
 
-/** 一覧の行に置く停止ボタン。止められない状態では出さない。送信中は無効にする */
+/**
+ * 一覧の行に置く停止ボタン。止められない状態では出さない。送信中は無効にする。
+ * 見た目は「停止」だけにし、読み上げではどの録画を止めるかが分かるよう録画名を含める
+ */
 export function StopRecordingButton({
+	name,
 	status,
 	pending,
 	onStop,
 }: {
+	name: string;
 	status: RecordingStatus;
 	pending: boolean;
 	onStop: () => void;
@@ -66,6 +71,7 @@ export function StopRecordingButton({
 			type="button"
 			disabled={pending}
 			onClick={onStop}
+			aria-label={pending ? `${name}を停止中` : `${name}を停止`}
 			className="min-h-9 rounded-button border border-destructive/40 bg-background px-3 py-1.5 text-destructive text-sm disabled:opacity-50"
 		>
 			{pending ? '停止中…' : '停止'}
@@ -73,9 +79,12 @@ export function StopRecordingButton({
 	);
 }
 
-/** 停止に失敗した理由。失敗していなければ何も出さない */
-export function StopRecordingError({ error }: { error: unknown }) {
-	if (!error) return null;
+/**
+ * 停止に失敗した理由。失敗していないとき、または失敗のあと状態が変わって
+ * 止められなくなったとき（停止処理中・終了など）は何も出さない
+ */
+export function StopRecordingError({ status, error }: { status: RecordingStatus; error: unknown }) {
+	if (!error || !canStopRecording(status)) return null;
 	return (
 		<p role="alert" className="text-destructive text-xs">
 			{stopErrorMessage(error)}

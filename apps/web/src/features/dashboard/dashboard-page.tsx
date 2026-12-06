@@ -199,13 +199,14 @@ export function ActiveRecordingRow({
 						{RECORDING_STATUS_LABELS[recording.status]}
 					</span>
 					<StopRecordingButton
+						name={recordingName(recording)}
 						status={recording.status}
 						pending={stop.isPending}
 						onStop={() => confirmStop(() => stop.mutate())}
 					/>
 				</div>
 			</div>
-			<StopRecordingError error={stop.error} />
+			<StopRecordingError status={recording.status} error={stop.error} />
 		</li>
 	);
 }

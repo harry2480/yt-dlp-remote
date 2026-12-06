@@ -10,7 +10,7 @@ macOS launchd の LaunchAgent で常駐させます（要件定義 §16.1）。p
 
 - LaunchAgent識別子：`com.local.youtube-live-recorder`
 - plist：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist`（テンプレートは `deploy/launchd/`）
-- ログインした利用者の権限で動きます。root 権限では動かしません（§15.9。スクリプトも root では実行できません）。
+- ログインした利用者の権限で動きます。root 権限では動かしません（§15.9。サーバー本体・CLI・スクリプトとも、root では理由を表示して終了します）。
 - ターミナル非依存で、バックグラウンドで動きます。
 
 | 動作                         | 方式                                                                                                                                           | 状態                                             |
@@ -315,6 +315,7 @@ pnpm --filter server db:backup list     # 一覧（名前・日時・理由）
 - Tailscaleの状態
 - Webサーバーの状態
 - LaunchAgentの状態
+- 実行ユーザー（root で動いていないか）
 - スリープ防止の状態
 
 診断結果に機密情報を含めません。
@@ -337,6 +338,7 @@ scripts/doctor/doctor.sh          # または pnpm --filter server run doctor
   - Tailscale：接続しているか。Tailscale Serve がこのサーバーのポートを公開しているか（未設定なら注意と `tailscale serve --bg <ポート>` の案内）。Tailscale Funnel が無効か（有効なら失敗）。Tailnet 上の名前や IP アドレスは表示しない
   - Web サーバー：ヘルスチェック（`/api/v1/health`）に応答するか
   - LaunchAgent：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist` が登録され、動いているか
+  - 実行ユーザー：データディレクトリと DB が診断を実行したユーザーの所有か（root などほかのユーザーの所有なら失敗と `chown` の案内）。動いているサーバーが root で動いていないか（`ps -o uid=`）
   - スリープ防止：設定・電源・録画と予約の状況から防ぐべきかを判定し、caffeinate の状態と合っているか（サーバーが止まっていれば省略）
 
 ## 10. Discord 通知

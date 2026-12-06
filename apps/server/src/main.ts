@@ -26,6 +26,7 @@ import { ensureStorageLayout } from './storage/layout';
 import { createStorageMonitor } from './storage/storage-monitor';
 import { createDependencyChecker } from './system/dependencies';
 import { checkRestartGuard, RESTART_GUARD_LIMITS, recordCleanExit } from './system/restart-guard';
+import { exitIfRoot } from './system/root-guard';
 import { acquireServerLock } from './system/server-lock';
 import { sleepActivity } from './system/sleep-activity';
 import { createSleepPreventer } from './system/sleep-prevention';
@@ -372,6 +373,8 @@ function markCleanExit(runtimeDirectory: string): void {
 }
 
 if (isEntryPoint()) {
+	// root では起動しない（§15.9）。再起動の記録・ログなどのファイルを作るより先に確かめる
+	exitIfRoot();
 	if (!passRestartGuard(process.env)) {
 		process.exit(0);
 	}

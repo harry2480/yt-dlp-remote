@@ -127,6 +127,7 @@ describe('診断（doctor）', () => {
 						stdout: `state = running\npid = 4321\nenvironment = {\n\tTOKEN => ${SECRETS.launchEnv}\n}\n`,
 					};
 				}
+				if (file === '/bin/ps' && args.includes('uid=')) return { ok: true, stdout: '  501\n' };
 				if (file === '/bin/ps')
 					return { ok: true, stdout: '  100 /usr/bin/caffeinate -i -w 4321\n' };
 				return { ok: false, stdout: '' };
@@ -135,6 +136,7 @@ describe('診断（doctor）', () => {
 			openDatabase: () => openDatabaseReadOnly(path.join(database.dir, 'test.sqlite')),
 			volumeStats: () => ({ totalBytes: 500 * 1024 ** 3, freeBytes: 200 * 1024 ** 3 }),
 			writable: () => true,
+			ownerUid: () => 501,
 			exists: (file) =>
 				file === storageRoot || file === '/usr/local/bin/tailscale' || file === plist,
 			readPowerSource: async () => ({ onBattery: false, batteryPercent: null }),
@@ -160,6 +162,7 @@ describe('診断（doctor）', () => {
 			['Tailscale Funnel', 'ok'],
 			['Web サーバー', 'ok'],
 			['LaunchAgent', 'ok'],
+			['実行ユーザー', 'ok'],
 			['スリープ防止', 'ok'],
 		]);
 	});
@@ -240,7 +243,7 @@ describe('診断（doctor）', () => {
 			hint: expect.any(String),
 		});
 		expect(results.find((result) => result.label === 'スリープ防止')?.status).toBe('skip');
-		expect(results).toHaveLength(13);
+		expect(results).toHaveLength(14);
 		// DB を読めなくても、既定の最低空き容量（10 GB）で空き容量を判定する
 		const low = await runDoctor(
 			makeDeps({
@@ -322,6 +325,47 @@ describe('診断（doctor）', () => {
 		});
 		expect(failing.find((result) => result.label === 'Tailscale')?.detail).toBe('状態を読めません');
 		expect(failing.find((result) => result.label === 'Web サーバー')?.status).toBe('ok');
+	});
+
+	it('サーバーが root で動いている・データが別のユーザーの所有なら、実行ユーザーを失敗にする', async () => {
+		const base = makeDeps();
+		const rootServer = await runDoctor({
+			...base,
+			run: (file, args, env) =>
+				file === '/bin/ps' && args.includes('uid=')
+					? Promise.resolve({ ok: true, stdout: '    0\n' })
+					: base.run(file, args, env),
+		});
+		expect(rootServer.find((result) => result.label === '実行ユーザー')).toMatchObject({
+			status: 'fail',
+			detail: 'サーバーが root 権限で動いています',
+			hint: expect.stringContaining('sudo を付けない'),
+		});
+
+		const dataDirectory = path.dirname(base.config.paths.databaseFile);
+		const rootOwned = await runDoctor({
+			...base,
+			exists: (file) => file === dataDirectory || base.exists(file),
+			ownerUid: (file) => (file === dataDirectory ? 0 : 501),
+		});
+		expect(rootOwned.find((result) => result.label === '実行ユーザー')).toMatchObject({
+			status: 'fail',
+			detail: expect.stringContaining(dataDirectory),
+			hint: expect.stringContaining('chown'),
+		});
+
+		const stopped = await runDoctor(
+			makeDeps({ runningServers: async () => ({ pids: [], uncertain: false }) }),
+		);
+		expect(stopped.find((result) => result.label === '実行ユーザー')?.status).toBe('ok');
+		const unreadable = await runDoctor({
+			...base,
+			run: (file, args, env) =>
+				file === '/bin/ps' && args.includes('uid=')
+					? Promise.resolve({ ok: false, stdout: '' })
+					: base.run(file, args, env),
+		});
+		expect(unreadable.find((result) => result.label === '実行ユーザー')?.status).toBe('warn');
 	});
 
 	it('一つの項目で例外が起きても、ほかの項目の診断を続ける', async () => {

@@ -3,6 +3,7 @@ import { resolveServerConfig } from '../config/server-config';
 import { openDatabaseReadOnly } from '../database/client';
 import { createDependencyChecker } from '../system/dependencies';
 import { defaultDoctorDeps, formatReport, runDoctor } from '../system/doctor';
+import { exitIfRoot } from '../system/root-guard';
 import { runningServers } from '../system/server-lock';
 import { readPowerSourceWithPmset } from '../system/sleep-prevention';
 
@@ -27,6 +28,8 @@ async function main(): Promise<number> {
 	return results.some((result) => result.status === 'fail') ? 1 : 0;
 }
 
+// root では実行しない（§15.9）
+exitIfRoot();
 main().then(
 	(code) => {
 		process.exitCode = code;

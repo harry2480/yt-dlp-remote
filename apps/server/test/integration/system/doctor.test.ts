@@ -365,9 +365,20 @@ describe('診断（doctor）', () => {
 			expect(result, owned).toMatchObject({
 				status: 'fail',
 				detail: expect.stringContaining(owned),
-				hint: expect.stringContaining(`chown -R $(id -un) ${owned}`),
+				hint: expect.stringContaining(`chown -R "$(id -un)" '${owned}'`),
 			});
 		}
+		// 空白や単一引用符を含むパスも、貼り付けたときに 1 つの引数になるように囲む
+		const spaced = `${logs.root}/Application Support/it's`;
+		const quoted = await runDoctor({
+			...base,
+			logDirectories: { ...logs, root: spaced },
+			exists: (file) => file === spaced || base.exists(file),
+			ownerUid: (file) => (file === spaced ? 0 : 501),
+		});
+		expect(quoted.find((item) => item.label === '実行ユーザー')?.hint).toContain(
+			`'${logs.root}/Application Support/it'\\''s'`,
+		);
 		// 存在しないパスや、自分の所有のものは問題にしない
 		const own = await runDoctor({
 			...base,

@@ -44,6 +44,14 @@ const GB = 1024 ** 3;
 
 type ServerConfig = ReturnType<typeof resolveServerConfig>;
 
+/**
+ * 案内に載せるパスを、シェルにそのまま貼り付けても 1 つの引数になるように単一引用符で囲む。
+ * 既定のデータの場所（Library/Application Support/…）には空白が含まれるため
+ */
+function shellQuote(value: string): string {
+	return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 export type DoctorDeps = {
 	config: ServerConfig;
 	nodeVersion: string;
@@ -447,7 +455,7 @@ async function checkRunAsUser(deps: DoctorDeps): Promise<CheckResult> {
 			label,
 			status: 'fail',
 			detail: `ほかのユーザー（root など）の所有です: ${foreign.join('、')}`,
-			hint: `サーバーを止めてから、sudo chown -R $(id -un) ${foreign.join(' ')} で所有者を戻してください。そのあと一般ユーザーで起動し直してください（sudo を付けない）`,
+			hint: `サーバーを止めてから、sudo chown -R "$(id -un)" ${foreign.map(shellQuote).join(' ')} で所有者を戻してください。そのあと一般ユーザーで起動し直してください（sudo を付けない）`,
 		};
 	}
 	const { pids, uncertain } = await deps.runningServers();

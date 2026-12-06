@@ -66,6 +66,17 @@ describe('createChannelRequestSchema', () => {
 		expect(parsed.excludeKeywords).toEqual([]);
 	});
 
+	it('長さと件数は空白・空・重複を除いた後で数える', () => {
+		const parsed = createChannelRequestSchema.parse({
+			youtubeChannelId: ID,
+			name: 'x',
+			includeKeywords: [` ${'a'.repeat(100)} `],
+			excludeKeywords: [...Array.from({ length: 50 }, (_, i) => `k${i}`), 'k0', ''],
+		});
+		expect(parsed.includeKeywords).toEqual(['a'.repeat(100)]);
+		expect(parsed.excludeKeywords).toHaveLength(50);
+	});
+
 	it.each([
 		[{ name: 'x' }],
 		[{ youtubeChannelId: 'UCabc', name: 'x' }],
@@ -75,7 +86,13 @@ describe('createChannelRequestSchema', () => {
 		[{ youtubeChannelId: ID, name: 'x'.repeat(101) }],
 		[{ youtubeChannelId: ID, name: 'x', quality: '4320p' }],
 		[{ youtubeChannelId: ID, name: 'x', includeKeywords: ['a'.repeat(101)] }],
-		[{ youtubeChannelId: ID, name: 'x', includeKeywords: Array(51).fill('a') }],
+		[
+			{
+				youtubeChannelId: ID,
+				name: 'x',
+				includeKeywords: Array.from({ length: 51 }, (_, i) => `k${i}`),
+			},
+		],
 		[{ youtubeChannelId: ID, name: 'x', excludeKeywords: 'a' }],
 		[{ youtubeChannelId: ID, name: 'x', unknown: true }],
 	])('不正な入力 %o を拒否する', (input) => {

@@ -63,7 +63,9 @@ const TEXTAREA_CLASS =
 
 function useInvalidate() {
 	const queryClient = useQueryClient();
-	return () => void queryClient.invalidateQueries({ queryKey: CHANNELS_KEY });
+	// Promise を返す。onSuccess に渡すと、一覧の再取得が終わるまで mutation が完了しないので、
+	// 古い表示のまま同じ操作を送り直すことを防げる
+	return () => queryClient.invalidateQueries({ queryKey: CHANNELS_KEY });
 }
 
 /** チャンネルの入力欄（登録と編集で共有する） */
@@ -223,6 +225,15 @@ function CreateChannel({ onDone }: { onDone: () => void }) {
 			onDone();
 		},
 	});
+	// 設定の取得が終わる前にフォームを作ると、保存済みの既定画質ではなく 1080p で初期化されてしまう。
+	// 取得に失敗した場合だけ既定値で続ける
+	if (settings.isPending) {
+		return (
+			<section className="mb-6 rounded-card border bg-card p-4">
+				<p className="text-muted-foreground text-sm">設定を読み込んでいます…</p>
+			</section>
+		);
+	}
 	const quality = (settings.data?.settings ?? DEFAULT_SETTINGS).default_quality;
 	return (
 		<section className="mb-6 rounded-card border bg-card p-4">

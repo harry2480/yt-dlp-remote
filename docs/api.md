@@ -413,7 +413,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 - 応答は `{ id, youtubeChannelId, name, url, enabled, quality, includeKeywords, excludeKeywords, lastCheckedAt, lastError, consecutiveErrors, createdAt, updatedAt }` です。`url` はチャンネル ID から組み立てた `https://www.youtube.com/channel/<ID>` です。日時は UTC の ISO 8601 で、`lastCheckedAt` は未確認なら `null` です。
 - `POST /channels`：SQLite への保存が完了してから `201` とチャンネルを返します。同じチャンネル ID が登録済みなら `409`（`CHANNEL_CONFLICT`、`details.channelId` に登録済みのチャンネルの ID）を返します。
 - `GET /channels`：`{ items }` を登録した順に返します。登録数は少ない前提のため、ページネーションはありません。
-- `PATCH /channels/:id`：`name`・`enabled`・`quality`・`includeKeywords`・`excludeKeywords` のうち変更する項目だけを送ります。チャンネル ID は変えられません（`400`）。有効・無効の切り替えは `{ "enabled": false }` のように送ります。監視の状態（`lastCheckedAt`・`lastError`・`consecutiveErrors`）は変えません。同じ内容を再送しても結果は変わりません。
+- `PATCH /channels/:id`：`name`・`enabled`・`quality`・`includeKeywords`・`excludeKeywords` のうち変更する項目だけを送ります。チャンネル ID は変えられません（`400`）。有効・無効の切り替えは `{ "enabled": false }` のように送ります。監視の状態（`lastCheckedAt`・`lastError`・`consecutiveErrors`）は変えません。同じ内容を再送しても設定値は変わりません（`updatedAt` とイベントは記録します）。
 - `DELETE /channels/:id`：チャンネルを削除し、`204` を返します。録画済みの動画や履歴には影響しません。削除済みのチャンネルには `404`（`CHANNEL_NOT_FOUND`）を返します。
 - 登録・変更・削除は `channel.created`・`channel.updated`・`channel.deleted` イベント（events テーブル）に残します。SSE には流しません。
 - 監視間隔は設定の `channel_check_interval`（秒、既定 300、180〜3600）です（§5.2）。

@@ -52,9 +52,10 @@ export function extractYouTubeChannelId(input: string): string | null {
  * キーワードの一覧。前後の空白を除き、空のものと重複を除く（大文字小文字・全角半角は照合時に正規化する、FR-014）
  */
 const keywordsSchema = z
-	.array(z.string().max(CHANNEL_KEYWORD_MAX_LENGTH))
-	.max(CHANNEL_KEYWORDS_MAX_COUNT)
-	.transform((values) => [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))]);
+	.array(z.string().trim().max(CHANNEL_KEYWORD_MAX_LENGTH))
+	.transform((values) => [...new Set(values.filter((v) => v !== ''))])
+	// 件数は空白と重複を除いた後で数える
+	.pipe(z.array(z.string()).max(CHANNEL_KEYWORDS_MAX_COUNT));
 
 const channelNameSchema = z.string().trim().min(1).max(CHANNEL_NAME_MAX_LENGTH);
 

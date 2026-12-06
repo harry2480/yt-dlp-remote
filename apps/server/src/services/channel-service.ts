@@ -5,7 +5,7 @@ import {
 	channelPageUrl,
 	type UpdateChannelRequest,
 } from '@app/shared';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { channels, events } from '../database/schema';
 
@@ -79,9 +79,9 @@ function findByYouTubeId(
 	return db.select().from(channels).where(eq(channels.youtubeChannelId, youtubeChannelId)).get();
 }
 
-/** チャンネル一覧（登録した順） */
+/** チャンネル一覧（登録した順。同じ時刻に登録したものは挿入順の rowid で並べる。id は UUID なので順序にならない） */
 export function listChannels(deps: ServiceDeps): ChannelRow[] {
-	return deps.db.select().from(channels).orderBy(asc(channels.createdAt), asc(channels.id)).all();
+	return deps.db.select().from(channels).orderBy(asc(channels.createdAt), asc(sql`rowid`)).all();
 }
 
 export function getChannel(deps: ServiceDeps, id: string): ChannelRow | undefined {
@@ -126,7 +126,7 @@ export function createChannel(
 
 /**
  * チャンネルの設定（名前・有効/無効・画質・キーワード）を変更する。
- * 同じ内容を再送しても結果は変わらない。監視の状態（最終確認日時・連続エラー数）は変えない
+ * 同じ内容を再送しても設定値は変わらない（updatedAt とイベントは記録する）。監視の状態（最終確認日時・連続エラー数）は変えない
  */
 export function updateChannel(
 	deps: ServiceDeps,

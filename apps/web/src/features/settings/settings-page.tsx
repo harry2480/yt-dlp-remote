@@ -33,6 +33,13 @@ const END_CONDITION_LABELS: Record<EditableSettings['default_end_condition'], st
 const ADVANCED_FIELDS: NumberField[] = [
 	numberField('scheduler_interval', '予約の確認間隔', '秒'),
 	numberField('storage_check_interval', '空き容量の確認間隔', '秒'),
+	numberField(
+		'channel_check_interval',
+		'チャンネルの確認間隔',
+		'分',
+		UNIT.MINUTE,
+		'3分以上。エラーが続くチャンネルは間隔を延ばします',
+	),
 	numberField('graceful_stop_timeout', '停止を待つ時間', '秒', 1, '過ぎると強制終了します'),
 	numberField('progress_update_interval', '進捗の更新間隔', '秒'),
 	numberField('sse_heartbeat_interval', '画面との接続の確認間隔', '秒'),

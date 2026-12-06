@@ -2,6 +2,7 @@ import { createBrowserRouter } from 'react-router';
 import { AppLayout } from '@/components/layout/app-layout';
 import { LoginPage } from '@/features/auth/login-page';
 import { RequireAuth } from '@/features/auth/require-auth';
+import { ChannelsPage } from '@/routes/channels';
 import { HistoryPage } from '@/routes/history';
 import { HomePage } from '@/routes/home';
 import { NewRecordingPage } from '@/routes/new-recording';
@@ -25,6 +26,7 @@ export function createRouter() {
 				{ path: 'recordings/new', element: <NewRecordingPage /> },
 				{ path: 'recordings/:id', element: <RecordingDetailPage /> },
 				{ path: 'schedules', element: <SchedulesPage /> },
+				{ path: 'channels', element: <ChannelsPage /> },
 				{ path: 'history', element: <HistoryPage /> },
 				{ path: 'settings', element: <SettingsPage /> },
 				{ path: '*', element: <NotFoundPage /> },

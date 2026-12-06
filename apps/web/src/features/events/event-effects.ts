@@ -34,6 +34,8 @@ export function eventEffect(type: string, data: unknown): EventEffect {
 			? { invalidate: [], progress: { recordingId, message } }
 			: { invalidate: [] };
 	}
+	// タイトルなど録画の情報だけが変わった。ステータスは変わらないので、録画の一覧・詳細だけを取り直す
+	if (type === 'recording.updated') return { invalidate: [RECORDINGS_KEY] };
 	if (type.startsWith('recording.')) {
 		const recordingId = stringField(data, 'recordingId');
 		const ended = type === 'recording.completed' || type === 'recording.failed';

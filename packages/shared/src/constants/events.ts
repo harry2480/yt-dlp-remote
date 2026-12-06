@@ -9,6 +9,7 @@ export const SERVER_EVENT_TYPES = [
 	'recording.completed',
 	'recording.failed',
 	'recording.retrying',
+	'recording.updated',
 	'schedule.created',
 	'schedule.updated',
 	'schedule.cancelled',
@@ -18,7 +19,10 @@ export const SERVER_EVENT_TYPES = [
 ] as const;
 export type ServerEventType = (typeof SERVER_EVENT_TYPES)[number];
 
-/** 録画のステータスの変化を伝えるイベント */
+/**
+ * 録画のステータスの変化を伝えるイベント。recording.updated はステータスを変えずに、
+ * 録画の情報（録画開始時に取得したタイトルなど）が変わったことを伝える
+ */
 export type RecordingStateEventType = Exclude<
 	Extract<ServerEventType, `recording.${string}`>,
 	'recording.progress'

@@ -176,6 +176,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const detachedFinalizations = new Set<Promise<void>>();
 	/** 録画開始時に始めたメタデータの取得（録画 ID ごと）。ファイルを保存先へ移す前に待つ */
 	const metadataFetches = new Map<string, Promise<void>>();
+	/** 一度でもメタデータの取得を始めた録画 ID。終了処理で取得し直すかの判断に使い、確定時に外す */
+	const metadataRequested = new Set<string>();
 	const metadataWaitMs = options.metadataWaitMs ?? 10_000;
 	ensureStorageLayout(storageRoot);
 
@@ -1141,7 +1143,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			current = load(job.id);
 		}
 		// 録画開始時に始めたタイトルの取得を待ってから名前を決める。終わらなければ従来の名前で置く（§8.3）
-		await waitForMetadata(job.id);
+		if (recordingStarted) await waitForMetadata(job.id, job.videoId);
+		metadataRequested.delete(job.id);
 		// 状態を確定する前に、temporary/ のファイルを保存先へ移す
 		placeFiles(job.id, { completed, finalAttemptId: result.attemptId });
 		if (current && canTransition(current.status, finalStatus)) {
@@ -1190,43 +1193,68 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			);
 			return;
 		}
-		const fetching = (async () => {
-			try {
+		metadataRequested.add(recordingId);
+		// resolver が同期的に例外を投げても、Map への登録より先に後片付けが走らないよう、次の処理として呼ぶ
+		const fetching: Promise<void> = Promise.resolve()
+			.then(async () => {
 				const fetched = await resolver.resolve(videoId);
-				const current = load(recordingId);
-				const patch = current ? recordingMetadataPatch(current, fetched) : null;
-				if (!patch) {
-					if (!fetched) {
-						logger.info(
-							{ recordingId },
-							'動画のタイトルを取得できませんでした。動画 ID で命名します',
-						);
-					}
-					return;
-				}
-				db.update(recordings)
-					.set({ ...patch, updatedAt: now() })
-					.where(and(eq(recordings.id, recordingId), isNull(recordings.title)))
-					.run();
-			} catch (error) {
+				saveMetadata(recordingId, fetched);
+			})
+			.catch((error: unknown) => {
 				// 取得先の URL は出さない（記録するのは録画 ID とエラーだけ）
 				logger.warn(
 					{ err: error, recordingId, errorCode: 'METADATA_FETCH_FAILED' },
 					'動画のタイトルの取得に失敗しました',
 				);
-			} finally {
-				metadataFetches.delete(recordingId);
-			}
-		})();
+			})
+			.finally(() => {
+				// 後から始めた取得のエントリは消さない
+				if (metadataFetches.get(recordingId) === fetching) metadataFetches.delete(recordingId);
+			});
 		metadataFetches.set(recordingId, fetching);
 	}
 
-	/** 録画開始時に始めたメタデータの取得を、上限時間まで待つ。終了処理の中断でも待つのをやめる */
-	async function waitForMetadata(recordingId: string): Promise<void> {
+	/** 取得したメタデータを、タイトルが null の行に限って記録し、画面に取り直させる */
+	function saveMetadata(recordingId: string, fetched: VideoMetadata | null): void {
+		const current = load(recordingId);
+		const patch = current ? recordingMetadataPatch(current, fetched) : null;
+		if (!patch) {
+			if (!fetched) {
+				logger.info({ recordingId }, '動画のタイトルを取得できませんでした。動画 ID で命名します');
+			}
+			return;
+		}
+		const result = db
+			.update(recordings)
+			.set({ ...patch, updatedAt: now() })
+			.where(and(eq(recordings.id, recordingId), isNull(recordings.title)))
+			.run();
+		if (result.changes !== 1) return;
+		const updated = load(recordingId);
+		if (updated) {
+			publish({ type: 'recording.updated', data: { recordingId, status: updated.status } });
+		}
+	}
+
+	/**
+	 * ファイルを保存先へ移す前に、タイトルの取得を待つ（§8.3）。
+	 * 進捗行を出さずに終わったなど、まだ一度も取得していなければここで始める。
+	 * 上限時間を過ぎるか、終了処理で中断されたら待つのをやめる
+	 */
+	async function waitForMetadata(recordingId: string, videoId: string): Promise<void> {
+		if (!metadataFetches.has(recordingId) && !metadataRequested.has(recordingId)) {
+			fetchMetadata(recordingId, videoId);
+		}
 		const fetching = metadataFetches.get(recordingId);
 		if (!fetching) return;
 		const settled = await settleWithin(fetching, metadataWaitMs, postProcessAbort.signal);
-		if (!settled) {
+		if (settled) return;
+		if (postProcessAbort.signal.aborted) {
+			logger.warn(
+				{ recordingId, errorCode: 'METADATA_WAIT_ABORTED' },
+				'サーバーの終了処理のため、動画のタイトルの取得を待たずに動画 ID で命名します',
+			);
+		} else {
 			logger.warn(
 				{ recordingId, errorCode: 'METADATA_WAIT_TIMEOUT' },
 				'動画のタイトルの取得が終わらないため、動画 ID で命名します',

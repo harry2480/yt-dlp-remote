@@ -386,6 +386,8 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 | `completed` / `partial` / `cancelled` | `recording.completed` |
 | `failed` / `interrupted` / `missed`   | `recording.failed`    |
 
+`recording.updated` はステータスを変えずに録画の情報が変わったとき（録画開始時に取得したタイトル・チャンネル名・サムネイルを記録したとき。要件定義 §8.3）に送ります。`status` はその時点のステータスです。画面は録画の一覧・詳細を取り直します。
+
 ### 6.2 接続の制御
 
 - サーバーはイベントを保持せず、その時点の接続へ送るだけです。接続していなかった間の変化は API で取得します。

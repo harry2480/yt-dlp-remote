@@ -27,7 +27,7 @@ const ACTIVE_STATUSES = [
 const SCENARIO_PREFIX = {
 	/** 止められるまで録画を続ける */
 	long: 'L',
-	/** 配信開始を 8 秒待ってから、止められるまで録画を続ける */
+	/** 配信開始を 20 秒待ってから、止められるまで録画を続ける */
 	delayedStart: 'W',
 	/** すぐに録画を終えて正常終了する */
 	normal: 'N',
@@ -56,7 +56,8 @@ async function stopActiveRecordings(page: Page): Promise<void> {
 	const listActive = () =>
 		page.evaluate(async (statuses) => {
 			const res = await fetch(`/api/v1/recordings?status=${statuses.join(',')}&limit=100`);
-			if (!res.ok) return [];
+			// 取得に失敗したのを「0 件」と見なすと、録画を残したまま次のテストへ進んでしまう
+			if (!res.ok) throw new Error(`録画の一覧を取得できませんでした（${res.status}）`);
 			const body = (await res.json()) as { items: { id: string; status: string }[] };
 			return body.items;
 		}, ACTIVE_STATUSES);
@@ -65,7 +66,13 @@ async function stopActiveRecordings(page: Page): Promise<void> {
 	);
 	await page.evaluate(
 		async (ids) => {
-			for (const id of ids) await fetch(`/api/v1/recordings/${id}/stop`, { method: 'POST' });
+			for (const id of ids) {
+				const res = await fetch(`/api/v1/recordings/${id}/stop`, { method: 'POST' });
+				// 409 は一覧を取ってから止めるまでの間に録画が終わった場合。止める必要が無いため受け入れる
+				if (!res.ok && res.status !== 409) {
+					throw new Error(`録画 ${id} を停止できませんでした（${res.status}）`);
+				}
+			}
 		},
 		stoppable.map((item) => item.id),
 	);

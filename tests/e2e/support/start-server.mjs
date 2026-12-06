@@ -3,6 +3,7 @@
 //   - データ（DB・ログ）・録画の保存先・画面のビルド結果は、一時ディレクトリ（YTLR_E2E_ROOT）に置く
 //   - yt-dlp・FFmpeg・FFprobe は模擬（mock-tool.mjs）を呼ぶラッパーを絶対パスで指定する。実 YouTube へは接続しない
 //   - 管理者パスワードは、本番と同じ CLI（set-admin-password --stdin）でテスト用の値を一時 DB に設定する
+//   - 最低空き容量は、本番と同じ設定サービスで一時 DB に小さい値を書く（configure-settings.mjs）
 // 終了の合図（SIGTERM・SIGINT）を受けたらサーバーを止め、一時ディレクトリを消す。
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const serverDir = path.join(repoRoot, 'apps', 'server');
 const mockTool = fileURLToPath(new URL('mock-tool.mjs', import.meta.url));
+const configureSettings = fileURLToPath(new URL('configure-settings.mjs', import.meta.url));
 
 const root = process.env.YTLR_E2E_ROOT;
 const port = process.env.YTLR_E2E_PORT;
@@ -130,6 +132,12 @@ try {
 		{ cwd: serverDir, env: serverEnv },
 		password,
 	);
+	if (stopping) throw new Error('起動の途中で止められました');
+	// 最低空き容量などを E2E 向けにする（マイグレーションはパスワード設定の CLI で済んでいる）
+	await run(process.execPath, ['--import', 'tsx', configureSettings], {
+		cwd: serverDir,
+		env: serverEnv,
+	});
 	if (stopping) throw new Error('起動の途中で止められました');
 
 	child = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {

@@ -137,18 +137,19 @@ pnpm exec playwright test tests/e2e/recording.spec.ts --headed  # ブラウザ�
 pnpm exec playwright show-trace test-results/<テスト名>/trace.zip  # 失敗したテストのトレースを見る
 ```
 
-1 回の実行は 1〜2 分です。時間指定録画のテストは、分単位の開始日時になるまで最大 70 秒ほど待ちます。
+1 回の実行は 1〜2 分です。時間指定録画のテストは、分単位の開始日時になるまで最大 70 秒ほど待ち、そのあと配信開始の模擬の待機（20 秒）を待ちます。
 
 #### 構成
 
-| ファイル                             | 役割                                                                                              |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `playwright.config.ts`               | 端末（iPhone 13 相当・Chromium）、タイムゾーン（Asia/Tokyo）、サーバーの起動（`webServer`）       |
-| `tests/e2e/support/start-server.mjs` | 一時ディレクトリを用意し、画面をビルドして、本番と同じ `node --import tsx src/main.ts` で起動する |
-| `tests/e2e/support/mock-tool.mjs`    | 模擬の yt-dlp・FFmpeg・FFprobe（§2 の模擬を呼ぶ）。動画 ID の先頭 1 文字で録画の動作を選ぶ        |
-| `tests/e2e/support/environment.ts`   | ポート（既定 3199、`YTLR_E2E_PORT` で変更）・一時ディレクトリ・テスト用の管理者パスワード         |
-| `tests/e2e/support/fixtures.ts`      | 外部への通信の遮断、動画情報の取得の差し替え、ログインと後片付け                                  |
-| `tests/e2e/support/pages.ts`         | 画面の操作（ボトムナビ、録画・予約の登録、一覧の行の取り出し）                                    |
+| ファイル                                   | 役割                                                                                                 |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `playwright.config.ts`                     | 端末（iPhone 13 相当・Chromium）、タイムゾーン（Asia/Tokyo）、サーバーの起動（`webServer`）          |
+| `tests/e2e/support/start-server.mjs`       | 一時ディレクトリを用意し、画面をビルドして、本番と同じ `node --import tsx src/main.ts` で起動する    |
+| `tests/e2e/support/mock-tool.mjs`          | 模擬の yt-dlp・FFmpeg・FFprobe（§2 の模擬を呼ぶ）。動画 ID の先頭 1 文字で録画の動作を選ぶ           |
+| `tests/e2e/support/configure-settings.mjs` | 起動前に一時 DB の設定を E2E 向けにする（最低空き容量）                                              |
+| `tests/e2e/support/environment.ts`         | ポート（空いているものを選ぶ。`YTLR_E2E_PORT` で固定）・一時ディレクトリ・テスト用の管理者パスワード |
+| `tests/e2e/support/fixtures.ts`            | 外部への通信の遮断、動画情報の取得の差し替え、ログインと後片付け                                     |
+| `tests/e2e/support/pages.ts`               | 画面の操作（ボトムナビ、録画・予約の登録、一覧の行の取り出し）                                       |
 
 サーバーの起動（`start-server.mjs`）は次のとおりです。本番の起動経路に E2E 専用の分岐は入れず、環境変数だけを差し替えます。
 
@@ -156,16 +157,28 @@ pnpm exec playwright show-trace test-results/<テスト名>/trace.zip  # 失敗�
 2. `bin/` に yt-dlp・ffmpeg・ffprobe のラッパーを書き、`YTLR_YTDLP_PATH` などに絶対パスで渡す。ラッパーは node を絶対パスで呼ぶ（サーバーは子プロセスの PATH を絞るため）
 3. 画面を `web/` へビルドする（`apps/web/dist` は動いている本番が配信している可能性があるため触らない）
 4. `set-admin-password --stdin` でテスト用の管理者パスワードを一時 DB に設定する
-5. サーバーを `127.0.0.1:3199` で起動する。`YTLR_PUBLIC_ORIGIN` は `http://127.0.0.1:3199`
-6. Playwright が終了の合図（SIGTERM）を送ると、サーバーを止めて一時ディレクトリを消す
+5. `configure-settings.mjs` が本番と同じ設定サービスで、最低空き容量を設定できる最小値（1GB）にする。手元や CI の空きが少なくても録画を始められるようにするため
+6. サーバーを `127.0.0.1:<ポート>` で起動する。ポートは設定の読み込み時に空いているものを OS に選ばせ（`YTLR_E2E_PORT` を指定すればそれを使う）、別の worktree の E2E と同時に動かしてもぶつからないようにする。`YTLR_PUBLIC_ORIGIN` は `http://127.0.0.1:<ポート>`
+7. Playwright が終了の合図（SIGTERM）をプロセスグループに送ると、サーバーを止めて一時ディレクトリを消す
+
+Playwright の親プロセスが SIGKILL などで落ちると、サーバーや一時ディレクトリが残ることがあります。次で確かめて片付けます（一時ディレクトリには E2E のデータしか入っていません）。
+
+```sh
+pgrep -fl 'tests/e2e/support/start-server.mjs|src/main.ts'   # 残ったプロセスを探す
+ps eww <PID> | grep -o 'YTLR_DATA_DIR=[^ ]*'                  # E2E のサーバーなら ytlr-e2e-* を指す
+kill <PID>                                                    # SIGTERM で止める（サーバーは録画を止めてから終わる）
+ls -d "${TMPDIR:-/tmp}"/ytlr-e2e-*                           # 残った一時ディレクトリ。サーバーを止めてから消す
+```
+
+本番のサーバー（LaunchAgent）も `src/main.ts` で動くため、`pkill` でまとめて止めず、`YTLR_DATA_DIR` で E2E のサーバーだと確かめてから止めてください。
 
 模擬録画エンジンの動作は、テストで作る動画 ID（`uniqueVideoId()`）の先頭 1 文字で選びます。サーバーは秘密情報を渡さないよう子プロセスへ環境変数を引き継がない（要件定義 §15）ため、`MOCK_YTDLP_SCENARIO` はラッパーの中で決めます。
 
-| 先頭 | 動作                                                   | 使うテスト                       |
-| ---- | ------------------------------------------------------ | -------------------------------- |
-| `L`  | `long`：止められるまで録画を続ける                     | 即時録画・録画停止・複数同時録画 |
-| `W`  | `delayed-start`：配信開始を 8 秒待ってから録画を続ける | 配信開始待機・時間指定録画       |
-| `N`  | `normal`：すぐに録画を終えて正常終了する               | 履歴確認、予約の変更・取消       |
+| 先頭 | 動作                                                    | 使うテスト                       |
+| ---- | ------------------------------------------------------- | -------------------------------- |
+| `L`  | `long`：止められるまで録画を続ける                      | 即時録画・録画停止・複数同時録画 |
+| `W`  | `delayed-start`：配信開始を 20 秒待ってから録画を続ける | 配信開始待機・時間指定録画       |
+| `N`  | `normal`：すぐに録画を終えて正常終了する                | 履歴確認、予約の変更・取消       |
 
 #### 実 YouTube へ接続しないための決まり
 

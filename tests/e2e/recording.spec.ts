@@ -47,7 +47,7 @@ test.describe('録画', () => {
 		await expect(dashboardCard(page, '配信開始待ち')).toContainText('1 件');
 
 		// 模擬の配信が始まると録画に移る
-		await expect(row).toContainText('録画中', { timeout: 20_000 });
+		await expect(row).toContainText('録画中', { timeout: 35_000 });
 		await expect(dashboardCard(page, '配信開始待ち')).toContainText('0 件');
 		await expect(dashboardCard(page, '録画中')).toContainText('1 件');
 	});

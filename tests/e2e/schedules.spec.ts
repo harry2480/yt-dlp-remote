@@ -20,7 +20,7 @@ test.describe('予約', () => {
 		// 開始日時は分単位でしか指定できないため、少なくとも 10 秒後の次の分ちょうどにする
 		const startAt = new Date(Math.ceil((Date.now() + 10_000) / 60_000) * 60_000);
 		const waitMs = startAt.getTime() - Date.now();
-		test.setTimeout(waitMs + 60_000);
+		test.setTimeout(waitMs + 90_000);
 		const videoId = uniqueVideoId('delayedStart');
 		const scheduledAt = toTokyoLocal(startAt);
 
@@ -35,7 +35,7 @@ test.describe('予約', () => {
 		await openFromMenu(page, 'ホーム');
 		const active = activeRecordingRow(page, videoId);
 		await expect(active).toContainText('配信開始待ち', { timeout: waitMs + 10_000 });
-		await expect(active).toContainText('録画中', { timeout: 20_000 });
+		await expect(active).toContainText('録画中', { timeout: 35_000 });
 
 		await openFromMenu(page, '予約');
 		await expect(row).toContainText('実行済み');

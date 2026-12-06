@@ -12,7 +12,7 @@ test.describe('ストレージ', () => {
 		await openFromMenu(page, '設定');
 		await expect(page.getByRole('heading', { name: '保存先と空き容量' })).toBeVisible();
 		await expect(page.getByText(RECORDINGS_DIR, { exact: true })).toBeVisible();
-		await expect(page.getByLabel('最低空き容量')).toHaveValue('10');
+		await expect(page.getByLabel('最低空き容量')).toHaveValue('1');
 
 		await page.goto('/recordings/new');
 		await expect(page.getByLabel('保存先')).toHaveValue(RECORDINGS_DIR);

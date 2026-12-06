@@ -4,7 +4,7 @@
 //   - 録画の動作を動画 ID の先頭 1 文字で切り替える。サーバーは子プロセスへ環境変数を引き継がない
 //     （§15）ため、MOCK_YTDLP_SCENARIO をここで決める
 //       L … long（止められるまで録画を続ける）
-//       W … delayed-start（配信開始を 8 秒待ってから、止められるまで録画を続ける）
+//       W … delayed-start（配信開始を 20 秒待ってから、止められるまで録画を続ける）
 //       それ以外 … normal（すぐに録画を終えて正常終了する）
 //
 // 起動: node mock-tool.mjs <yt-dlp | ffmpeg | ffprobe> [ツールへの引数...]
@@ -30,7 +30,7 @@ function selectScenario(url) {
 		case 'W':
 			return {
 				MOCK_YTDLP_SCENARIO: 'delayed-start',
-				MOCK_YTDLP_DELAY_MS: '8000',
+				MOCK_YTDLP_DELAY_MS: '20000',
 				MOCK_YTDLP_DURATION_MS: String(60 * 60_000),
 			};
 		default:

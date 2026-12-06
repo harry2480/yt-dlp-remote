@@ -5,12 +5,14 @@ import type {
 	RecordingDetailResponse,
 	RecordingResponse,
 	RecordingStatus,
+	ServerEvent,
 	SettingsResponse,
 } from '@app/shared';
 import { and, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
 import { events, recordingFiles, recordings } from '../../../src/database/schema';
+import { createEventBus } from '../../../src/events/event-bus';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
 import {
@@ -176,7 +178,14 @@ describe('録画ファイルの自動削除（§8.5）', () => {
 		const part = insertFile(id, { name: 'x.mp4.part', fileType: 'partial' });
 
 		const result = run();
-		expect(result).toEqual({ ran: true, deleted: 1, missing: 0, skipped: 0, failed: 0 });
+		expect(result).toEqual({
+			ran: true,
+			deleted: 1,
+			missing: 0,
+			skipped: 0,
+			failed: 0,
+			limited: false,
+		});
 		expect(existsSync(video.filePath)).toBe(false);
 		expect(fileRow(video.id)?.availabilityStatus).toBe('deleted');
 		expect(existsSync(leftover.filePath)).toBe(true);
@@ -195,7 +204,14 @@ describe('録画ファイルの自動削除（§8.5）', () => {
 			retentionDays: 30,
 		});
 		// 2 回目は何もしない
-		expect(run()).toEqual({ ran: true, deleted: 0, missing: 0, skipped: 0, failed: 0 });
+		expect(run()).toEqual({
+			ran: true,
+			deleted: 0,
+			missing: 0,
+			skipped: 0,
+			failed: 0,
+			limited: false,
+		});
 	});
 
 	it('削除しない録画：保持期間内・部分録画・中断・録画中・後処理中・保護付き・検証失敗', () => {
@@ -218,7 +234,14 @@ describe('録画ファイルの自動削除（§8.5）', () => {
 		});
 		kept.push(ok);
 
-		expect(run()).toEqual({ ran: true, deleted: 0, missing: 0, skipped: 0, failed: 0 });
+		expect(run()).toEqual({
+			ran: true,
+			deleted: 0,
+			missing: 0,
+			skipped: 0,
+			failed: 0,
+			limited: false,
+		});
 		for (const file of kept) {
 			expect(existsSync(file.filePath)).toBe(true);
 			expect(fileRow(file.id)?.availabilityStatus).toBe('available');
@@ -328,10 +351,91 @@ describe('録画ファイルの自動削除（§8.5）', () => {
 		expect(existsSync(file.filePath)).toBe(false);
 	});
 
+	it('1 回の実行で削除する件数に上限を設け、残りは次の実行に回す', () => {
+		enable({});
+		const files = [1, 2, 3].map(() => insertFile(insertRecording()));
+		const options = {
+			db: t.db,
+			storageRoot: root,
+			logger,
+			now: () => NOW,
+			maxDeletionsPerRun: 2,
+		};
+		expect(runAutoDelete(options)).toMatchObject({ ran: true, deleted: 2, limited: true });
+		expect(files.filter((f) => existsSync(f.filePath))).toHaveLength(1);
+		expect(runAutoDelete(options)).toMatchObject({ ran: true, deleted: 1, limited: false });
+		expect(files.filter((f) => existsSync(f.filePath))).toHaveLength(0);
+	});
+
+	it('既定の上限は 50 件', () => {
+		enable({});
+		const id = insertRecording();
+		for (let i = 0; i < 51; i += 1) insertFile(id);
+		expect(run()).toMatchObject({ ran: true, deleted: 50, limited: true });
+		expect(run()).toMatchObject({ ran: true, deleted: 1, limited: false });
+	});
+
+	it('削除できないファイルの警告（FILE_NOT_DELETABLE）は、定期実行の間で同じファイルにつき 1 回だけ出す', () => {
+		enable({});
+		const memory = createMemoryStream();
+		const id = insertRecording();
+		const file = insertFile(id, { create: false, name: 'link.mp4' });
+		const outside = path.join(t.dir, 'outside.mp4');
+		writeFileSync(outside, 'keep');
+		symlinkSync(outside, file.filePath);
+		const scheduler = createAutoDeleteScheduler({
+			db: t.db,
+			storageRoot: root,
+			logger: createLogger({ destination: memory.stream }),
+			now: () => NOW,
+		});
+		expect(scheduler.check()).toMatchObject({ ran: true, skipped: 1 });
+		expect(scheduler.check()).toMatchObject({ ran: true, skipped: 1 });
+		const warnings = memory
+			.lines()
+			.filter((line) => line.errorCode === 'FILE_NOT_DELETABLE' && line.fileId === file.id);
+		expect(warnings).toHaveLength(1);
+		expect(readFileSync(outside, 'utf8')).toBe('keep');
+	});
+
+	it('ファイルを削除した録画は、既存の recording.completed を SSE へ送る（画面が取り直す）', () => {
+		enable({});
+		const deleted = insertRecording();
+		insertFile(deleted);
+		const kept = insertRecording({ protected: true });
+		insertFile(kept);
+		const published: ServerEvent[] = [];
+		runAutoDelete({
+			db: t.db,
+			storageRoot: root,
+			logger,
+			now: () => NOW,
+			publish: (event) => published.push(event),
+		});
+		expect(published).toEqual([
+			{ type: 'recording.completed', data: { recordingId: deleted, status: 'completed' } },
+		]);
+	});
+
 	describe('保護の API（PATCH /recordings/:id）', () => {
+		let published: ServerEvent[] = [];
 		function setup() {
-			return createApp({ db: t.db, logger, storageRoot: root });
+			const eventBus = createEventBus();
+			published = [];
+			eventBus.subscribe((event) => published.push(event));
+			return createApp({ db: t.db, logger, storageRoot: root, eventBus });
 		}
+
+		it('保護を変えたら今の状態の recording.* を SSE へ送る。変わらなければ送らない', async () => {
+			const app = setup();
+			const id = insertRecording();
+			await patch(app, id, { protected: true });
+			expect(published).toEqual([
+				{ type: 'recording.completed', data: { recordingId: id, status: 'completed' } },
+			]);
+			await patch(app, id, { protected: true });
+			expect(published).toHaveLength(1);
+		});
 
 		async function patch(app: ReturnType<typeof setup>, id: string, body: unknown) {
 			const res = await app.request(`/api/v1/recordings/${id}`, {

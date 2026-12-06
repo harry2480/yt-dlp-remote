@@ -224,9 +224,9 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 - `PATCH /recordings/:id`（`{ "protected": true }`）：録画に保護を付け外しし、`200` と録画（一覧と同じ形）を返します（要件定義 §8.5）。
   - 変えられるのは `protected` だけです。ほかの項目・未知の項目・真偽値でない値には `400`（`VALIDATION_ERROR`）、無い録画には `404`（`RECORDING_NOT_FOUND`）を返します。
   - どの状態の録画にも付けられます（録画中に付けておけば、終わった後も自動削除しません）。保護は手動のファイル削除・履歴削除を止めません。
-  - 値が変わったときだけ `recording.protected` / `recording.unprotected` イベントを記録します。同じ値を再送しても同じ応答を返します。
+  - 値が変わったときだけ `recording.protected` / `recording.unprotected` イベントを記録し、SSE へ録画の今の状態の `recording.*`（`completed` なら `recording.completed`）を送ります。画面はそれで一覧・詳細を取り直します。§14.1 に種別の無い状態（`waiting`・`starting`・`processing`）では送りません。同じ値を再送しても同じ応答を返します。
   - セッションでのみ使えます（API トークンでは使えません）。
-- 録画ファイルの自動削除は、設定 `auto_delete_recordings`（既定 `false`）が有効なときだけ動きます。API はありません（サーバーが定期的に行います。[architecture.md](architecture.md) §8.2）。削除したファイルは `availabilityStatus` が `deleted` になり、録画のログに `recording.file_auto_deleted`（`payload` は `fileId`・`fileType`・`fileSize`・`retentionDays`）が残ります。録画の履歴は残ります。
+- 録画ファイルの自動削除は、設定 `auto_delete_recordings`（既定 `false`）が有効なときだけ動きます。API はありません（サーバーが定期的に行います。[architecture.md](architecture.md) §8.2）。削除したファイルは `availabilityStatus` が `deleted` になり、録画のログに `recording.file_auto_deleted`（`payload` は `fileId`・`fileType`・`fileSize`・`retentionDays`）が残ります。録画の履歴は残ります。ファイルを削除した録画については、SSE へ `recording.completed` をもう一度送ります。
 
 ## 4. 予約API
 

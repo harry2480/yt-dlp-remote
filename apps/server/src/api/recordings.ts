@@ -233,6 +233,9 @@ export function createRecordingRoutes(deps: RecordingRoutesDeps) {
 		const result = setRecordingProtection({ db: deps.db }, id, parsed.data.protected);
 		if (!result.ok) return notFound(c);
 		if (result.changed) {
+			// 他の画面に一覧・詳細を取り直させる。既存のイベント（今の状態の recording.*）を送る。
+			// §14.1 に種別の無い途中の状態（waiting・starting・processing）では送らない
+			publishStatus(id, result.recording.status);
 			c.get('logger')
 				.child({ category: 'recording', recordingId: id })
 				.info(

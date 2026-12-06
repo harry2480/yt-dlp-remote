@@ -181,6 +181,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		storageRoot: config.storageRoot,
 		logger: categoryLogger(logger, 'recording'),
 		activeRecordingIds: () => recordingWorker.activeRecordingIds(),
+		publish: eventBus.publish,
 	});
 	const scheduler = createScheduler({
 		db,

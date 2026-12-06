@@ -17,6 +17,13 @@ describe('eventEffect', () => {
 		});
 	});
 
+	it('保護の変更・自動削除で送られる recording.completed でも、録画の一覧・詳細を取り直す', () => {
+		// 詳細のクエリキーは RECORDINGS_KEY から始まるため、一覧と一緒に無効化される
+		expect(
+			eventEffect('recording.completed', { recordingId: 'r1', status: 'completed' }).invalidate,
+		).toContainEqual(RECORDINGS_KEY);
+	});
+
 	it('録画が終わったら進捗の表示を消す', () => {
 		for (const type of ['recording.completed', 'recording.failed']) {
 			expect(eventEffect(type, { recordingId: 'r1', status: 'failed' }).progress).toEqual({

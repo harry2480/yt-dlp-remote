@@ -1,6 +1,8 @@
+import type { ServerEvent } from '@app/shared';
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { recordingFiles, recordings } from '../database/schema';
+import { recordingStatusEvent } from '../events/recording-events';
 import { autoDeleteCutoff, decideAutoDelete } from '../storage/auto-delete-policy';
 import { autoDeleteRecordingFile, storageReachable } from './recording-history';
 import { readSettings } from './settings-service';
@@ -27,11 +29,37 @@ type AutoDeleteDeps = {
 	newId?: () => string;
 	/** 録画ワーカーが扱っている録画ジョブの ID。念のため、これらのファイルは消さない */
 	activeRecordingIds?: () => Iterable<string>;
+	/**
+	 * 状態の変化を SSE へ流す（§14）。ファイルを削除した録画について、既存の recording.completed を
+	 * もう一度送り、画面に一覧・詳細を取り直させる（新しいイベント種別は作らない）
+	 */
+	publish?: (event: ServerEvent) => void;
+	/** 1 回の実行で削除するファイルの上限。省略時は MAX_DELETIONS_PER_RUN */
+	maxDeletionsPerRun?: number;
+	/**
+	 * FILE_NOT_DELETABLE を警告したファイルの ID。同じファイルの警告は 1 回だけ出す（毎時出し続けない）。
+	 * 定期実行ではプロセスの間ずっと同じものを渡す。省略すると、その実行の中だけで数える
+	 */
+	warnedNotDeletable?: Set<string>;
 };
+
+/**
+ * 1 回の実行で削除するファイルの上限。削除は同期処理でイベントループを止めるため、
+ * 一度に大量に消さず、残りは次の実行（1 時間後）に回す
+ */
+const MAX_DELETIONS_PER_RUN = 50;
 
 type AutoDeleteRunResult =
 	| { ran: false; reason: 'disabled' | 'storage_unreachable' }
-	| { ran: true; deleted: number; missing: number; skipped: number; failed: number };
+	| {
+			ran: true;
+			deleted: number;
+			missing: number;
+			skipped: number;
+			failed: number;
+			/** 上限に達して、残りを次の実行に回した */
+			limited: boolean;
+	  };
 
 /**
  * 使える動画ファイルが残っている録画か。drizzle は単一テーブルの select で列名からテーブル名を省くため、
@@ -79,8 +107,21 @@ export function runAutoDelete(deps: AutoDeleteDeps): AutoDeleteRunResult {
 		.orderBy(asc(recordings.finishedAt), asc(recordings.id))
 		.all();
 
-	const result = { ran: true as const, deleted: 0, missing: 0, skipped: 0, failed: 0 };
+	const maxDeletions = deps.maxDeletionsPerRun ?? MAX_DELETIONS_PER_RUN;
+	const warned = deps.warnedNotDeletable ?? new Set<string>();
+	const result = {
+		ran: true as const,
+		deleted: 0,
+		missing: 0,
+		skipped: 0,
+		failed: 0,
+		limited: false,
+	};
 	for (const recording of candidates) {
+		if (result.deleted >= maxDeletions) {
+			result.limited = true;
+			break;
+		}
 		if (active.has(recording.id)) continue;
 		const files = deps.db
 			.select()
@@ -89,7 +130,12 @@ export function runAutoDelete(deps: AutoDeleteDeps): AutoDeleteRunResult {
 			.all();
 		const decision = decide(recording, files);
 		if (!decision.eligible) continue;
+		let changed = false;
 		for (const fileId of decision.fileIds) {
+			if (result.deleted >= maxDeletions) {
+				result.limited = true;
+				break;
+			}
 			try {
 				const outcome = autoDeleteRecordingFile(
 					{ db: deps.db, storageRoot: deps.storageRoot, now: () => now, newId: deps.newId },
@@ -102,6 +148,7 @@ export function runAutoDelete(deps: AutoDeleteDeps): AutoDeleteRunResult {
 					},
 					{ retentionDays },
 				);
+				if (outcome === 'deleted' || outcome === 'missing') changed = true;
 				if (outcome === 'deleted') {
 					result.deleted += 1;
 					deps.logger.info(
@@ -116,7 +163,8 @@ export function runAutoDelete(deps: AutoDeleteDeps): AutoDeleteRunResult {
 					);
 				} else {
 					result.skipped += 1;
-					if (outcome === 'not_deletable') {
+					if (outcome === 'not_deletable' && !warned.has(fileId)) {
+						warned.add(fileId);
 						deps.logger.warn(
 							{ recordingId: recording.id, fileId, errorCode: 'FILE_NOT_DELETABLE' },
 							'削除できる場所にない、または差し替えられたファイルのため、自動削除しませんでした',
@@ -131,6 +179,10 @@ export function runAutoDelete(deps: AutoDeleteDeps): AutoDeleteRunResult {
 				);
 			}
 		}
+		if (changed) {
+			const event = recordingStatusEvent(recording.id, recording.status);
+			if (event) deps.publish?.(event);
+		}
 	}
 	return result;
 }
@@ -142,10 +194,12 @@ export function runAutoDelete(deps: AutoDeleteDeps): AutoDeleteRunResult {
 export function createAutoDeleteScheduler(deps: AutoDeleteDeps & { intervalMs?: number }) {
 	const intervalMs = deps.intervalMs ?? 60 * 60 * 1_000;
 	let timer: NodeJS.Timeout | undefined;
+	// 削除できないファイルの警告は、プロセスの間で 1 回だけ出す
+	const warnedNotDeletable = deps.warnedNotDeletable ?? new Set<string>();
 
 	function check(): AutoDeleteRunResult | undefined {
 		try {
-			return runAutoDelete(deps);
+			return runAutoDelete({ ...deps, warnedNotDeletable });
 		} catch (error) {
 			deps.logger.error(
 				{ err: error, errorCode: 'AUTO_DELETE_FAILED' },

@@ -14,6 +14,11 @@ export type SystemInfoResponse = {
 	power: PowerStatusResponse | null;
 	/** Tailscale の状態（§11.5・§22.3）。調べない構成では null */
 	tailscale: TailscaleStatusResponse | null;
+	/**
+	 * 公開オリジン（YTLR_PUBLIC_ORIGIN）を設定しているか（§15.4）。
+	 * 未設定だと変更系の要求の Origin を Host ヘッダーと比べるため、DNS リバインディングに弱い
+	 */
+	publicOriginConfigured: boolean;
 };
 
 /**

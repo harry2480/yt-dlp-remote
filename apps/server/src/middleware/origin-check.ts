@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
 import { errorResponse } from '../api/errors';
-import { categoryLogger } from '../logging/logger';
+import { type AppLogger, categoryLogger } from '../logging/logger';
 import type { RequestIdVariables } from './request-id';
 
 /**
@@ -18,6 +18,23 @@ type OriginCheckOptions = {
 	 */
 	allowedOrigins?: readonly string[];
 };
+
+/**
+ * 公開オリジンが未設定なら、起動時に security カテゴリで警告を残す（§15.4）。
+ * 未設定だと Origin を Host ヘッダーと比べるため、DNS リバインディングで Mac 上のブラウザを踏み台に
+ * POST /auth/login を送られ、ログインの試行制限で締め出されうる
+ */
+export function warnIfPublicOriginMissing(
+	logger: AppLogger,
+	allowedOrigins: readonly string[],
+): boolean {
+	if (allowedOrigins.length > 0) return false;
+	categoryLogger(logger, 'security').warn(
+		{ errorCode: 'PUBLIC_ORIGIN_NOT_SET' },
+		'公開オリジン（YTLR_PUBLIC_ORIGIN）が設定されていません。Origin を Host ヘッダーと比べるため DNS リバインディングを防げません。Tailscale で公開する場合は https://<Mac の名前>.<tailnet>.ts.net を設定してください',
+	);
+	return true;
+}
 
 export function originCheckMiddleware(
 	options: OriginCheckOptions = {},

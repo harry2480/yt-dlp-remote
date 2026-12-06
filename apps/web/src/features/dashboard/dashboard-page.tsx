@@ -16,7 +16,7 @@ import {
 	useStorageStatus,
 	useSystemInfo,
 } from './queries';
-import { TailscaleStatus, tailscaleNeedsAttention } from './tailscale-status';
+import { TailscaleCardBody, tailscaleCardNeedsAttention } from './tailscale-status';
 
 /** 失敗として目立たせるステータス */
 const FAILED_STATUSES = new Set(['failed', 'interrupted', 'missed']);
@@ -118,11 +118,10 @@ function SleepCard() {
 function TailscaleCard() {
 	const system = useSystemInfo();
 	if (!system.data) return <Card title="Tailscale">{loadingText(system.isError)}</Card>;
-	const status = system.data.tailscale;
-	if (!status) return <Card title="Tailscale">確認できません</Card>;
+	const { tailscale, publicOriginConfigured } = system.data;
 	return (
-		<Card title="Tailscale" alert={tailscaleNeedsAttention(status)}>
-			<TailscaleStatus status={status} />
+		<Card title="Tailscale" alert={tailscaleCardNeedsAttention(tailscale, publicOriginConfigured)}>
+			<TailscaleCardBody status={tailscale} publicOriginConfigured={publicOriginConfigured} />
 		</Card>
 	);
 }

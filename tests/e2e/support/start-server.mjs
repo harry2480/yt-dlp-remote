@@ -153,6 +153,8 @@ try {
 			YTLR_YTDLP_PATH: tools.ytDlp,
 			YTLR_FFMPEG_PATH: tools.ffmpeg,
 			YTLR_FFPROBE_PATH: tools.ffprobe,
+			// 録画ワーカーと /metadata/resolve が実 YouTube の oEmbed へ問い合わせないようにする
+			YTLR_METADATA_LOOKUP: 'off',
 		},
 	});
 	child.once('error', (error) => fail(`サーバーを起動できませんでした: ${error.message}`));

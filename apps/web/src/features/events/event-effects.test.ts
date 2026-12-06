@@ -24,6 +24,12 @@ describe('eventEffect', () => {
 		).toContainEqual(RECORDINGS_KEY);
 	});
 
+	it('録画の情報の更新（タイトルの取得など）では、録画の一覧・詳細だけを取り直し、進捗は消さない', () => {
+		expect(eventEffect('recording.updated', { recordingId: 'r1', status: 'recording' })).toEqual({
+			invalidate: [RECORDINGS_KEY],
+		});
+	});
+
 	it('録画が終わったら進捗の表示を消す', () => {
 		for (const type of ['recording.completed', 'recording.failed']) {
 			expect(eventEffect(type, { recordingId: 'r1', status: 'failed' }).progress).toEqual({

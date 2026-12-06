@@ -24,11 +24,10 @@ import { cn } from '@/lib/utils';
 import { FilePlayback } from './file-playback';
 import { StatusBadge } from './history-page';
 import { thumbnailFor } from './history-query';
+import { canStopRecording, confirmStop } from './stop-recording';
 
 const ACTIVE = new Set<string>(ACTIVE_RECORDING_STATUSES);
 const RETRYABLE = new Set(['failed', 'interrupted']);
-/** 停止を受け付けない未終了のステータス（停止処理中・ファイル処理中） */
-const NOT_STOPPABLE = new Set(['stopping', 'processing']);
 
 function errorMessage(error: unknown): string {
 	if (error instanceof UnreachableError) return 'Macに接続できないため、操作できませんでした。';
@@ -294,15 +293,16 @@ export function RecordingDetailPage() {
 			</div>
 
 			<div className="mt-4 flex flex-wrap gap-2">
-				{active && !NOT_STOPPABLE.has(recording.status) && (
+				{canStopRecording(recording.status) && (
 					<button
 						type="button"
 						disabled={action.isPending}
-						onClick={() => {
-							if (!window.confirm('録画を停止しますか？')) return;
-							removeHistory.reset();
-							action.mutate('stop');
-						}}
+						onClick={() =>
+							confirmStop(() => {
+								removeHistory.reset();
+								action.mutate('stop');
+							})
+						}
 						className="rounded-md border border-destructive/40 px-3 py-2 text-destructive text-sm disabled:opacity-50"
 					>
 						録画を停止

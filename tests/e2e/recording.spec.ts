@@ -35,6 +35,46 @@ test.describe('録画', () => {
 		await expect(recentResultRow(page, videoId)).toContainText('正常完了');
 	});
 
+	test('ホームの録画中の一覧から録画を停止する', async ({ loggedInPage: page }) => {
+		const videoId = uniqueVideoId('long');
+
+		await page.goto('/recordings/new');
+		await submitRecording(page, videoId, '即時録画');
+
+		await page.goto('/');
+		const row = activeRecordingRow(page, videoId);
+		await expect(row).toContainText('録画中');
+		// 見た目は「停止」。読み上げでは録画名（動画情報を取れないため動画 ID）を含む
+		const stopButton = row.getByRole('button', { name: `${videoId}を停止`, exact: true });
+		await expect(stopButton).toHaveText('停止');
+
+		let stopSent = false;
+		page.on('request', (request) => {
+			if (request.method() === 'POST' && request.url().endsWith('/stop')) stopSent = true;
+		});
+
+		// 確認を断ったら停止を送らない
+		page.once('dialog', (dialog) => dialog.dismiss());
+		await stopButton.click();
+		await expect(stopButton).toBeEnabled();
+		await expect(row).toContainText('録画中');
+		expect(stopSent).toBe(false);
+
+		const dialogMessage = new Promise<string>((resolve) => {
+			page.once('dialog', async (dialog) => {
+				await dialog.accept();
+				resolve(dialog.message());
+			});
+		});
+		await stopButton.click();
+		expect(await dialogMessage).toBe('録画を停止しますか？');
+		await expect.poll(() => stopSent).toBe(true);
+
+		await expect(activeRecordingRow(page, videoId)).toHaveCount(0, { timeout: 20_000 });
+		await expect(recentResultRow(page, videoId)).toContainText('正常完了');
+		await expect(dashboardCard(page, '録画中')).toContainText('0 件');
+	});
+
 	test('配信開始を待ってから録画を始める', async ({ loggedInPage: page }) => {
 		const videoId = uniqueVideoId('delayedStart');
 

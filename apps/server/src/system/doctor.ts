@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DEFAULT_SETTINGS, type Settings } from '@app/shared';
 import type { resolveServerConfig } from '../config/server-config';
 import { type DatabaseHandle, hasPendingMigrations } from '../database/client';
+import { resolveLogDirectories } from '../logging/log-files';
 import { maskString } from '../logging/mask';
 import { readSettings } from '../services/settings-service';
 import { readVolumeStats, type VolumeStats } from '../storage/capacity';
@@ -58,6 +59,8 @@ export type DoctorDeps = {
 	exists: (file: string) => boolean;
 	/** ファイルの所有者の uid。調べられなければ null */
 	ownerUid: (file: string) => number | null;
+	/** ログの置き場所（YTLR_LOG_DIR など）。実行ユーザーの所有かを確かめる */
+	logDirectories: ReturnType<typeof resolveLogDirectories>;
 	readPowerSource: () => Promise<PowerSource>;
 	/** 開始時刻まで照合した、動いているサーバーの PID と、調べられなかった印があるか */
 	runningServers: () => Promise<{ pids: number[]; uncertain: boolean }>;
@@ -420,9 +423,21 @@ export function parseProcessUids(output: string): number[] | null {
 async function checkRunAsUser(deps: DoctorDeps): Promise<CheckResult> {
 	const label = '実行ユーザー';
 	const hint =
-		'サーバーを止め、ログインしている一般ユーザーで起動し直してください（sudo を付けない）。root の所有になったファイルは sudo chown -R $(id -un) <データディレクトリ> で戻せます';
-	const dataDirectory = path.dirname(deps.config.paths.databaseFile);
-	const foreign = [dataDirectory, deps.config.paths.databaseFile].filter((file) => {
+		'サーバーを止め、ログインしている一般ユーザーで起動し直してください（sudo を付けない）';
+	const { paths } = deps.config;
+	const logs = deps.logDirectories;
+	// root で動かした後に root の所有で残りやすい場所（データ・DB・バックアップ・実行時の状態・ログ）
+	const candidates = [
+		paths.dataRoot,
+		path.dirname(paths.databaseFile),
+		paths.databaseFile,
+		paths.backupsDirectory,
+		paths.runtimeDirectory,
+		logs.root,
+		logs.application,
+		logs.recordings,
+	];
+	const foreign = [...new Set(candidates)].filter((file) => {
 		if (!deps.exists(file)) return false;
 		const owner = deps.ownerUid(file);
 		return owner !== null && owner !== deps.uid;
@@ -432,7 +447,7 @@ async function checkRunAsUser(deps: DoctorDeps): Promise<CheckResult> {
 			label,
 			status: 'fail',
 			detail: `ほかのユーザー（root など）の所有です: ${foreign.join('、')}`,
-			hint,
+			hint: `サーバーを止めてから、sudo chown -R $(id -un) ${foreign.join(' ')} で所有者を戻してください。そのあと一般ユーザーで起動し直してください（sudo を付けない）`,
 		};
 	}
 	const { pids, uncertain } = await deps.runningServers();
@@ -621,6 +636,7 @@ export function defaultDoctorDeps(
 			}
 		},
 		exists: existsSync,
+		logDirectories: resolveLogDirectories(),
 		ownerUid: (file) => {
 			try {
 				return statSync(file).uid;

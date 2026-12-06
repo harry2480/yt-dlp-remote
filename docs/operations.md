@@ -338,7 +338,7 @@ scripts/doctor/doctor.sh          # または pnpm --filter server run doctor
   - Tailscale：接続しているか。Tailscale Serve がこのサーバーのポートを公開しているか（未設定なら注意と `tailscale serve --bg <ポート>` の案内）。Tailscale Funnel が無効か（有効なら失敗）。Tailnet 上の名前や IP アドレスは表示しない
   - Web サーバー：ヘルスチェック（`/api/v1/health`）に応答するか
   - LaunchAgent：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist` が登録され、動いているか
-  - 実行ユーザー：データディレクトリと DB が診断を実行したユーザーの所有か（root などほかのユーザーの所有なら失敗と `chown` の案内）。動いているサーバーが root で動いていないか（`ps -o uid=`）
+  - 実行ユーザー：データのルート・`database/`・DB・`backups/`・`runtime/`・ログのディレクトリ（`application/`・`recordings/` を含む）が診断を実行したユーザーの所有か（root などほかのユーザーの所有なら失敗と、該当するパスを並べた `chown` の案内）。動いているサーバーが root で動いていないか（`ps -o uid=`）
   - スリープ防止：設定・電源・録画と予約の状況から防ぐべきかを判定し、caffeinate の状態と合っているか（サーバーが止まっていれば省略）
 
 ## 10. Discord 通知

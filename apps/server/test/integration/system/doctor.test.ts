@@ -5,6 +5,7 @@ import { createSession } from '../../../src/auth/session';
 import { resolveServerConfig } from '../../../src/config/server-config';
 import { openDatabaseReadOnly } from '../../../src/database/client';
 import { settings } from '../../../src/database/schema';
+import { resolveLogDirectories } from '../../../src/logging/log-files';
 import type { DependencyChecker } from '../../../src/system/dependencies';
 import { type DoctorDeps, formatReport, runDoctor } from '../../../src/system/doctor';
 import { createTempDatabase } from '../../helpers/temp-database';
@@ -137,6 +138,7 @@ describe('診断（doctor）', () => {
 			volumeStats: () => ({ totalBytes: 500 * 1024 ** 3, freeBytes: 200 * 1024 ** 3 }),
 			writable: () => true,
 			ownerUid: () => 501,
+			logDirectories: resolveLogDirectories({ YTLR_LOG_DIR: path.join(database.dir, 'logs') }),
 			exists: (file) =>
 				file === storageRoot || file === '/usr/local/bin/tailscale' || file === plist,
 			readPowerSource: async () => ({ onBattery: false, batteryPercent: null }),
@@ -342,17 +344,36 @@ describe('診断（doctor）', () => {
 			hint: expect.stringContaining('sudo を付けない'),
 		});
 
-		const dataDirectory = path.dirname(base.config.paths.databaseFile);
-		const rootOwned = await runDoctor({
+		const { paths } = base.config;
+		const logs = base.logDirectories;
+		for (const owned of [
+			paths.dataRoot,
+			path.dirname(paths.databaseFile),
+			paths.databaseFile,
+			paths.backupsDirectory,
+			paths.runtimeDirectory,
+			logs.root,
+			logs.application,
+			logs.recordings,
+		]) {
+			const rootOwned = await runDoctor({
+				...base,
+				exists: (file) => file === owned || base.exists(file),
+				ownerUid: (file) => (file === owned ? 0 : 501),
+			});
+			const result = rootOwned.find((item) => item.label === '実行ユーザー');
+			expect(result, owned).toMatchObject({
+				status: 'fail',
+				detail: expect.stringContaining(owned),
+				hint: expect.stringContaining(`chown -R $(id -un) ${owned}`),
+			});
+		}
+		// 存在しないパスや、自分の所有のものは問題にしない
+		const own = await runDoctor({
 			...base,
-			exists: (file) => file === dataDirectory || base.exists(file),
-			ownerUid: (file) => (file === dataDirectory ? 0 : 501),
+			exists: (file) => file === paths.runtimeDirectory || base.exists(file),
 		});
-		expect(rootOwned.find((result) => result.label === '実行ユーザー')).toMatchObject({
-			status: 'fail',
-			detail: expect.stringContaining(dataDirectory),
-			hint: expect.stringContaining('chown'),
-		});
+		expect(own.find((result) => result.label === '実行ユーザー')?.status).toBe('ok');
 
 		const stopped = await runDoctor(
 			makeDeps({ runningServers: async () => ({ pids: [], uncertain: false }) }),

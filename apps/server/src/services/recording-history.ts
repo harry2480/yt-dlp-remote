@@ -490,7 +490,10 @@ function isInDeletableDirectory(storageRoot: string, filePath: string): boolean 
  * 検証したファイルを削除する（§15.7）。検証から削除までの間に、途中のディレクトリをシンボリックリンクに
  * 差し替えられたり、ファイルを入れ替えられたりしていないかを、削除の直前に確かめ直す。
  * 許可ディレクトリの中かを確かめ直し、lstat の dev/ino を検証時のものと照合する（配信側の recording-file-access.ts と同じ照合）。
- * 一致しなければ削除せず changed を返す。照合の時点で無くなっていれば missing
+ * 一致しなければ削除せず changed を返す。照合の時点で無くなっていれば missing。
+ * これは差し替えられる隙を狭める対策で、隙はゼロにはならない。最後の lstat と unlinkSync の間に差し替えられると
+ * 防げない（Node.js にはディレクトリを開いたまま消す unlinkat が無い）。悪用には保存先（0700）に書き込める
+ * 同じユーザーの権限が要り、脅威モデルの外とみなす
  */
 export function unlinkVerifiedFile(
 	storageRoot: string,

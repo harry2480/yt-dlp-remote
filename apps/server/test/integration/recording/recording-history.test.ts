@@ -1,5 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type {
 	RecordingDetailResponse,
@@ -19,6 +30,7 @@ import {
 } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
+import { unlinkVerifiedFile } from '../../../src/services/recording-history';
 import { evaluateCapacity } from '../../../src/storage/capacity';
 import { ensureStorageLayout } from '../../../src/storage/layout';
 import { createRecordingWorker, type RecordingWorker } from '../../../src/workers/recording-worker';
@@ -661,5 +673,74 @@ describe('録画の一覧・再実行・削除 API', () => {
 			const res = await send(setup(), 'GET', `/api/v1/recordings/${randomUUID()}/logs`);
 			expect(res.status).toBe(404);
 		});
+	});
+});
+
+describe('録画ファイルの削除の直前の照合（unlinkVerifiedFile、§15.7）', () => {
+	let base: string;
+	let root: string;
+	let directory: string;
+	let target: string;
+
+	beforeEach(() => {
+		base = mkdtempSync(path.join(tmpdir(), 'ytlr-unlink-'));
+		root = path.join(base, 'root');
+		ensureStorageLayout(root);
+		directory = path.join(root, 'recordings', 'rec-1');
+		mkdirSync(directory);
+		target = path.join(directory, 'video.mp4');
+		writeFileSync(target, 'original');
+	});
+
+	afterEach(() => {
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	it('検証時と同じファイルなら削除する', () => {
+		expect(unlinkVerifiedFile(root, target, lstatSync(target))).toBe('deleted');
+		expect(existsSync(target)).toBe(false);
+	});
+
+	it('検証の後に途中のディレクトリを保存先の外へのシンボリックリンクに差し替えられたら、削除しない', () => {
+		const verified = lstatSync(target);
+		const outside = path.join(base, 'outside');
+		mkdirSync(outside);
+		writeFileSync(path.join(outside, 'video.mp4'), 'outside');
+		renameSync(directory, path.join(root, 'recordings', 'moved'));
+		symlinkSync(outside, directory);
+
+		expect(unlinkVerifiedFile(root, target, verified)).toBe('changed');
+		expect(readFileSync(path.join(outside, 'video.mp4'), 'utf8')).toBe('outside');
+	});
+
+	it('検証の後に途中のディレクトリを保存先の中の別のディレクトリへのリンクに差し替えられたら（dev/ino が違えば）、削除しない', () => {
+		const verified = lstatSync(target);
+		const otherDirectory = path.join(root, 'partial', 'rec-2');
+		mkdirSync(otherDirectory);
+		writeFileSync(path.join(otherDirectory, 'video.mp4'), 'other');
+		renameSync(directory, path.join(root, 'recordings', 'moved'));
+		symlinkSync(otherDirectory, directory);
+
+		expect(unlinkVerifiedFile(root, target, verified)).toBe('changed');
+		expect(readFileSync(path.join(otherDirectory, 'video.mp4'), 'utf8')).toBe('other');
+		expect(readFileSync(path.join(root, 'recordings', 'moved', 'video.mp4'), 'utf8')).toBe(
+			'original',
+		);
+	});
+
+	it('検証の後に同じパスのファイルを入れ替えられたら、削除しない', () => {
+		const verified = lstatSync(target);
+		const replacement = path.join(directory, 'replacement.mp4');
+		writeFileSync(replacement, 'replacement');
+		renameSync(replacement, target);
+
+		expect(unlinkVerifiedFile(root, target, verified)).toBe('changed');
+		expect(readFileSync(target, 'utf8')).toBe('replacement');
+	});
+
+	it('照合の時点で無くなっていれば missing', () => {
+		const verified = lstatSync(target);
+		rmSync(target);
+		expect(unlinkVerifiedFile(root, target, verified)).toBe('missing');
 	});
 });

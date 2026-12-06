@@ -430,33 +430,17 @@ export function deleteRecordingFile(
 	}
 
 	// 削除前の対象検証（§15.7）：許可ディレクトリの中の、シンボリックリンクでない通常ファイルだけ
-	const allowed = DELETABLE_DIRECTORIES.some((directory) => {
-		try {
-			assertWithinRoot(path.join(deps.storageRoot, directory), file.filePath);
-			return true;
-		} catch (error) {
-			// 保存先のディレクトリが無い場合も、その場所のファイルではないとみなす
-			if (
-				error instanceof PathOutsideRootError ||
-				(error as NodeJS.ErrnoException).code === 'ENOENT'
-			) {
-				return false;
-			}
-			throw error;
-		}
-	});
-	if (!allowed) return { ok: false, error: 'not_deletable' };
+	if (!isInDeletableDirectory(deps.storageRoot, file.filePath)) {
+		return { ok: false, error: 'not_deletable' };
+	}
 	const stat = lstatSync(file.filePath, { throwIfNoEntry: false });
 	if (stat && !stat.isFile()) return { ok: false, error: 'not_deletable' };
 
 	let missing = !stat;
 	if (stat) {
-		try {
-			unlinkSync(file.filePath);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-			missing = true;
-		}
+		const removed = unlinkVerifiedFile(deps.storageRoot, file.filePath, stat);
+		if (removed === 'changed') return { ok: false, error: 'not_deletable' };
+		missing = removed === 'missing';
 	}
 	const updated = { ...file, availabilityStatus: DELETED, updatedAt: now };
 	deps.db.transaction((tx) => {
@@ -481,6 +465,54 @@ export function deleteRecordingFile(
 		alreadyDeleted: false,
 		missing,
 	};
+}
+
+/** 許可ディレクトリ（recordings/・partial/）の中にあるか。シンボリックリンクによる逸脱も含めて確かめる */
+function isInDeletableDirectory(storageRoot: string, filePath: string): boolean {
+	return DELETABLE_DIRECTORIES.some((directory) => {
+		try {
+			assertWithinRoot(path.join(storageRoot, directory), filePath);
+			return true;
+		} catch (error) {
+			// 保存先のディレクトリが無い場合も、その場所のファイルではないとみなす
+			if (
+				error instanceof PathOutsideRootError ||
+				(error as NodeJS.ErrnoException).code === 'ENOENT'
+			) {
+				return false;
+			}
+			throw error;
+		}
+	});
+}
+
+/**
+ * 検証したファイルを削除する（§15.7）。検証から削除までの間に、途中のディレクトリをシンボリックリンクに
+ * 差し替えられたり、ファイルを入れ替えられたりしていないかを、削除の直前に確かめ直す。
+ * 許可ディレクトリの中かを確かめ直し、lstat の dev/ino を検証時のものと照合する（配信側の recording-file-access.ts と同じ照合）。
+ * 一致しなければ削除せず changed を返す。照合の時点で無くなっていれば missing。
+ * これは差し替えられる隙を狭める対策で、隙はゼロにはならない。最後の lstat と unlinkSync の間に差し替えられると
+ * 防げない（Node.js にはディレクトリを開いたまま消す unlinkat が無い）。悪用には保存先（0700）に書き込める
+ * 同じユーザーの権限が要り、脅威モデルの外とみなす
+ */
+export function unlinkVerifiedFile(
+	storageRoot: string,
+	filePath: string,
+	verified: { dev: number; ino: number },
+): 'deleted' | 'missing' | 'changed' {
+	if (!isInDeletableDirectory(storageRoot, filePath)) return 'changed';
+	const current = lstatSync(filePath, { throwIfNoEntry: false });
+	if (!current) return 'missing';
+	if (!current.isFile() || current.dev !== verified.dev || current.ino !== verified.ino) {
+		return 'changed';
+	}
+	try {
+		unlinkSync(filePath);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+		return 'missing';
+	}
+	return 'deleted';
 }
 
 /** 録画ログの件数の上限（新しいものから返す） */

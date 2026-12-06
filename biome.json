@@ -41,6 +41,8 @@
 			"!**/.next",
 			"!**/dist",
 			"!**/coverage",
+			"!**/test-results",
+			"!**/playwright-report",
 			"!**/prisma/generated",
 			"!**/.claude",
 			"!**/database/migrations"

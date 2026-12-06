@@ -1,6 +1,6 @@
 import type { PowerStatusResponse, RecordingResponse } from '@app/shared';
 import { CalendarPlus, CircleAlert, Radio } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
 import { useRecordingProgress } from '@/features/events/use-server-events';
@@ -21,24 +21,34 @@ import { TailscaleCardBody, tailscaleCardNeedsAttention } from './tailscale-stat
 /** 失敗として目立たせるステータス */
 const FAILED_STATUSES = new Set(['failed', 'interrupted', 'missed']);
 
+/** 見出しと値の組。支援技術で「録画中 2 件」のように見出しと値を結び付けて読めるよう、group にする */
 function Card({ title, children, alert }: { title: string; children: ReactNode; alert?: boolean }) {
+	const titleId = useId();
 	return (
+		// biome-ignore lint/a11y/useSemanticElements: 入力欄ではないため、フォームの入力をまとめる fieldset は使わない
 		<div
+			role="group"
+			aria-labelledby={titleId}
 			className={cn(
 				'rounded-card border bg-card p-4 text-card-foreground',
 				alert && 'border-destructive/50 bg-destructive/5',
 			)}
 		>
-			<p className="text-muted-foreground text-xs">{title}</p>
+			<p id={titleId} className="text-muted-foreground text-xs">
+				{title}
+			</p>
 			<div className="mt-1 font-medium">{children}</div>
 		</div>
 	);
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
+	const titleId = useId();
 	return (
-		<section className="mt-6">
-			<h2 className="mb-2 font-bold text-base">{title}</h2>
+		<section aria-labelledby={titleId} className="mt-6">
+			<h2 id={titleId} className="mb-2 font-bold text-base">
+				{title}
+			</h2>
 			{children}
 		</section>
 	);

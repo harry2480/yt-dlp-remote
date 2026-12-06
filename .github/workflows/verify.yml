@@ -13,7 +13,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7
@@ -27,4 +27,32 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # E2E（pnpm verify に含む）で使う Chromium。ブラウザはバージョンごとにキャッシュし、
+      # ヘッドレス用のシェルだけを入れて取得量を抑える。OS のライブラリはキャッシュできないため毎回入れる
+      - name: Playwright のバージョンを調べる
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Playwright のブラウザのキャッシュ
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-shell
+      - name: Chromium を入れる
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Chromium が使う OS のライブラリを入れる
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps chromium-headless-shell
+
       - run: pnpm verify
+
+      - name: E2E の結果を保存する
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.workflow }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

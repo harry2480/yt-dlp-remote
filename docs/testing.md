@@ -53,6 +53,8 @@
 - オフライン状態の表示
 - 複数同時録画
 
+スマートフォン相当の画面は、Playwright の `iPhone 13` の端末設定（画面 390×664、タッチ操作、モバイルの User-Agent）を Chromium で動かして再現します。実行方法と構成は §5.2 を参照してください。
+
 ## 2. 模擬録画エンジン（§24.5）
 
 実際のYouTubeへのアクセスを必要としない模擬録画エンジンを実装し、テストで使います。次の状況を再現できるようにします。
@@ -67,6 +69,7 @@
 - 長時間実行
 
 実装は `apps/server/test/fixtures/mock-ytdlp.mjs` です。yt-dlp と同じ引数を受け取り、`MOCK_YTDLP_SCENARIO`（`normal` / `delayed-start` / `crash` / `network-error` / `long` / `ignore-sigint`）で動作を切り替えます。結合テストでは `test/helpers/mock-engine.ts` の `createMockEngine()` で録画エンジンとして使います。
+E2E では同じ模擬を `tests/e2e/support/mock-tool.mjs` から呼びます（§5.2）。
 
 CIで実際のYouTube配信を使った録画試験は行いません。実配信での試験は、権利上問題のないテスト配信を使って手動で行います。
 
@@ -96,22 +99,100 @@ GitHub Actionsで次を実行します。
 - 単体テスト
 - 結合テスト
 - ビルド
-- E2Eテスト
+- E2Eテスト（`pnpm verify` の中で実行する）
+
+E2E の Chromium は、Playwright のバージョンをキーに `~/.cache/ms-playwright` をキャッシュし、ヘッドレス用のシェル（`--only-shell`）だけを入れて取得量を抑えます。OS のライブラリはキャッシュできないため、毎回 `playwright install-deps` で入れます。失敗したときは `playwright-report/` と `test-results/`（トレース・スクリーンショット）を成果物として 7 日間残します。
 
 macOS固有の機能（launchd、Tailscale、Keychain、スリープ制御）はmacOS環境で別途検証します。
 
 ## 5. テストの配置
 
-| 種類                  | 置き場所                                     | 実行コマンド                            |
-| --------------------- | -------------------------------------------- | --------------------------------------- |
-| 単体テスト（server）  | `apps/server/src/**/*.test.ts`（対象と同居） | `pnpm --filter server test:unit`        |
-| 結合テスト（server）  | `apps/server/test/integration/**/*.test.ts`  | `pnpm --filter server test:integration` |
-| 単体テスト（shared）  | `packages/shared/src/**/*.test.ts`           | `pnpm --filter @app/shared test:unit`   |
-| E2E・共通フィクスチャ | `tests/e2e/`、`tests/fixtures/`              | 後続 Issue で整備                       |
+| 種類                 | 置き場所                                     | 実行コマンド                            |
+| -------------------- | -------------------------------------------- | --------------------------------------- |
+| 単体テスト（server） | `apps/server/src/**/*.test.ts`（対象と同居） | `pnpm --filter server test:unit`        |
+| 結合テスト（server） | `apps/server/test/integration/**/*.test.ts`  | `pnpm --filter server test:integration` |
+| 単体テスト（shared） | `packages/shared/src/**/*.test.ts`           | `pnpm --filter @app/shared test:unit`   |
+| E2E                  | `tests/e2e/{機能名}.spec.ts`                 | `pnpm test:e2e`                         |
 
 ### 5.1 結合テストの DB
 
 結合テストは `apps/server/test/helpers/temp-database.ts` でテストごとに一時ディレクトリへ SQLite を作り、マイグレーションを適用してから使います。利用者の DB（`~/Library/Application Support/YouTubeLiveRecorder/` など）には触れません。CI では `pnpm test:integration` を `pnpm verify` の後に実行します。
+
+### 5.2 E2E
+
+#### 前提
+
+初回（と `@playwright/test` の更新後）に Chromium を入れます。
+
+```sh
+pnpm exec playwright install chromium
+```
+
+#### 実行
+
+```sh
+pnpm test:e2e                                            # すべて（pnpm verify にも含む）
+pnpm exec playwright test tests/e2e --grep "予約"         # 名前で絞る
+pnpm exec playwright test tests/e2e/recording.spec.ts --headed  # ブラウザを表示して動かす
+pnpm exec playwright show-trace test-results/<テスト名>/trace.zip  # 失敗したテストのトレースを見る
+```
+
+1 回の実行は 1〜2 分です。時間指定録画のテストは、分単位の開始日時になるまで最大 70 秒ほど待ち、そのあと配信開始の模擬の待機（20 秒）を待ちます。
+
+#### 構成
+
+| ファイル                                   | 役割                                                                                                 |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `playwright.config.ts`                     | 端末（iPhone 13 相当・Chromium）、タイムゾーン（Asia/Tokyo）、サーバーの起動（`webServer`）          |
+| `tests/e2e/support/start-server.mjs`       | 一時ディレクトリを用意し、画面をビルドして、本番と同じ `node --import tsx src/main.ts` で起動する    |
+| `tests/e2e/support/mock-tool.mjs`          | 模擬の yt-dlp・FFmpeg・FFprobe（§2 の模擬を呼ぶ）。動画 ID の先頭 1 文字で録画の動作を選ぶ           |
+| `tests/e2e/support/configure-settings.mjs` | 起動前に一時 DB の設定を E2E 向けにする（最低空き容量）                                              |
+| `tests/e2e/support/environment.ts`         | ポート（空いているものを選ぶ。`YTLR_E2E_PORT` で固定）・一時ディレクトリ・テスト用の管理者パスワード |
+| `tests/e2e/support/fixtures.ts`            | 外部への通信の遮断、動画情報の取得の差し替え、ログインと後片付け                                     |
+| `tests/e2e/support/pages.ts`               | 画面の操作（ボトムナビ、録画・予約の登録、一覧の行の取り出し）                                       |
+
+サーバーの起動（`start-server.mjs`）は次のとおりです。本番の起動経路に E2E 専用の分岐は入れず、環境変数だけを差し替えます。
+
+1. 一時ディレクトリ（`$TMPDIR/ytlr-e2e-*`）に `data/`（DB・ログ、`YTLR_DATA_DIR`）・`recordings/`（`YTLR_RECORDINGS_DIR`）・`web/`（`YTLR_WEB_DIR`）・`bin/` を作る
+2. `bin/` に yt-dlp・ffmpeg・ffprobe のラッパーを書き、`YTLR_YTDLP_PATH` などに絶対パスで渡す。ラッパーは node を絶対パスで呼ぶ（サーバーは子プロセスの PATH を絞るため）
+3. 画面を `web/` へビルドする（`apps/web/dist` は動いている本番が配信している可能性があるため触らない）
+4. `set-admin-password --stdin` でテスト用の管理者パスワードを一時 DB に設定する
+5. `configure-settings.mjs` が本番と同じ設定サービスで、最低空き容量を設定できる最小値（1GB）にする。手元や CI の空きが少なくても録画を始められるようにするため
+6. サーバーを `127.0.0.1:<ポート>` で起動する。ポートは設定の読み込み時に空いているものを OS に選ばせ（`YTLR_E2E_PORT` を指定すればそれを使う）、別の worktree の E2E と同時に動かしてもぶつからないようにする。`YTLR_PUBLIC_ORIGIN` は `http://127.0.0.1:<ポート>`
+7. Playwright が終了の合図（SIGTERM）をプロセスグループに送ると、サーバーを止めて一時ディレクトリを消す
+
+Playwright の親プロセスが SIGKILL などで落ちると、サーバーや一時ディレクトリが残ることがあります。次で確かめて片付けます（一時ディレクトリには E2E のデータしか入っていません）。
+
+```sh
+pgrep -fl 'tests/e2e/support/start-server.mjs|src/main.ts'   # 残ったプロセスを探す
+ps eww <PID> | grep -o 'YTLR_DATA_DIR=[^ ]*'                  # E2E のサーバーなら ytlr-e2e-* を指す
+kill <PID>                                                    # SIGTERM で止める（サーバーは録画を止めてから終わる）
+ls -d "${TMPDIR:-/tmp}"/ytlr-e2e-*                           # 残った一時ディレクトリ。サーバーを止めてから消す
+```
+
+本番のサーバー（LaunchAgent）も `src/main.ts` で動くため、`pkill` でまとめて止めず、`YTLR_DATA_DIR` で E2E のサーバーだと確かめてから止めてください。
+
+模擬録画エンジンの動作は、テストで作る動画 ID（`uniqueVideoId()`）の先頭 1 文字で選びます。サーバーは秘密情報を渡さないよう子プロセスへ環境変数を引き継がない（要件定義 §15）ため、`MOCK_YTDLP_SCENARIO` はラッパーの中で決めます。
+
+| 先頭 | 動作                                                    | 使うテスト                       |
+| ---- | ------------------------------------------------------- | -------------------------------- |
+| `L`  | `long`：止められるまで録画を続ける                      | 即時録画・録画停止・複数同時録画 |
+| `W`  | `delayed-start`：配信開始を 20 秒待ってから録画を続ける | 配信開始待機・時間指定録画       |
+| `N`  | `normal`：すぐに録画を終えて正常終了する                | 履歴確認、予約の変更・取消       |
+
+#### 実 YouTube へ接続しないための決まり
+
+- サーバーの録画・依存ツールの確認は、すべて模擬のラッパーを呼ぶ
+- 画面から外部のオリジン（YouTube のサムネイルなど）への通信は、`page.route` で止める
+- 動画情報の取得（`POST /api/v1/metadata/resolve`）は、サーバーが YouTube の oEmbed を呼ぶため、ブラウザ側で「情報を取得できなかった」応答に差し替える（登録はできる。要件定義 §12.4）
+- Service Worker は止める（`page.route` で差し替えられなくなるため）
+
+#### 書き方
+
+- 置き場所は `tests/e2e/{機能名}.spec.ts`。ロケーターは `getByRole`・`getByLabel`・`getByText` を優先し、テスト専用の `data-testid` は使わない。足りないラベルは、アクセシビリティの改善として画面に足す
+- 作るデータは `uniqueVideoId()` で一意にする
+- 待ち合わせは `expect(...).toContainText()` などの web-first assertion で行い、固定の sleep は使わない
+- 録画の同時実行数の上限（既定 3）を共有する 1 つのサーバーを使うため、テストは 1 つずつ順に動かす。`loggedInPage` を使うと、テストの終わりに残った録画を止める
 
 ## 6. 完了の基準
 
@@ -121,5 +202,4 @@ macOS固有の機能（launchd、Tailscale、Keychain、スリープ制御）は
 
 ## 7. 未決事項
 
-- E2EのテストでPlaywrightを使う対象画面（スマートフォン幅の定義）
 - カバレッジの目標値

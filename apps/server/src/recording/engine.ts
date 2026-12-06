@@ -95,6 +95,20 @@ export function toolPath(executables: readonly (string | null | undefined)[]): s
 	return [...new Set([...directories, ...SYSTEM_PATH_DIRECTORIES])].join(':');
 }
 
+/**
+ * FFprobe が FFmpeg と別のディレクトリにあるか。yt-dlp は --ffmpeg-location に FFmpeg のファイルを渡すと、
+ * FFprobe を同じディレクトリのものに決め打ちする。別の場所だと、yt-dlp が使う FFprobe と
+ * サーバーが直接起動する FFprobe（YTLR_FFPROBE_PATH）が食い違う
+ */
+export function isFfprobeOutsideFfmpegDirectory(executables: {
+	ffmpeg?: string;
+	ffprobe?: string;
+}): boolean {
+	const { ffmpeg, ffprobe } = executables;
+	if (!ffmpeg || !ffprobe) return false;
+	return path.dirname(path.resolve(ffmpeg)) !== path.dirname(path.resolve(ffprobe));
+}
+
 /** yt-dlp・FFmpeg・FFprobe に渡す環境変数。許可リストの環境変数に、絞った PATH を使う */
 export function toolEnv(
 	executables: readonly (string | null | undefined)[],

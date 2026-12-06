@@ -46,9 +46,9 @@ function defaultRealPath(file: string): string | null {
 	}
 }
 
-/** バージョンを調べる引数。yt-dlp は利用者の設定ファイルを読まないようにする */
+/** バージョンを調べる引数。yt-dlp は利用者の設定ファイルとプラグインを読まないようにする（録画と同じ） */
 const VERSION_ARGS: Record<DependencyName, string[]> = {
-	'yt-dlp': ['--ignore-config', '--version'],
+	'yt-dlp': ['--ignore-config', '--no-plugin-dirs', '--version'],
 	ffmpeg: ['-hide_banner', '-version'],
 	ffprobe: ['-hide_banner', '-version'],
 };

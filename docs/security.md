@@ -100,10 +100,13 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 - `--no-plugin-dirs` を指定し、yt-dlp のプラグイン（`~/.yt-dlp-plugins`・設定ディレクトリの `plugins/`・Python パッケージとして入れたもの）を読み込ませません。`--ignore-config` ではプラグインの読み込みは止まりません。
   - `--no-plugin-dirs` は yt-dlp 2025.03.21 で入りました（プラグインを必要になったときに読み込む変更、yt-dlp #11305）。**対応する yt-dlp の最低の版は 2025.03.21** です。それより古い版はこのオプションを知らないため、録画の起動に失敗します。2026.08.19 で動作を確認しています。
 - yt-dlp が結合に使う FFmpeg は `--ffmpeg-location <YTLR_FFMPEG_PATH>` で渡し、サーバーが直接起動する FFmpeg と揃えます。FFmpeg が未設定のときは付けません（yt-dlp は下の絞った `PATH` から探します）。
+  - yt-dlp は FFprobe を、渡した FFmpeg と同じディレクトリのものに決め打ちします。**FFmpeg と FFprobe は同じディレクトリに置きます**（Homebrew の `ffmpeg` はそうなっています）。`YTLR_FFPROBE_PATH` が別のディレクトリを指していると、起動時のログ（`FFPROBE_DIRECTORY_MISMATCH`）と診断コマンドで注意を出します。
+- バージョンの確認（`--version`）でも、録画と同じく `--ignore-config`・`--no-plugin-dirs` を付けます。
 - 不要な環境変数を子プロセスに継承させません。
   - 引き継ぐのは許可リスト（`PATH`・`HOME`・`LANG`・`LC_ALL`・`LC_CTYPE`・`TMPDIR`・`TZ`）だけです（`recording/engine.ts`）。
   - yt-dlp・FFmpeg・FFprobe（録画、録画後の結合と検証、バージョンの確認）に渡す `PATH` は、利用者の `PATH` を引き継がず、設定した実行ファイルのディレクトリと `/usr/bin`・`/bin` だけにします。設定したディレクトリを先に置きます。zipapp 版の yt-dlp（`#!/usr/bin/env python3`）が使う python3 もこの中から探されるため、yt-dlp と同じディレクトリ（Homebrew なら `/opt/homebrew/bin`）に python3 が無ければ `/usr/bin/python3` が使われます。
   - 残るリスク：設定した実行ファイルのディレクトリ（例：`/opt/homebrew/bin`）にあるほかのコマンドは、yt-dlp から見えます。Homebrew の yt-dlp は python の絶対パスで起動するため、`PATH` の python3 には頼りません。
+  - 残るリスク：yt-dlp が YouTube の取得に使う JavaScript ランタイム（deno など）も、この絞った `PATH` から探されます。yt-dlp・FFmpeg のディレクトリか `/usr/bin`・`/bin` に無いと（node や deno を別の場所に入れている場合など）、yt-dlp が JavaScript ランタイムを見つけられず、取得できる形式が減るなど取得が劣化することがあります。JavaScript ランタイムは yt-dlp と同じディレクトリ（Homebrew なら `brew install deno` で `/opt/homebrew/bin`）に置く前提です。
 - 標準出力と標準エラー出力を監視し、終了コードを記録します。
 
 録画の開始時に、動画IDを次の条件で検証します（§15.5）。

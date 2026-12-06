@@ -2,7 +2,7 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { createSpawnRecordingEngine, toolPath } from './engine';
+import { createSpawnRecordingEngine, isFfprobeOutsideFfmpegDirectory, toolPath } from './engine';
 
 function fakeSpawn() {
 	const calls: { file: string; args: readonly string[]; options: SpawnOptions }[] = [];
@@ -121,5 +121,24 @@ describe('toolPath', () => {
 
 	it('未設定・相対パスの実行ファイルは PATH に入れない', () => {
 		expect(toolPath([undefined, null, 'bin/yt-dlp', ''])).toBe('/usr/bin:/bin');
+	});
+});
+
+describe('isFfprobeOutsideFfmpegDirectory', () => {
+	it('FFprobe が FFmpeg と別のディレクトリにあるときだけ true', () => {
+		expect(
+			isFfprobeOutsideFfmpegDirectory({
+				ffmpeg: '/opt/homebrew/bin/ffmpeg',
+				ffprobe: '/opt/homebrew/bin/ffprobe',
+			}),
+		).toBe(false);
+		expect(
+			isFfprobeOutsideFfmpegDirectory({
+				ffmpeg: '/opt/homebrew/bin/ffmpeg',
+				ffprobe: '/usr/local/bin/ffprobe',
+			}),
+		).toBe(true);
+		expect(isFfprobeOutsideFfmpegDirectory({ ffmpeg: '/opt/homebrew/bin/ffmpeg' })).toBe(false);
+		expect(isFfprobeOutsideFfmpegDirectory({})).toBe(false);
 	});
 });

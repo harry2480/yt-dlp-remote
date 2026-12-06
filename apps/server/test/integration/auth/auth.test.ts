@@ -8,6 +8,7 @@ import { createSession, hashToken } from '../../../src/auth/session';
 import { sessions, settings } from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
+import { readSettings, updateSettings } from '../../../src/services/settings-service';
 import { authenticatedHeaders, TEST_ORIGIN } from '../../helpers/auth';
 import { createTempDatabase } from '../../helpers/temp-database';
 
@@ -208,6 +209,105 @@ describe('認証', () => {
 				headers: { Cookie: `__Host-ytlr_session=${token}` },
 			});
 			expect(res.status).toBe(401);
+		});
+
+		describe('設定「ログインの有効期間」（session_expiration）', () => {
+			const DAY_MS = 24 * 60 * 60 * 1_000;
+
+			function setSessionExpiration(days: number) {
+				const result = updateSettings(
+					{ db: t.db },
+					{ session_expiration: days },
+					readSettings({ db: t.db }),
+				);
+				expect(result.ok).toBe(true);
+			}
+
+			function checkSession(token: string) {
+				return app.request('/api/v1/auth/session', {
+					headers: { Cookie: `__Host-ytlr_session=${token}` },
+				});
+			}
+
+			it('ログイン時に設定の有効期間を読み、セッションと Cookie の期限に使う', async () => {
+				setSessionExpiration(3);
+				const before = Date.now();
+				const res = await login({ password });
+				expect(res.status).toBe(200);
+				const body = (await res.json()) as { expiresAt: string };
+				const expiresAt = new Date(body.expiresAt).getTime();
+				expect(expiresAt).toBeGreaterThanOrEqual(before + 3 * DAY_MS);
+				expect(expiresAt).toBeLessThanOrEqual(Date.now() + 3 * DAY_MS);
+
+				const row = t.db.select().from(sessions).get();
+				expect(row?.expiresAt.getTime()).toBe(expiresAt);
+				// Cookie の Expires も同じ期限にする（秒単位に丸められる）
+				const cookieExpires = /Expires=([^;]+)/.exec(res.headers.get('Set-Cookie') ?? '')?.[1];
+				expect(Math.abs(new Date(cookieExpires ?? '').getTime() - expiresAt)).toBeLessThan(1_000);
+			});
+
+			it('既定では 30 日', async () => {
+				const before = Date.now();
+				const body = (await (await login({ password })).json()) as { expiresAt: string };
+				expect(new Date(body.expiresAt).getTime()).toBeGreaterThanOrEqual(before + 30 * DAY_MS);
+			});
+
+			it('有効期間を短くすると、作成日時＋新しい有効期間を過ぎた既存のセッションは失効する', async () => {
+				const old = createSession(t.db, new Date(Date.now() - 2 * DAY_MS));
+				const recent = createSession(t.db, new Date(Date.now() - 12 * 60 * 60 * 1_000));
+				expect((await checkSession(old.token)).status).toBe(200);
+
+				setSessionExpiration(1);
+				expect((await checkSession(old.token)).status).toBe(401);
+				// 認証が必要な API でも使えない
+				const res = await app.request('/api/v1/auth/tokens', {
+					headers: { Cookie: `__Host-ytlr_session=${old.token}` },
+				});
+				expect(res.status).toBe(401);
+
+				// 期間内のセッションは使えるが、期限は作成日時＋新しい有効期間に縮む
+				const stillValid = await checkSession(recent.token);
+				expect(stillValid.status).toBe(200);
+				const row = t.db
+					.select()
+					.from(sessions)
+					.where(eq(sessions.tokenHash, hashToken(recent.token)))
+					.get();
+				const body = (await stillValid.json()) as { expiresAt: string };
+				expect(new Date(body.expiresAt).getTime()).toBe((row?.createdAt.getTime() ?? 0) + DAY_MS);
+			});
+
+			it('有効期間を短くした後のログインで、期間を過ぎたセッションを片付ける', async () => {
+				createSession(t.db, new Date(Date.now() - 2 * DAY_MS));
+				setSessionExpiration(1);
+				expect((await login({ password })).status).toBe(200);
+				expect(t.db.select().from(sessions).all()).toHaveLength(1);
+			});
+
+			it('短くして失効したセッションは、有効期間を長く戻しても復活しない', async () => {
+				const old = createSession(t.db, new Date(Date.now() - 2 * DAY_MS));
+				setSessionExpiration(1);
+				expect((await checkSession(old.token)).status).toBe(401);
+				setSessionExpiration(30);
+				expect((await checkSession(old.token)).status).toBe(401);
+				// 切り詰めた期限を DB に保存している
+				const row = t.db
+					.select()
+					.from(sessions)
+					.where(eq(sessions.tokenHash, hashToken(old.token)))
+					.get();
+				expect(row?.expiresAt.getTime()).toBe((row?.createdAt.getTime() ?? 0) + DAY_MS);
+			});
+
+			it('有効期間を長くしても、既存のセッションの期限は延ばさない', async () => {
+				setSessionExpiration(1);
+				const { token, expiresAt } = createSession(t.db);
+				setSessionExpiration(30);
+				const res = await checkSession(token);
+				expect(res.status).toBe(200);
+				const body = (await res.json()) as { expiresAt: string };
+				expect(body.expiresAt).toBe(expiresAt.toISOString());
+			});
 		});
 	});
 

@@ -268,7 +268,7 @@ function SettingsForm({ saved }: { saved: Settings }) {
 	return (
 		<div className="max-w-2xl space-y-6">
 			<Note>
-				録画の既定値は次の録画の入力から使われます。それ以外の項目は、サーバーの再起動後に反映されます。
+				録画の既定値は次の録画の入力から、ログインの有効期間はすぐに使われます（短くすると、ログイン中の端末にも効きます）。それ以外の項目は、サーバーの再起動後に反映されます。
 			</Note>
 			<div role="alert" className="space-y-1">
 				{errors.map((text, index) => (

@@ -6,9 +6,9 @@ import {
 	type Settings,
 	type UpdateSettingsRequest,
 } from '@app/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
-import { events, settings } from '../database/schema';
+import { events, sessions, settings } from '../database/schema';
 
 /**
  * システム設定の読み書き（要件定義 §19、§9.5）。
@@ -61,6 +61,8 @@ export function readSettings(
 	return result;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
 type UpdateResult = { ok: true; changed: string[] } | { ok: false; error: 'retry_delay_order' };
 
 /**
@@ -93,6 +95,16 @@ export function updateSettings(
 			tx.insert(settings)
 				.values({ key, value, updatedAt: now })
 				.onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now } })
+				.run();
+		}
+		if (changed.includes('session_expiration')) {
+			// 有効期間を短くしたら、既存のセッションの期限も作成日時＋新しい期間まで切り詰めて保存する。
+			// 判定のたびに設定だけで比べると、後で期間を長く戻したときに失効したセッションが復活するため（#121）。
+			// 長くした場合は、作成時の期限を延ばさない
+			const ttlMs = merged.session_expiration * DAY_MS;
+			tx.update(sessions)
+				.set({ expiresAt: sql`${sessions.createdAt} + ${ttlMs}` })
+				.where(sql`${sessions.expiresAt} > ${sessions.createdAt} + ${ttlMs}`)
 				.run();
 		}
 		tx.insert(events)

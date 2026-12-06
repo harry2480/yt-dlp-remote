@@ -2,9 +2,9 @@ import type { ServerEvent } from '@app/shared';
 import type { AppDatabase } from '../database/client';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { createChannelRecording } from '../services/channel-recording-service';
-import { listEnabledChannels, recordChannelCheck } from '../services/channel-service';
+import { getChannel, listEnabledChannels, recordChannelCheck } from '../services/channel-service';
 import type { ChannelLiveChecker } from './channel-checker';
-import { describeCheckError } from './channel-live-status';
+import { describeCheckError, type LiveStream } from './channel-live-status';
 import { isChannelCheckDue } from './check-interval';
 
 /**
@@ -71,7 +71,10 @@ export function createChannelMonitor(options: ChannelMonitorOptions): ChannelMon
 		}
 	}
 
-	async function checkChannel(channel: { id: string; youtubeChannelId: string }): Promise<void> {
+	async function checkChannel(channelId: string): Promise<void> {
+		// 一巡の途中で無効化・削除されたチャンネルは確認しない（一覧を読んだ後の変更に追従する）
+		const channel = getChannel({ db }, channelId);
+		if (!channel?.enabled) return;
 		const channelLogger = logger.child({
 			channelId: channel.id,
 			youtubeChannelId: channel.youtubeChannelId,
@@ -91,18 +94,21 @@ export function createChannelMonitor(options: ChannelMonitorOptions): ChannelMon
 			return;
 		}
 		if (!recordChannelCheck({ db, now }, channel.id, { ok: true })) return;
-		if (!result.live) {
+		if (result.streams.length === 0) {
 			channelLogger.debug({ reason: result.reason }, '録画する配信はありませんでした');
 			return;
 		}
+		for (const stream of result.streams) {
+			createRecording(channel.id, stream, channelLogger);
+		}
+	}
 
-		const created = createChannelRecording(
-			{ db, now, newId: options.newId },
-			channel.id,
-			result.live,
-			{ liveFromStart: options.liveFromStart, notificationEnabled },
-		);
-		const videoId = result.live.videoId;
+	function createRecording(channelId: string, stream: LiveStream, channelLogger: AppLogger) {
+		const created = createChannelRecording({ db, now, newId: options.newId }, channelId, stream, {
+			liveFromStart: options.liveFromStart,
+			notificationEnabled,
+		});
+		const videoId = stream.videoId;
 		if (!created.ok) {
 			// 同じ配信は確認のたびに見つかるため、録画しなかった理由は詳細なログにだけ残す
 			channelLogger.debug({ videoId, reason: created.reason }, '配信を検知しましたが録画しません');
@@ -127,7 +133,7 @@ export function createChannelMonitor(options: ChannelMonitorOptions): ChannelMon
 	}
 
 	async function sweep(): Promise<void> {
-		let due: { id: string; youtubeChannelId: string }[];
+		let due: { id: string }[];
 		try {
 			const at = now();
 			due = listEnabledChannels({ db }).filter((channel) =>
@@ -144,7 +150,7 @@ export function createChannelMonitor(options: ChannelMonitorOptions): ChannelMon
 		for (const channel of due) {
 			if (stopped) return;
 			try {
-				await checkChannel(channel);
+				await checkChannel(channel.id);
 			} catch (error) {
 				logger.error(
 					{ err: error, errorCode: 'CHANNEL_MONITOR_FAILED', channelId: channel.id },

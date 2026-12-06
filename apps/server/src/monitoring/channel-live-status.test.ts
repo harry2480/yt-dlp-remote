@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
 	buildChannelCheckCommand,
 	buildChannelLiveUrl,
+	buildVideoCheckCommand,
 	describeCheckError,
 	interpretChannelCheck,
+	interpretVideoCheck,
+	liveCandidates,
+	MAX_LIVE_CANDIDATES,
+	MAX_LIVE_LIST_ENTRIES,
 } from './channel-live-status';
 
 const CHANNEL = 'UCabcdefghijklmnopqrstuv';
@@ -63,24 +68,25 @@ describe('interpretChannelCheck', () => {
 	it('公開で配信中なら、動画 ID・タイトル・チャンネル名を返す', () => {
 		expect(interpretChannelCheck(ok(liveJson()), CHANNEL)).toEqual({
 			ok: true,
-			live: { videoId: VIDEO, title: '【歌枠】夜の配信', channelName: 'テストチャンネル' },
+			streams: [{ videoId: VIDEO, title: '【歌枠】夜の配信', channelName: 'テストチャンネル' }],
+			reason: null,
 		});
 	});
 
 	it('live_status が無い場合は is_live で判断する', () => {
 		const result = interpretChannelCheck(ok(liveJson({ live_status: undefined })), CHANNEL);
-		expect(result).toMatchObject({ ok: true, live: { videoId: VIDEO } });
+		expect(result).toMatchObject({ ok: true, streams: [{ videoId: VIDEO }] });
 		const notLive = interpretChannelCheck(
 			ok(liveJson({ live_status: undefined, is_live: false })),
 			CHANNEL,
 		);
-		expect(notLive).toEqual({ ok: true, live: null, reason: 'offline' });
+		expect(notLive).toEqual({ ok: true, streams: [], reason: 'offline' });
 	});
 
 	it('配信予定の枠は対象にしない', () => {
 		expect(
 			interpretChannelCheck(ok(liveJson({ live_status: 'is_upcoming', is_live: false })), CHANNEL),
-		).toEqual({ ok: true, live: null, reason: 'upcoming' });
+		).toEqual({ ok: true, streams: [], reason: 'upcoming' });
 		expect(
 			interpretChannelCheck(
 				{
@@ -90,14 +96,14 @@ describe('interpretChannelCheck', () => {
 				},
 				CHANNEL,
 			),
-		).toEqual({ ok: true, live: null, reason: 'upcoming' });
+		).toEqual({ ok: true, streams: [], reason: 'upcoming' });
 	});
 
 	it('配信が終わった動画やアーカイブは対象にしない', () => {
 		for (const status of ['was_live', 'not_live', 'post_live']) {
 			expect(
 				interpretChannelCheck(ok(liveJson({ live_status: status, is_live: false })), CHANNEL),
-			).toEqual({ ok: true, live: null, reason: 'offline' });
+			).toEqual({ ok: true, streams: [], reason: 'offline' });
 		}
 	});
 
@@ -105,7 +111,7 @@ describe('interpretChannelCheck', () => {
 		for (const availability of ['subscriber_only', 'unlisted', 'needs_auth', null, undefined]) {
 			expect(interpretChannelCheck(ok(liveJson({ availability })), CHANNEL)).toEqual({
 				ok: true,
-				live: null,
+				streams: [],
 				reason: 'not_public',
 			});
 		}
@@ -114,16 +120,37 @@ describe('interpretChannelCheck', () => {
 	it('別のチャンネルの動画は対象にしない', () => {
 		expect(
 			interpretChannelCheck(ok(liveJson({ channel_id: 'UCzzzzzzzzzzzzzzzzzzzzzz' })), CHANNEL),
-		).toEqual({ ok: true, live: null, reason: 'other_channel' });
+		).toEqual({ ok: true, streams: [], reason: 'other_channel' });
 	});
 
-	it('チャンネルの一覧が返った場合は配信していないとみなす', () => {
+	it('ライブの一覧が返った場合は、先頭から配信中の動画を候補にする', () => {
+		const entries = [
+			{ id: 'archive0001', live_status: 'was_live' },
+			{ id: 'upcoming001', live_status: 'is_upcoming' },
+			{ id: 'liveNow0001', live_status: 'is_live' },
+			{ id: 'liveNow0002', is_live: true },
+			{ id: '../bad', live_status: 'is_live' },
+			'not an object',
+		];
 		expect(
 			interpretChannelCheck(
-				ok(JSON.stringify({ _type: 'playlist', id: CHANNEL, entries: [] })),
+				ok(JSON.stringify({ _type: 'playlist', id: CHANNEL, entries })),
 				CHANNEL,
 			),
-		).toEqual({ ok: true, live: null, reason: 'offline' });
+		).toEqual({ ok: true, candidates: ['liveNow0001', 'liveNow0002'] });
+	});
+
+	it('ライブの一覧に配信中の動画が無ければ候補は空', () => {
+		const entries = [{ id: 'archive0001', live_status: 'was_live' }];
+		expect(
+			interpretChannelCheck(
+				ok(JSON.stringify({ _type: 'playlist', id: CHANNEL, entries })),
+				CHANNEL,
+			),
+		).toEqual({ ok: true, candidates: [] });
+		expect(
+			interpretChannelCheck(ok(JSON.stringify({ _type: 'playlist', id: CHANNEL })), CHANNEL),
+		).toEqual({ ok: true, candidates: [] });
 	});
 
 	it('配信していないときのエラーは、確認の成功として扱う', () => {
@@ -136,7 +163,7 @@ describe('interpretChannelCheck', () => {
 				},
 				CHANNEL,
 			),
-		).toEqual({ ok: true, live: null, reason: 'offline' });
+		).toEqual({ ok: true, streams: [], reason: 'offline' });
 	});
 
 	it('それ以外のエラーは失敗として、要約をマスクして返す', () => {
@@ -171,9 +198,91 @@ describe('interpretChannelCheck', () => {
 
 	it('タイトルが無ければ null、長すぎるタイトルは切る', () => {
 		const noTitle = interpretChannelCheck(ok(liveJson({ title: undefined })), CHANNEL);
-		expect(noTitle).toMatchObject({ ok: true, live: { title: null } });
+		expect(noTitle).toMatchObject({ ok: true, streams: [{ title: null }] });
 		const long = interpretChannelCheck(ok(liveJson({ title: 'あ'.repeat(1_000) })), CHANNEL);
-		expect(long.ok && long.live?.title?.length).toBe(300);
+		expect(long.ok && 'streams' in long && long.streams[0]?.title?.length).toBe(300);
+	});
+});
+
+describe('liveCandidates', () => {
+	const archive = (n: number) => ({
+		id: `archive${String(n).padStart(4, '0')}`,
+		live_status: 'was_live',
+	});
+	const live = (n: number) => ({
+		id: `liveNow${String(n).padStart(4, '0')}`,
+		live_status: 'is_live',
+	});
+
+	it(`先頭の ${MAX_LIVE_LIST_ENTRIES} 件より後ろの配信は候補にしない`, () => {
+		const entries = [
+			...Array.from({ length: MAX_LIVE_LIST_ENTRIES }, (_, i) => archive(i)),
+			live(1),
+		];
+		expect(liveCandidates(entries)).toEqual([]);
+		const within = [
+			...Array.from({ length: MAX_LIVE_LIST_ENTRIES - 1 }, (_, i) => archive(i)),
+			live(1),
+		];
+		expect(liveCandidates(within)).toEqual(['liveNow0001']);
+	});
+
+	it(`候補は ${MAX_LIVE_CANDIDATES} 件までにし、重複を除く`, () => {
+		const entries = [live(1), live(1), live(2), live(3), live(4), live(5)];
+		expect(liveCandidates(entries)).toEqual(['liveNow0001', 'liveNow0002', 'liveNow0003']);
+	});
+});
+
+describe('interpretVideoCheck', () => {
+	it('公開で配信中、かつ監視しているチャンネルの動画なら録画の対象にする', () => {
+		expect(interpretVideoCheck(ok(liveJson()), CHANNEL)).toMatchObject({
+			ok: true,
+			streams: [{ videoId: VIDEO }],
+		});
+	});
+
+	it('一覧からたどった動画は、チャンネル ID が無ければ対象にしない', () => {
+		expect(interpretVideoCheck(ok(liveJson({ channel_id: undefined })), CHANNEL)).toEqual({
+			ok: true,
+			streams: [],
+			reason: 'other_channel',
+		});
+		expect(
+			interpretVideoCheck(ok(liveJson({ channel_id: 'UCzzzzzzzzzzzzzzzzzzzzzz' })), CHANNEL),
+		).toMatchObject({ streams: [], reason: 'other_channel' });
+	});
+
+	it('公開でない・配信が終わった動画は対象にしない', () => {
+		expect(interpretVideoCheck(ok(liveJson({ availability: 'unlisted' })), CHANNEL)).toMatchObject({
+			streams: [],
+			reason: 'not_public',
+		});
+		expect(
+			interpretVideoCheck(ok(liveJson({ live_status: 'post_live', is_live: false })), CHANNEL),
+		).toMatchObject({ streams: [], reason: 'offline' });
+	});
+
+	it('一覧が返った・エラーで終わった場合は失敗にする', () => {
+		expect(
+			interpretVideoCheck(ok(JSON.stringify({ _type: 'playlist', entries: [] })), CHANNEL),
+		).toMatchObject({ ok: false, code: 'invalid_output' });
+		expect(
+			interpretVideoCheck({ exitCode: 1, stdout: '', stderr: 'ERROR: HTTP Error 429' }, CHANNEL),
+		).toMatchObject({ ok: false, code: 'ytdlp_failed' });
+	});
+});
+
+describe('buildVideoCheckCommand', () => {
+	it('検証した動画 ID から組み立てた URL を -- の後に渡す', () => {
+		const command = buildVideoCheckCommand({
+			executablePath: '/usr/local/bin/yt-dlp',
+			videoId: VIDEO,
+		});
+		expect(command.args).toContain('--ignore-config');
+		expect(command.args.slice(-2)).toEqual(['--', `https://www.youtube.com/watch?v=${VIDEO}`]);
+		expect(() =>
+			buildVideoCheckCommand({ executablePath: '/usr/local/bin/yt-dlp', videoId: '--exec' }),
+		).toThrow();
 	});
 });
 

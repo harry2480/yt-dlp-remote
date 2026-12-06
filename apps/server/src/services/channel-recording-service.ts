@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { type AppDatabase, isActiveVideoConflict } from '../database/client';
 import { channels, events, recordings } from '../database/schema';
 import type { LiveStream } from '../monitoring/channel-live-status';
@@ -40,6 +40,27 @@ type ChannelRecordingResult =
 				| 'conflict';
 	  };
 
+/**
+ * 同じ動画の録画の履歴を削除したことがあるか。
+ * events に索引は無いが、event_type で絞ってから JSON を読むため、走査は events の件数に比例する 1 回の
+ * 表スキャンで済む（配信を検知し、同じ動画の録画が残っていないときだけ実行する）
+ */
+function wasHistoryDeleted(db: Pick<AppDatabase, 'select'>, videoId: string): boolean {
+	const row = db
+		.select({ id: events.id })
+		.from(events)
+		.where(
+			and(
+				eq(events.eventType, 'recording.history_deleted'),
+				// 壊れた JSON で json_extract が失敗しないよう、JSON として読めるものだけを調べる
+				sql`(case when json_valid(${events.payload}) then json_extract(${events.payload}, '$.videoId') end) = ${videoId}`,
+			),
+		)
+		.limit(1)
+		.get();
+	return row !== undefined;
+}
+
 export function createChannelRecording(
 	deps: ServiceDeps,
 	channelId: string,
@@ -66,6 +87,8 @@ export function createChannelRecording(
 				.limit(1)
 				.get();
 			if (existing) return { ok: false, reason: 'already_recorded' };
+			// 録画の履歴を削除しても録り直さない。削除した録画の動画 ID は recording.history_deleted に残っている
+			if (wasHistoryDeleted(tx, stream.videoId)) return { ok: false, reason: 'already_recorded' };
 
 			const recordingId = newId();
 			tx.insert(recordings)

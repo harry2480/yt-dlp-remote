@@ -40,27 +40,43 @@ if (args.includes('--dump-single-json')) {
  * MOCK_YTDLP_CHANNELS_FILE の JSON（チャンネル ID → 状態）を確認のたびに読む。状態は
  *   { state: 'live' | 'upcoming' | 'members' | 'other-channel', videoId, title }
  *   | { state: 'offline' | 'upcoming-error' | 'error' | 'secret-error' | 'hang' | 'huge' | 'invalid' }
+ *   | { state: 'live-list', entries: [{ id, live_status }], videos: { 動画 ID: { state, title } } }
+ * live-list は /live がライブの一覧を返すチャンネル。一覧の動画を動画の URL で確かめると、videos の状態で答える。
  * 登録の無いチャンネルは offline。MOCK_YTDLP_CHANNEL_LOG があれば、確認の開始と終了を 1 行ずつ追記する
  */
 async function checkChannel(channelUrl) {
 	const { readFileSync } = await import('node:fs');
-	const match = /^https:\/\/www\.youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})\/live$/.exec(
+	const file = process.env.MOCK_YTDLP_CHANNELS_FILE;
+	const states = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
+	const channelMatch = /^https:\/\/www\.youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})\/live$/.exec(
 		channelUrl,
 	);
-	if (!match) {
-		process.stderr.write('ERROR: mock: チャンネルの URL ではありません\n');
+	const videoMatch = /^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(channelUrl);
+	if (!channelMatch && !videoMatch) {
+		process.stderr.write('ERROR: mock: チャンネルか動画の URL ではありません\n');
 		process.exit(2);
 	}
-	const channelId = match[1];
-	const log = (line) => {
+	let channelId;
+	let entry;
+	if (channelMatch) {
+		channelId = channelMatch[1];
+		entry = states[channelId] ?? { state: 'offline' };
+	} else {
+		// ライブの一覧（live-list）の videos に書いた動画を、動画の URL で確かめる
+		const videoId = videoMatch[1];
+		const owner = Object.entries(states).find(([, value]) => value.videos?.[videoId]);
+		channelId = owner?.[0] ?? 'UCunknown000000000000000';
+		entry = owner ? { ...owner[1].videos[videoId], videoId } : { state: 'error' };
 		if (process.env.MOCK_YTDLP_CHANNEL_LOG) {
+			appendFileSync(process.env.MOCK_YTDLP_CHANNEL_LOG, `video ${videoId}\n`);
+		}
+	}
+	const log = (line) => {
+		if (process.env.MOCK_YTDLP_CHANNEL_LOG && channelMatch) {
 			appendFileSync(process.env.MOCK_YTDLP_CHANNEL_LOG, `${line} ${channelId}\n`);
 		}
 	};
 	log('start');
-	const file = process.env.MOCK_YTDLP_CHANNELS_FILE;
-	const states = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
-	const entry = states[channelId] ?? { state: 'offline' };
 	// 並行して確認していないかをテストで確かめられるよう、少し時間をかける
 	await new Promise((resolve) =>
 		setTimeout(resolve, Number(process.env.MOCK_YTDLP_CHANNEL_DELAY_MS ?? 20)),
@@ -85,6 +101,8 @@ async function checkChannel(channelUrl) {
 	switch (entry.state) {
 		case 'live':
 			return done(0, JSON.stringify(video({})));
+		case 'live-list':
+			return done(0, JSON.stringify({ _type: 'playlist', id: channelId, entries: entry.entries }));
 		case 'upcoming':
 			return done(0, JSON.stringify(video({ live_status: 'is_upcoming', is_live: false })));
 		case 'members':

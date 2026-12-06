@@ -2,7 +2,7 @@ import path from 'node:path';
 import { YOUTUBE_CHANNEL_ID_PATTERN } from '@app/shared';
 import { maskString } from '../logging/mask';
 import { summarizeStderr } from '../recording/exit-classifier';
-import { isValidVideoId } from '../recording/youtube-url';
+import { buildCanonicalWatchUrl, isValidVideoId } from '../recording/youtube-url';
 
 /**
  * チャンネルの配信状態の確認（要件定義 FR-014、§15.5、§15.6）。
@@ -14,6 +14,9 @@ import { isValidVideoId } from '../recording/youtube-url';
  * - 配信が無ければ「The channel is not currently live」のエラーで終わる（UserNotLive）
  * - 配信予定の枠なら live_status が is_upcoming の JSON を出す（--ignore-no-formats-error で形式が無いエラーを抑える）。
  *   エラーで終わった場合も、メッセージから配信予定と判断する
+ * - /live が 1 本の動画に解決されず、ライブの一覧（playlist）を返すチャンネルがある
+ *   （yt-dlp の youtube/_tab.py のテスト「Channel with a real live tab」）。一覧の先頭から上限件数までの
+ *   配信中の動画を候補にし、候補ごとに動画の URL でもう一度確かめる（一覧の項目には公開範囲やチャンネル ID が無いため）
  */
 
 /** チャンネルの配信状態の確認で、配信中の動画が見つからなかった理由 */
@@ -40,10 +43,21 @@ export type ChannelCheckErrorCode =
 	| 'ytdlp_failed'
 	| 'invalid_output';
 
+/**
+ * 確認の結果。streams は録画の対象になる配信（同時に複数の配信がありうる）。
+ * 対象が無いときは reason にその理由を入れる
+ */
 export type ChannelCheckResult =
-	| { ok: true; live: LiveStream }
-	| { ok: true; live: null; reason: NotLiveReason }
+	| { ok: true; streams: LiveStream[]; reason: NotLiveReason | null }
 	| { ok: false; code: ChannelCheckErrorCode; detail: string | null };
+
+/** チャンネルの /live の解釈。ライブの一覧が返ったときは、動画の URL で確かめ直す候補を返す */
+type ChannelPageInterpretation = ChannelCheckResult | { ok: true; candidates: string[] };
+
+/** ライブの一覧のうち、先頭から調べる項目の数 */
+export const MAX_LIVE_LIST_ENTRIES = 10;
+/** 一覧から見つけた配信中の候補のうち、動画の URL で確かめ直す数の上限（過剰なアクセスを避ける） */
+export const MAX_LIVE_CANDIDATES = 3;
 
 /** 確認の時間の上限。これを過ぎたら確認プロセスを止めてエラーにする */
 export const CHANNEL_CHECK_TIMEOUT_MS = 60_000;
@@ -61,23 +75,12 @@ export function buildChannelLiveUrl(youtubeChannelId: string): string {
 	return `https://www.youtube.com/channel/${youtubeChannelId}/live`;
 }
 
-/**
- * 配信の確認に使う yt-dlp の起動コマンド（§15.5）。引数はすべて固定値と検証済みの値から配列で作る。
- * - --ignore-config：利用者の既存の設定の影響を受けない
- * - --dump-single-json：結果を 1 件の JSON で出す（ダウンロードしない）
- * - --flat-playlist：配信中の動画に解決できずチャンネルの一覧が返った場合に、各動画を取りに行かない（過剰なアクセスを避ける）
- * - --ignore-no-formats-error：配信予定の枠で形式が無くても JSON を出させ、live_status で判断する
- */
-export function buildChannelCheckCommand(options: {
-	executablePath: string;
-	youtubeChannelId: string;
-}): { file: string; args: string[] } {
-	if (!path.isAbsolute(options.executablePath) || /[\r\n\0]/.test(options.executablePath)) {
+function jsonCommand(executablePath: string, url: string): { file: string; args: string[] } {
+	if (!path.isAbsolute(executablePath) || /[\r\n\0]/.test(executablePath)) {
 		throw new Error('yt-dlp の実行ファイルは絶対パスで指定してください');
 	}
-	const url = buildChannelLiveUrl(options.youtubeChannelId);
 	return {
-		file: options.executablePath,
+		file: executablePath,
 		args: [
 			'--ignore-config',
 			'--no-playlist',
@@ -93,6 +96,28 @@ export function buildChannelCheckCommand(options: {
 			url,
 		],
 	};
+}
+
+/**
+ * 配信の確認に使う yt-dlp の起動コマンド（§15.5）。引数はすべて固定値と検証済みの値から配列で作る。
+ * - --ignore-config：利用者の既存の設定の影響を受けない
+ * - --dump-single-json：結果を 1 件の JSON で出す（ダウンロードしない）
+ * - --flat-playlist：ライブの一覧が返った場合に、一覧の各動画を取りに行かない（過剰なアクセスを避ける）
+ * - --ignore-no-formats-error：配信予定の枠で形式が無くても JSON を出させ、live_status で判断する
+ */
+export function buildChannelCheckCommand(options: {
+	executablePath: string;
+	youtubeChannelId: string;
+}): { file: string; args: string[] } {
+	return jsonCommand(options.executablePath, buildChannelLiveUrl(options.youtubeChannelId));
+}
+
+/** ライブの一覧から見つけた候補を、検証済みの動画 ID から組み立てた URL で確かめるコマンド（引数の決まりは同じ） */
+export function buildVideoCheckCommand(options: { executablePath: string; videoId: string }): {
+	file: string;
+	args: string[];
+} {
+	return jsonCommand(options.executablePath, buildCanonicalWatchUrl(options.videoId));
 }
 
 /** 配信していないときの yt-dlp のエラー（UserNotLive）。【未検証】文言は yt-dlp の実装に合わせた */
@@ -112,57 +137,111 @@ function summarizeCheckError(stderr: string): string | null {
 	return summary ? maskString(summary).slice(0, MAX_TEXT_LENGTH) : null;
 }
 
-/** yt-dlp の終了コードと出力から、配信状態を判断する */
+type CommandOutput = { exitCode: number | null; stdout: string; stderr: string };
+
+const notLive = (reason: NotLiveReason): ChannelCheckResult => ({ ok: true, streams: [], reason });
+
+/** 正常に終わった出力の JSON を読む。読めなければ null */
+function parseInfo(stdout: string): Record<string, unknown> | null {
+	let info: unknown;
+	try {
+		info = JSON.parse(stdout);
+	} catch {
+		return null;
+	}
+	return info && typeof info === 'object' && !Array.isArray(info)
+		? (info as Record<string, unknown>)
+		: null;
+}
+
+function isLiveInfo(info: Record<string, unknown>): boolean {
+	const liveStatus = typeof info.live_status === 'string' ? info.live_status : null;
+	return liveStatus === null ? info.is_live === true : liveStatus === 'is_live';
+}
+
+/** チャンネルの /live を問い合わせた yt-dlp の終了コードと出力から、配信状態を判断する */
 export function interpretChannelCheck(
-	output: { exitCode: number | null; stdout: string; stderr: string },
+	output: CommandOutput,
+	youtubeChannelId: string,
+): ChannelPageInterpretation {
+	if (output.exitCode !== 0) {
+		if (NOT_LIVE_PATTERN.test(output.stderr)) return notLive('offline');
+		if (UPCOMING_PATTERN.test(output.stderr)) return notLive('upcoming');
+		return { ok: false, code: 'ytdlp_failed', detail: summarizeCheckError(output.stderr) };
+	}
+	const info = parseInfo(output.stdout);
+	if (!info) return { ok: false, code: 'invalid_output', detail: null };
+	if (info._type === 'playlist' || Array.isArray(info.entries)) {
+		return { ok: true, candidates: liveCandidates(info.entries) };
+	}
+	return interpretVideoInfo(info, youtubeChannelId, { requireChannelId: false });
+}
+
+/**
+ * ライブの一覧（--flat-playlist の項目）から、配信中の動画の ID を先頭から集める。
+ * 調べるのは先頭の MAX_LIVE_LIST_ENTRIES 件、返すのは MAX_LIVE_CANDIDATES 件まで
+ */
+export function liveCandidates(entries: unknown): string[] {
+	if (!Array.isArray(entries)) return [];
+	const candidates: string[] = [];
+	for (const entry of entries.slice(0, MAX_LIVE_LIST_ENTRIES)) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+		const item = entry as Record<string, unknown>;
+		const id = typeof item.id === 'string' ? item.id : '';
+		if (!isValidVideoId(id) || !isLiveInfo(item) || candidates.includes(id)) continue;
+		candidates.push(id);
+		if (candidates.length >= MAX_LIVE_CANDIDATES) break;
+	}
+	return candidates;
+}
+
+/**
+ * 一覧から見つけた候補を動画の URL で問い合わせた結果を判断する。
+ * 一覧からたどった動画は、チャンネル ID が監視しているチャンネルと一致することまで確かめる
+ */
+export function interpretVideoCheck(
+	output: CommandOutput,
 	youtubeChannelId: string,
 ): ChannelCheckResult {
 	if (output.exitCode !== 0) {
-		if (NOT_LIVE_PATTERN.test(output.stderr)) return { ok: true, live: null, reason: 'offline' };
-		if (UPCOMING_PATTERN.test(output.stderr)) return { ok: true, live: null, reason: 'upcoming' };
+		if (UPCOMING_PATTERN.test(output.stderr)) return notLive('upcoming');
 		return { ok: false, code: 'ytdlp_failed', detail: summarizeCheckError(output.stderr) };
 	}
-	let info: unknown;
-	try {
-		info = JSON.parse(output.stdout);
-	} catch {
+	const info = parseInfo(output.stdout);
+	if (!info || info._type === 'playlist' || Array.isArray(info.entries)) {
 		return { ok: false, code: 'invalid_output', detail: null };
 	}
-	if (!info || typeof info !== 'object' || Array.isArray(info)) {
-		return { ok: false, code: 'invalid_output', detail: null };
-	}
-	return interpretVideoInfo(info as Record<string, unknown>, youtubeChannelId);
+	return interpretVideoInfo(info, youtubeChannelId, { requireChannelId: true });
 }
 
 function interpretVideoInfo(
 	info: Record<string, unknown>,
 	youtubeChannelId: string,
+	options: { requireChannelId: boolean },
 ): ChannelCheckResult {
-	// 配信中の動画に解決できず、チャンネルの一覧（プレイリスト）が返った
-	if (info._type === 'playlist' || Array.isArray(info.entries)) {
-		return { ok: true, live: null, reason: 'offline' };
-	}
 	const videoId = typeof info.id === 'string' ? info.id : '';
 	if (!isValidVideoId(videoId)) return { ok: false, code: 'invalid_output', detail: null };
 
-	const liveStatus = typeof info.live_status === 'string' ? info.live_status : null;
-	if (liveStatus === 'is_upcoming') return { ok: true, live: null, reason: 'upcoming' };
-	const isLive = liveStatus === null ? info.is_live === true : liveStatus === 'is_live';
-	if (!isLive) return { ok: true, live: null, reason: 'offline' };
+	if (info.live_status === 'is_upcoming') return notLive('upcoming');
+	if (!isLiveInfo(info)) return notLive('offline');
 
-	if (typeof info.channel_id === 'string' && info.channel_id !== youtubeChannelId) {
-		return { ok: true, live: null, reason: 'other_channel' };
+	const channelId = typeof info.channel_id === 'string' ? info.channel_id : null;
+	if ((channelId !== null || options.requireChannelId) && channelId !== youtubeChannelId) {
+		return notLive('other_channel');
 	}
 	// 公開の配信だけを対象にする。公開範囲が分からないものも対象にしない（FR-014）
-	if (info.availability !== 'public') return { ok: true, live: null, reason: 'not_public' };
+	if (info.availability !== 'public') return notLive('not_public');
 
 	return {
 		ok: true,
-		live: {
-			videoId,
-			title: text(info.title) ?? text(info.fulltitle),
-			channelName: text(info.channel) ?? text(info.uploader),
-		},
+		streams: [
+			{
+				videoId,
+				title: text(info.title) ?? text(info.fulltitle),
+				channelName: text(info.channel) ?? text(info.uploader),
+			},
+		],
+		reason: null,
 	};
 }
 

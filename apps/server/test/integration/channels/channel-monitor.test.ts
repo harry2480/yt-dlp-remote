@@ -10,6 +10,8 @@ import { createMemoryStream } from '../../../src/logging/test-stream';
 import type { ChannelLiveChecker } from '../../../src/monitoring/channel-checker';
 import { type ChannelMonitor, createChannelMonitor } from '../../../src/monitoring/channel-monitor';
 import { deleteChannel } from '../../../src/services/channel-service';
+import { deleteRecordingHistory } from '../../../src/services/recording-history';
+import { requestRecordingStop } from '../../../src/services/recording-service';
 import { createRecordingWorker, type RecordingWorker } from '../../../src/workers/recording-worker';
 import { createMockChannelChecker, createMockEngine, waitFor } from '../../helpers/mock-engine';
 import { createTempDatabase } from '../../helpers/temp-database';
@@ -21,7 +23,13 @@ const CHANNEL_B = 'UCbbbbbbbbbbbbbbbbbbbbbb';
 const VIDEO_A = 'liveVideoA1';
 const VIDEO_B = 'liveVideoB1';
 
-type ChannelState = { state: string; videoId?: string; title?: string };
+type ChannelState = {
+	state: string;
+	videoId?: string;
+	title?: string;
+	entries?: { id: string; live_status: string }[];
+	videos?: Record<string, { state: string; title?: string }>;
+};
 
 describe('チャンネル監視と自動録画', () => {
 	let t: ReturnType<typeof createTempDatabase>;
@@ -475,5 +483,132 @@ describe('チャンネル監視と自動録画', () => {
 		const result = deleteChannel({ db: t.db }, channelId);
 		expect(result.ok).toBe(true);
 		expect(allRecordings()).toMatchObject([{ videoId: VIDEO_A, channelId: null }]);
+	});
+
+	function videoChecks(): string[] {
+		if (!existsSync(checkLog)) return [];
+		return readFileSync(checkLog, 'utf8')
+			.split('\n')
+			.filter((line) => line.startsWith('video '))
+			.map((line) => line.slice('video '.length));
+	}
+
+	it('/live がライブの一覧を返すときは、配信中の候補を動画の URL で確かめてから録画する', async () => {
+		const channelId = insertChannel(CHANNEL_A);
+		setStates({
+			[CHANNEL_A]: {
+				state: 'live-list',
+				entries: [
+					{ id: 'archive0001', live_status: 'was_live' },
+					{ id: 'members0001', live_status: 'is_live' },
+					{ id: VIDEO_A, live_status: 'is_live' },
+				],
+				videos: {
+					members0001: { state: 'members', title: 'メンバー限定' },
+					[VIDEO_A]: { state: 'live', title: '一覧の配信' },
+				},
+			},
+		});
+		const { monitor, created } = setup();
+
+		await monitor.runOnce();
+
+		// 配信中の候補だけを確かめ、アーカイブは問い合わせない
+		expect(videoChecks()).toEqual(['members0001', VIDEO_A]);
+		expect(allRecordings()).toMatchObject([{ videoId: VIDEO_A, title: '一覧の配信', channelId }]);
+		expect(created).toHaveLength(1);
+		const args = JSON.parse(readFileSync(argsLog, 'utf8')) as string[];
+		expect(args).toContain('--ignore-config');
+		expect(args.slice(-2)).toEqual(['--', `https://www.youtube.com/watch?v=${VIDEO_A}`]);
+		expect(channel(channelId)).toMatchObject({ consecutiveErrors: 0, lastError: null });
+	});
+
+	it('ライブの一覧に配信中が無い・上限より後ろにしか無いときは録画せず、動画を問い合わせない', async () => {
+		const channelId = insertChannel(CHANNEL_A);
+		const archives = Array.from({ length: 10 }, (_, i) => ({
+			id: `archive${String(i).padStart(4, '0')}`,
+			live_status: 'was_live',
+		}));
+		setStates({
+			[CHANNEL_A]: {
+				state: 'live-list',
+				entries: [...archives, { id: VIDEO_A, live_status: 'is_live' }],
+				videos: { [VIDEO_A]: { state: 'live', title: '後ろの配信' } },
+			},
+		});
+		const { monitor } = setup();
+
+		await monitor.runOnce();
+
+		expect(videoChecks()).toEqual([]);
+		expect(allRecordings()).toEqual([]);
+		expect(channel(channelId)).toMatchObject({ consecutiveErrors: 0, lastError: null });
+	});
+
+	it('一覧の候補を確かめられなければエラーとして記録する', async () => {
+		const channelId = insertChannel(CHANNEL_A);
+		setStates({
+			[CHANNEL_A]: {
+				state: 'live-list',
+				entries: [{ id: VIDEO_A, live_status: 'is_live' }],
+				videos: { [VIDEO_A]: { state: 'error' } },
+			},
+		});
+		const { monitor } = setup();
+
+		await monitor.runOnce();
+
+		expect(allRecordings()).toEqual([]);
+		expect(channel(channelId).consecutiveErrors).toBe(1);
+		expect(channel(channelId).lastError).toContain('HTTP Error 429');
+	});
+
+	it('自動録画を止めて履歴を削除しても、同じ配信を自動では録り直さない', async () => {
+		insertChannel(CHANNEL_A);
+		setStates({ [CHANNEL_A]: { state: 'live', videoId: VIDEO_A, title: '配信' } });
+		const { monitor, created } = setup();
+
+		await monitor.runOnce();
+		const [recording] = allRecordings();
+		if (!recording) throw new Error('録画がありません');
+		expect(requestRecordingStop({ db: t.db }, recording.id)).toMatchObject({
+			ok: true,
+			status: 'cancelled',
+		});
+		expect(deleteRecordingHistory({ db: t.db }, recording.id)).toEqual({ ok: true });
+		expect(allRecordings()).toEqual([]);
+
+		clock.now = new Date(clock.now.getTime() + BASE_INTERVAL);
+		await monitor.runOnce();
+
+		expect(checkedChannels()).toHaveLength(2);
+		expect(allRecordings()).toEqual([]);
+		expect(created).toHaveLength(1);
+	});
+
+	it('一巡の途中で無効化・削除されたチャンネルは確認しない', async () => {
+		insertChannel(CHANNEL_A);
+		const disabled = insertChannel(CHANNEL_B);
+		const deleted = insertChannel('UCcccccccccccccccccccccc');
+		const inner = createMockChannelChecker({
+			MOCK_YTDLP_CHANNELS_FILE: statesFile,
+			MOCK_YTDLP_CHANNEL_LOG: checkLog,
+		});
+		const { monitor } = setup({
+			checker: {
+				async check(id, signal) {
+					const result = await inner.check(id, signal);
+					// 1 件目の確認中に、残りのチャンネルを無効化・削除する
+					t.db.update(channels).set({ enabled: false }).where(eq(channels.id, disabled)).run();
+					deleteChannel({ db: t.db }, deleted);
+					return result;
+				},
+			},
+		});
+
+		await monitor.runOnce();
+
+		expect(checkedChannels()).toEqual([CHANNEL_A]);
+		expect(channel(disabled).lastCheckedAt).toBeNull();
 	});
 });

@@ -20,7 +20,7 @@
 - Node.js LTS
 - pnpm
 - Git
-- yt-dlp
+- yt-dlp（2025.03.21 以降。プラグインを読み込ませない `--no-plugin-dirs` を使うため。docs/security.md §5）
 - FFmpeg / FFprobe
 - Tailscale
 - yt-dlpが要求する追加依存コンポーネント（実装時点の公式要件に従う）

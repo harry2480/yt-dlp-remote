@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
-import { inheritedEnv } from '../recording/engine';
+import { toolEnv } from '../recording/engine';
 
 /**
  * 依存ツール（yt-dlp・FFmpeg・FFprobe）の情報（要件定義 §11.5、§12.8）。
@@ -71,17 +71,21 @@ export function parseVersion(name: DependencyName, output: string): string | nul
 
 type RunVersion = (file: string, args: string[]) => Promise<string>;
 
-const defaultRunVersion: RunVersion = (file, args) =>
-	new Promise((resolve, reject) => {
-		execFile(
-			file,
-			args,
-			// 録画処理と同じ許可リストの環境変数だけを渡す（プロキシの認証情報などは引き継がない）。
-			// PATH を揃えないと、yt-dlp の zipapp が録画時と別の python3 で動いてしまう
-			{ env: { ...inheritedEnv(), LC_ALL: 'C' }, timeout: VERSION_TIMEOUT_MS, shell: false },
-			(error, stdout) => (error ? reject(error) : resolve(stdout)),
-		);
-	});
+/** 録画処理と同じ環境変数でバージョンを調べる。PATH も設定した実行ファイルのディレクトリと /usr/bin・/bin に絞る */
+function createRunVersion(paths: DependencyPaths): RunVersion {
+	const env = { ...toolEnv(Object.values(paths)), LC_ALL: 'C' };
+	return (file, args) =>
+		new Promise((resolve, reject) => {
+			execFile(
+				file,
+				args,
+				// 録画処理と同じ許可リストの環境変数だけを渡す（プロキシの認証情報などは引き継がない）。
+				// PATH を揃えないと、yt-dlp の zipapp が録画時と別の python3 で動いてしまう
+				{ env, timeout: VERSION_TIMEOUT_MS, shell: false },
+				(error, stdout) => (error ? reject(error) : resolve(stdout)),
+			);
+		});
+}
 
 /** 依存ツールの情報を調べる。結果は cacheMs の間使い回す（画面を開くたびにプロセスを起動しない） */
 export function createDependencyChecker(options: {
@@ -91,7 +95,7 @@ export function createDependencyChecker(options: {
 	cacheMs?: number;
 	now?: () => number;
 }) {
-	const runVersion = options.runVersion ?? defaultRunVersion;
+	const runVersion = options.runVersion ?? createRunVersion(options.paths);
 	const realPath = options.realPath ?? defaultRealPath;
 	const cacheMs = options.cacheMs ?? 60_000;
 	const now = options.now ?? Date.now;

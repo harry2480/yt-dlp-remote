@@ -13,6 +13,11 @@ import { buildCanonicalWatchUrl } from './youtube-url';
 export type YtDlpCommandOptions = {
 	/** 設定で固定された yt-dlp の絶対パス */
 	executablePath: string;
+	/**
+	 * yt-dlp が結合に使う FFmpeg の絶対パス（YTLR_FFMPEG_PATH）。--ffmpeg-location で渡し、PATH から探させない。
+	 * 未設定なら付けない（yt-dlp は絞った PATH から探す）
+	 */
+	ffmpegPath?: string;
 	/** 検証済みの動画 ID */
 	videoId: string;
 	quality: RecordingQuality;
@@ -53,6 +58,9 @@ export function buildYtDlpCommand(options: YtDlpCommandOptions): SpawnCommand {
 
 	const args = [
 		'--ignore-config',
+		// 利用者のプラグイン（~/.yt-dlp-plugins、Python パッケージなど）を読み込ませない。
+		// --ignore-config では止まらない。このオプションは yt-dlp 2025.03.21 以降で使える（docs/security.md §5）
+		'--no-plugin-dirs',
 		'--no-playlist',
 		'--newline',
 		// 進捗を JSON の 1 行で出させ、通常の端末向けの出力に頼らない（§7.4）
@@ -60,6 +68,10 @@ export function buildYtDlpCommand(options: YtDlpCommandOptions): SpawnCommand {
 		YTDLP_PROGRESS_TEMPLATE,
 		'--no-overwrites',
 	];
+	if (options.ffmpegPath !== undefined) {
+		assertAbsolutePath(options.ffmpegPath, 'FFmpeg の実行ファイル');
+		args.push('--ffmpeg-location', options.ffmpegPath);
+	}
 	if (options.liveFromStart) {
 		args.push('--live-from-start');
 	}

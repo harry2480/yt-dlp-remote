@@ -53,6 +53,8 @@ launchctl bootout gui/$(id -u)/com.local.youtube-live-recorder      # 停止し�
 
 yt-dlp は YouTube の仕様変更で動かなくなることがあります（要件定義 §22.5）。
 
+- yt-dlp は 2025.03.21 以降が必要です。プラグインを読み込ませないオプション（`--no-plugin-dirs`）を付けて起動するため、古い版では録画を始められません（[security.md](security.md) §5）。
+
 - 設定画面の「依存ツール」で、yt-dlp・FFmpeg・FFprobe のバージョン・実行ファイルのパス・実行できるかを確認できます。「実行できるか確かめ直す」で、その場で確かめ直します。診断コマンド（§9）でも確認できます。
 - Homebrew で入れたものは、画面に表示されるコマンド（`brew upgrade yt-dlp`、`brew upgrade ffmpeg`）を Mac の端末で実行して更新します。Homebrew 以外で入れたものは、入れた方法で更新します。
 - 録画中（待機・起動中を含む）は更新しません。画面は警告を出し、更新の案内を隠します。動いている録画の実行ファイルを入れ替えると、録画が失敗することがあります。

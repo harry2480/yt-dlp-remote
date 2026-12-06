@@ -140,7 +140,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	const missedGraceMs = settings.missed_schedule_grace * 1_000;
 	worker = createRecordingWorker({
 		db,
-		engine: createSpawnRecordingEngine({ executablePath: ytDlp ?? MISSING_YTDLP }),
+		engine: createSpawnRecordingEngine({
+			executablePath: ytDlp ?? MISSING_YTDLP,
+			// yt-dlp が結合に使う FFmpeg を、サーバーが直接起動する FFmpeg と揃える（§15.5）
+			ffmpegPath: config.executables.ffmpeg,
+			ffprobePath: config.executables.ffprobe,
+		}),
 		logger,
 		storageRoot: config.storageRoot,
 		pollIntervalMs: settings.scheduler_interval * 1_000,

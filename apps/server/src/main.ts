@@ -146,6 +146,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		);
 	}
 	const missedGraceMs = settings.missed_schedule_grace * 1_000;
+	// 画面のプレビューと録画開始時のタイトル取得で、取得結果のキャッシュを共有する（§15.6、§20.2）
+	const metadata = createMetadataResolver();
 	worker = createRecordingWorker({
 		db,
 		engine: createSpawnRecordingEngine({
@@ -172,6 +174,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		publish: eventBus.publish,
 		progressIntervalMs: settings.progress_update_interval * 1_000,
 		postProcessor: createPostProcessor(config.executables, appLogger),
+		metadata,
 	});
 	const recordingWorker = worker;
 	let workerStarted = false;
@@ -242,7 +245,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		appVersion: APP_VERSION,
 		startedAt: new Date(),
 		webRoot: config.webRoot ?? undefined,
-		metadata: createMetadataResolver(),
+		metadata,
 	});
 	if (!config.webRoot) {
 		appLogger.warn('Web UI のビルド結果が見つからないため、API だけを提供します（pnpm build）');

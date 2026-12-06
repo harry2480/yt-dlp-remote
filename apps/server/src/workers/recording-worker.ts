@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { type RecordingStatus, type ServerEvent, STOP_REASONS, type StopReason } from '@app/shared';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import {
+	type RecordingStatus,
+	type ServerEvent,
+	STOP_REASONS,
+	type StopReason,
+	type VideoMetadata,
+} from '@app/shared';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import {
 	events,
@@ -26,6 +32,7 @@ import {
 	isSameProcess,
 	type ProcessInspector,
 } from '../recording/process-identity';
+import { recordingMetadataPatch, settleWithin } from '../recording/recording-metadata';
 import { decideRecovery, needsInspection, ORPHAN_UNVERIFIED } from '../recording/recovery-policy';
 import { DEFAULT_RETRY_POLICY, decideRetry } from '../recording/retry-policy';
 import { assertTransition, canTransition, isTerminalStatus } from '../recording/status-transition';
@@ -94,6 +101,13 @@ type RecordingWorkerOptions = {
 	/** 進捗を通知する最短の間隔（progress_update_interval、既定 1 秒） */
 	progressIntervalMs?: number;
 	/**
+	 * 動画のメタデータの取得（固定の oEmbed エンドポイント、§15.6）。録画が始まったときにタイトルが無ければ取得し、
+	 * ファイル名（§8.3）と履歴の表示に使う。省略すると取得しない
+	 */
+	metadata?: { resolve(videoId: string): Promise<VideoMetadata | null> };
+	/** 終了処理で、メタデータの取得の完了を待つ最長の時間（既定 10 秒。取得側にもタイムアウトがある） */
+	metadataWaitMs?: number;
+	/**
 	 * 再起動時の復旧で、前回の録画プロセスのグループへシグナルを送る（既定は process.kill(-pgid)）。
 	 * 自分の子プロセスではないため、録画エンジンを経由できない。テストで差し替える
 	 */
@@ -160,6 +174,9 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	const postProcessAbort = new AbortController();
 	/** 録画プロセスを持たない確定（finalizeWithoutProcess）の完了。終了処理で待つ */
 	const detachedFinalizations = new Set<Promise<void>>();
+	/** 録画開始時に始めたメタデータの取得（録画 ID ごと）。ファイルを保存先へ移す前に待つ */
+	const metadataFetches = new Map<string, Promise<void>>();
+	const metadataWaitMs = options.metadataWaitMs ?? 10_000;
 	ensureStorageLayout(storageRoot);
 
 	const running = new Map<string, Promise<void>>();
@@ -889,6 +906,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 						'録画開始の記録に失敗しました',
 					);
 				}
+				// 命名に使うタイトルは録画開始の時点で取得する（§8.3）。待たずに進め、終了処理で待つ
+				fetchMetadata(job.id, job.videoId);
 			});
 			if (process.pid !== null) {
 				// 開始時刻を調べている間に落ちても、復旧でこのプロセスを照合できるよう PID を先に記録する
@@ -1121,6 +1140,8 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			transition(job.id, 'processing');
 			current = load(job.id);
 		}
+		// 録画開始時に始めたタイトルの取得を待ってから名前を決める。終わらなければ従来の名前で置く（§8.3）
+		await waitForMetadata(job.id);
 		// 状態を確定する前に、temporary/ のファイルを保存先へ移す
 		placeFiles(job.id, { completed, finalAttemptId: result.attemptId });
 		if (current && canTransition(current.status, finalStatus)) {
@@ -1149,6 +1170,67 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				'録画の最終状態を記録できませんでした',
 			);
 			failUnexpectedly(job.id);
+		}
+	}
+
+	/**
+	 * 録画が始まったときに、タイトルが無ければ動画のメタデータを取得して記録する（§8.3、§12.4）。
+	 * 例外を外へ投げない。取得に失敗しても録画の状態は変えない。
+	 * タイトルが null の行に限って更新し、すでにあるタイトルは上書きしない
+	 */
+	function fetchMetadata(recordingId: string, videoId: string): void {
+		const resolver = options.metadata;
+		if (!resolver || metadataFetches.has(recordingId)) return;
+		try {
+			if (load(recordingId)?.title != null) return;
+		} catch (error) {
+			logger.warn(
+				{ err: error, recordingId, errorCode: 'METADATA_FETCH_FAILED' },
+				'録画のタイトルを確かめられませんでした',
+			);
+			return;
+		}
+		const fetching = (async () => {
+			try {
+				const fetched = await resolver.resolve(videoId);
+				const current = load(recordingId);
+				const patch = current ? recordingMetadataPatch(current, fetched) : null;
+				if (!patch) {
+					if (!fetched) {
+						logger.info(
+							{ recordingId },
+							'動画のタイトルを取得できませんでした。動画 ID で命名します',
+						);
+					}
+					return;
+				}
+				db.update(recordings)
+					.set({ ...patch, updatedAt: now() })
+					.where(and(eq(recordings.id, recordingId), isNull(recordings.title)))
+					.run();
+			} catch (error) {
+				// 取得先の URL は出さない（記録するのは録画 ID とエラーだけ）
+				logger.warn(
+					{ err: error, recordingId, errorCode: 'METADATA_FETCH_FAILED' },
+					'動画のタイトルの取得に失敗しました',
+				);
+			} finally {
+				metadataFetches.delete(recordingId);
+			}
+		})();
+		metadataFetches.set(recordingId, fetching);
+	}
+
+	/** 録画開始時に始めたメタデータの取得を、上限時間まで待つ。終了処理の中断でも待つのをやめる */
+	async function waitForMetadata(recordingId: string): Promise<void> {
+		const fetching = metadataFetches.get(recordingId);
+		if (!fetching) return;
+		const settled = await settleWithin(fetching, metadataWaitMs, postProcessAbort.signal);
+		if (!settled) {
+			logger.warn(
+				{ recordingId, errorCode: 'METADATA_WAIT_TIMEOUT' },
+				'動画のタイトルの取得が終わらないため、動画 ID で命名します',
+			);
 		}
 	}
 

@@ -22,7 +22,7 @@ import {
  * - /live がライブの一覧を返したときは、候補の動画を 1 件ずつ順に、同じ決まりで問い合わせ直す
  */
 
-export type ChannelCheckOutcome = ChannelCheckResult | { ok: false; code: 'aborted'; detail: null };
+type ChannelCheckOutcome = ChannelCheckResult | { ok: false; code: 'aborted'; detail: null };
 
 export type ChannelLiveChecker = {
 	check(youtubeChannelId: string, signal: AbortSignal): Promise<ChannelCheckOutcome>;

@@ -20,7 +20,7 @@ import { createChannelMonitor } from './monitoring/channel-monitor';
 import { createDiscordClient } from './notifications/discord-client';
 import { createNotifier } from './notifications/notifier';
 import { createKeychainWebhookReader } from './notifications/webhook-secret';
-import { createSpawnRecordingEngine } from './recording/engine';
+import { createSpawnRecordingEngine, isFfprobeOutsideFfmpegDirectory } from './recording/engine';
 import { createMediaPostProcessor, type MediaPostProcessor } from './recording/media-post-process';
 import { createScheduler } from './scheduler/scheduler';
 import { readSettings } from './services/settings-service';
@@ -137,10 +137,21 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 			'yt-dlp が見つかりません。YTLR_YTDLP_PATH で絶対パスを指定してください',
 		);
 	}
+	if (isFfprobeOutsideFfmpegDirectory(config.executables)) {
+		appLogger.warn(
+			{ errorCode: 'FFPROBE_DIRECTORY_MISMATCH' },
+			'FFprobe が FFmpeg と別のディレクトリにあります。yt-dlp は FFmpeg と同じディレクトリの FFprobe を使うため、YTLR_FFPROBE_PATH の FFprobe と食い違います。FFmpeg と FFprobe は同じディレクトリに置いてください',
+		);
+	}
 	const missedGraceMs = settings.missed_schedule_grace * 1_000;
 	worker = createRecordingWorker({
 		db,
-		engine: createSpawnRecordingEngine({ executablePath: ytDlp ?? MISSING_YTDLP }),
+		engine: createSpawnRecordingEngine({
+			executablePath: ytDlp ?? MISSING_YTDLP,
+			// yt-dlp が結合に使う FFmpeg を、サーバーが直接起動する FFmpeg と揃える（§15.5）
+			ffmpegPath: config.executables.ffmpeg,
+			ffprobePath: config.executables.ffprobe,
+		}),
 		logger,
 		storageRoot: config.storageRoot,
 		pollIntervalMs: settings.scheduler_interval * 1_000,

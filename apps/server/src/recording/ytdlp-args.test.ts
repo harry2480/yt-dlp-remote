@@ -16,6 +16,7 @@ describe('buildYtDlpCommand', () => {
 		expect(command.file).toBe('/opt/homebrew/bin/yt-dlp');
 		expect(command.args).toEqual([
 			'--ignore-config',
+			'--no-plugin-dirs',
 			'--no-playlist',
 			'--newline',
 			'--progress-template',
@@ -37,6 +38,7 @@ describe('buildYtDlpCommand', () => {
 			for (const liveFromStart of [true, false]) {
 				const { args } = buildYtDlpCommand({ ...base, quality, liveFromStart });
 				expect(args).toContain('--ignore-config');
+				expect(args).toContain('--no-plugin-dirs');
 				expect(args).toContain('--no-playlist');
 				expect(args.at(-2)).toBe('--');
 				expect(args.at(-1)).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
@@ -63,6 +65,17 @@ describe('buildYtDlpCommand', () => {
 		const { args } = buildYtDlpCommand({ ...base, quality: 'audio_only' });
 		expect(args[args.indexOf('-f') + 1]).toBe('ba[ext=m4a]');
 		expect(args).not.toContain('--merge-output-format');
+	});
+
+	it('FFmpeg を設定していれば --ffmpeg-location で渡し、PATH から探させない', () => {
+		const { args } = buildYtDlpCommand({ ...base, ffmpegPath: '/opt/homebrew/bin/ffmpeg' });
+		expect(
+			args.slice(args.indexOf('--ffmpeg-location'), args.indexOf('--ffmpeg-location') + 2),
+		).toEqual(['--ffmpeg-location', '/opt/homebrew/bin/ffmpeg']);
+		expect(args.indexOf('--ffmpeg-location')).toBeLessThan(args.indexOf('--'));
+		expect(buildYtDlpCommand(base).args).not.toContain('--ffmpeg-location');
+		expect(() => buildYtDlpCommand({ ...base, ffmpegPath: 'ffmpeg' })).toThrow();
+		expect(() => buildYtDlpCommand({ ...base, ffmpegPath: '/opt/ffmpeg\n--exec x' })).toThrow();
 	});
 
 	it('不正な動画 ID では組み立てない', () => {

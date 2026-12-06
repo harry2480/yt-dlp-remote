@@ -2,7 +2,7 @@ import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:c
 import { existsSync, readdirSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { type Container, chooseContainer } from './container';
-import { inheritedEnv } from './engine';
+import { toolEnv } from './engine';
 
 /**
  * 録画後の処理（要件定義 §7.7、§FR-007 手順6）。
@@ -211,7 +211,8 @@ function run(
 
 export function createMediaPostProcessor(options: MediaPostProcessorOptions): MediaPostProcessor {
 	const spawn = options.spawn ?? nodeSpawn;
-	const env = { ...inheritedEnv(), ...options.env };
+	// PATH は設定した FFmpeg・FFprobe のディレクトリと /usr/bin・/bin に絞る（§15.5）
+	const env = { ...toolEnv([options.ffmpegPath, options.ffprobePath]), ...options.env };
 	const probeTimeoutMs = options.probeTimeoutMs ?? 60_000;
 	const mergeTimeoutMs = options.mergeTimeoutMs ?? 30 * 60_000;
 	for (const [label, value] of [

@@ -6,6 +6,7 @@ import type { resolveServerConfig } from '../config/server-config';
 import { type DatabaseHandle, hasPendingMigrations } from '../database/client';
 import { resolveLogDirectories } from '../logging/log-files';
 import { maskString } from '../logging/mask';
+import { isFfprobeOutsideFfmpegDirectory } from '../recording/engine';
 import { readSettings } from '../services/settings-service';
 import { readVolumeStats, type VolumeStats } from '../storage/capacity';
 import { STORAGE_DIRECTORIES } from '../storage/layout';
@@ -124,7 +125,7 @@ const TOOL_LABELS: Record<string, string> = {
 
 async function checkTools(deps: DoctorDeps): Promise<CheckResult[]> {
 	const { items: infos } = await deps.dependencies.check();
-	return infos.map((info) => {
+	const results: CheckResult[] = infos.map((info) => {
 		const label = TOOL_LABELS[info.name] ?? info.name;
 		if (info.status === 'available') {
 			return { label, status: 'ok', detail: `${info.version}（${info.path}）` };
@@ -139,6 +140,15 @@ async function checkTools(deps: DoctorDeps): Promise<CheckResult[]> {
 			hint: TOOL_HINTS[info.name],
 		};
 	});
+	if (isFfprobeOutsideFfmpegDirectory(deps.config.executables)) {
+		results.push({
+			label: 'FFmpeg と FFprobe の場所',
+			status: 'warn',
+			detail: `別のディレクトリにあります（${deps.config.executables.ffmpeg}、${deps.config.executables.ffprobe}）`,
+			hint: 'yt-dlp は FFmpeg と同じディレクトリの FFprobe を使います。YTLR_FFMPEG_PATH と YTLR_FFPROBE_PATH が同じディレクトリを指すようにしてください',
+		});
+	}
+	return results;
 }
 
 type DatabaseState = {

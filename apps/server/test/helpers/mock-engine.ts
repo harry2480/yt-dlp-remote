@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createYtDlpChannelChecker } from '../../src/monitoring/channel-checker';
 import { createSpawnRecordingEngine } from '../../src/recording/engine';
@@ -5,6 +6,17 @@ import { createMediaPostProcessor } from '../../src/recording/media-post-process
 
 /** 模擬録画エンジン（test/fixtures/mock-ytdlp.mjs）の絶対パス */
 const MOCK_YTDLP_PATH = fileURLToPath(new URL('../fixtures/mock-ytdlp.mjs', import.meta.url));
+
+/**
+ * 模擬の yt-dlp・FFmpeg・FFprobe に渡す PATH。本番では PATH を設定した実行ファイルのディレクトリと
+ * /usr/bin・/bin に絞るが、模擬は `#!/usr/bin/env node` で動くため、テストを動かしている node の場所を加える
+ */
+const MOCK_TOOL_PATH = [
+	path.dirname(MOCK_YTDLP_PATH),
+	path.dirname(process.execPath),
+	'/usr/bin',
+	'/bin',
+].join(':');
 
 export type MockScenario =
 	| 'normal'
@@ -30,14 +42,14 @@ export function createMockPostProcessor(
 		ffmpegPath: fileURLToPath(new URL('../fixtures/mock-ffmpeg.mjs', import.meta.url)),
 		ffprobePath: fileURLToPath(new URL('../fixtures/mock-ffprobe.mjs', import.meta.url)),
 		availableBytes: () => availableBytes,
-		env,
+		env: { PATH: MOCK_TOOL_PATH, ...env },
 	});
 }
 
 export function createMockEngine(scenario: MockScenario, env: Record<string, string> = {}) {
 	return createSpawnRecordingEngine({
 		executablePath: MOCK_YTDLP_PATH,
-		env: { MOCK_YTDLP_SCENARIO: scenario, ...env },
+		env: { PATH: MOCK_TOOL_PATH, MOCK_YTDLP_SCENARIO: scenario, ...env },
 	});
 }
 

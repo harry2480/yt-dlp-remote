@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { RecordingQuality } from '@app/shared';
 import { buildYtDlpCommand } from './ytdlp-args';
@@ -50,6 +51,10 @@ type SpawnFunction = (file: string, args: readonly string[], options: SpawnOptio
 type SpawnRecordingEngineOptions = {
 	/** 設定で固定された yt-dlp の絶対パス */
 	executablePath: string;
+	/** 設定で固定された FFmpeg の絶対パス。yt-dlp に --ffmpeg-location で渡し、PATH にも入れる */
+	ffmpegPath?: string;
+	/** 設定で固定された FFprobe の絶対パス。PATH に入れる */
+	ffprobePath?: string;
 	/** テスト用の差し替え */
 	spawn?: SpawnFunction;
 	/** 子プロセスに追加する環境変数（模擬録画エンジンの動作指定など） */
@@ -74,6 +79,43 @@ export function inheritedEnv(): Record<string, string> {
 	return env;
 }
 
+/** 子プロセスの PATH に必ず入れるシステムのディレクトリ */
+const SYSTEM_PATH_DIRECTORIES = ['/usr/bin', '/bin'] as const;
+
+/**
+ * yt-dlp・FFmpeg・FFprobe に渡す PATH（§15.5「実行ファイルの固定」）。
+ * 利用者の PATH は引き継がず、設定した実行ファイルのディレクトリと /usr/bin・/bin だけにする。
+ * zipapp 版の yt-dlp（#!/usr/bin/env python3）が使う python3 も、この中から探される。
+ * 設定したディレクトリを先に置き、yt-dlp と同じ場所に入れた python3 を /usr/bin のものより優先する
+ */
+export function toolPath(executables: readonly (string | null | undefined)[]): string {
+	const directories = executables
+		.filter((file): file is string => typeof file === 'string' && path.isAbsolute(file))
+		.map((file) => path.dirname(file));
+	return [...new Set([...directories, ...SYSTEM_PATH_DIRECTORIES])].join(':');
+}
+
+/**
+ * FFprobe が FFmpeg と別のディレクトリにあるか。yt-dlp は --ffmpeg-location に FFmpeg のファイルを渡すと、
+ * FFprobe を同じディレクトリのものに決め打ちする。別の場所だと、yt-dlp が使う FFprobe と
+ * サーバーが直接起動する FFprobe（YTLR_FFPROBE_PATH）が食い違う
+ */
+export function isFfprobeOutsideFfmpegDirectory(executables: {
+	ffmpeg?: string;
+	ffprobe?: string;
+}): boolean {
+	const { ffmpeg, ffprobe } = executables;
+	if (!ffmpeg || !ffprobe) return false;
+	return path.dirname(path.resolve(ffmpeg)) !== path.dirname(path.resolve(ffprobe));
+}
+
+/** yt-dlp・FFmpeg・FFprobe に渡す環境変数。許可リストの環境変数に、絞った PATH を使う */
+export function toolEnv(
+	executables: readonly (string | null | undefined)[],
+): Record<string, string> {
+	return { ...inheritedEnv(), PATH: toolPath(executables) };
+}
+
 /** yt-dlp がダウンロードを始めたことを示す出力（通常の出力か、構造化した進捗行） */
 const DOWNLOAD_STARTED = /^\[(?:download|progress)\]/;
 
@@ -83,6 +125,7 @@ export function createSpawnRecordingEngine(options: SpawnRecordingEngineOptions)
 		start(spec) {
 			const command = buildYtDlpCommand({
 				executablePath: options.executablePath,
+				ffmpegPath: options.ffmpegPath,
 				videoId: spec.videoId,
 				quality: spec.quality,
 				liveFromStart: spec.liveFromStart,
@@ -95,7 +138,10 @@ export function createSpawnRecordingEngine(options: SpawnRecordingEngineOptions)
 				detached: true,
 				cwd: spec.workingDirectory,
 				stdio: ['ignore', 'pipe', 'pipe'],
-				env: { ...inheritedEnv(), ...options.env },
+				env: {
+					...toolEnv([options.executablePath, options.ffmpegPath, options.ffprobePath]),
+					...options.env,
+				},
 			});
 			return wrapChildProcess(child);
 		},

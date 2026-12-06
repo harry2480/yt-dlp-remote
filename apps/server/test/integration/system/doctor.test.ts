@@ -400,6 +400,24 @@ describe('診断（doctor）', () => {
 		expect(unreadable.find((result) => result.label === '実行ユーザー')?.status).toBe('warn');
 	});
 
+	it('FFprobe が FFmpeg と別のディレクトリにあれば、注意にして同じディレクトリに置くよう案内する', async () => {
+		const base = makeDeps();
+		expect(
+			(await runDoctor(base)).find((result) => result.label === 'FFmpeg と FFprobe の場所'),
+		).toBeUndefined();
+		const results = await runDoctor({
+			...base,
+			config: {
+				...base.config,
+				executables: { ...base.config.executables, ffprobe: '/opt/other/ffprobe' },
+			},
+		});
+		expect(results.find((result) => result.label === 'FFmpeg と FFprobe の場所')).toMatchObject({
+			status: 'warn',
+			hint: expect.stringContaining('同じディレクトリ'),
+		});
+	});
+
 	it('一つの項目で例外が起きても、ほかの項目の診断を続ける', async () => {
 		const results = await runDoctor(
 			makeDeps({

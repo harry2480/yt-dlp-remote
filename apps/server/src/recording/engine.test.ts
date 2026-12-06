@@ -2,7 +2,7 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { createSpawnRecordingEngine } from './engine';
+import { createSpawnRecordingEngine, isFfprobeOutsideFfmpegDirectory, toolPath } from './engine';
 
 function fakeSpawn() {
 	const calls: { file: string; args: readonly string[]; options: SpawnOptions }[] = [];
@@ -47,6 +47,27 @@ describe('createSpawnRecordingEngine', () => {
 		expect(call?.args.at(-1)).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 	});
 
+	it('PATH を設定した実行ファイルのディレクトリと /usr/bin・/bin に絞り、FFmpeg を --ffmpeg-location で渡す', () => {
+		const { spawn, calls } = fakeSpawn();
+		const original = process.env.PATH;
+		process.env.PATH = '/Users/me/evil/bin:/opt/homebrew/bin:/usr/bin:/bin';
+		try {
+			createSpawnRecordingEngine({
+				executablePath: '/opt/homebrew/bin/yt-dlp',
+				ffmpegPath: '/usr/local/ffmpeg/bin/ffmpeg',
+				ffprobePath: '/usr/local/ffmpeg/bin/ffprobe',
+				spawn,
+			}).start(spec);
+		} finally {
+			process.env.PATH = original;
+		}
+		const [call] = calls;
+		expect(call?.options.env?.PATH).toBe('/opt/homebrew/bin:/usr/local/ffmpeg/bin:/usr/bin:/bin');
+		const args = call?.args ?? [];
+		expect(args[args.indexOf('--ffmpeg-location') + 1]).toBe('/usr/local/ffmpeg/bin/ffmpeg');
+		expect(args).toContain('--no-plugin-dirs');
+	});
+
 	it('ダウンロード開始の出力で録画開始を通知し、終了コードと標準エラーを返す', async () => {
 		const { spawn, child, stdout, stderr } = fakeSpawn();
 		const process = createSpawnRecordingEngine({ executablePath: '/usr/bin/yt-dlp', spawn }).start(
@@ -83,5 +104,41 @@ describe('createSpawnRecordingEngine', () => {
 		);
 		child.emit('error', new Error('ENOENT'));
 		await expect(process.exited).rejects.toThrow('ENOENT');
+	});
+});
+
+describe('toolPath', () => {
+	it('設定した実行ファイルのディレクトリを先に、/usr/bin・/bin を後に、重複なく並べる', () => {
+		expect(
+			toolPath([
+				'/opt/homebrew/bin/yt-dlp',
+				'/opt/homebrew/bin/ffmpeg',
+				'/opt/homebrew/bin/ffprobe',
+			]),
+		).toBe('/opt/homebrew/bin:/usr/bin:/bin');
+		expect(toolPath(['/usr/bin/yt-dlp'])).toBe('/usr/bin:/bin');
+	});
+
+	it('未設定・相対パスの実行ファイルは PATH に入れない', () => {
+		expect(toolPath([undefined, null, 'bin/yt-dlp', ''])).toBe('/usr/bin:/bin');
+	});
+});
+
+describe('isFfprobeOutsideFfmpegDirectory', () => {
+	it('FFprobe が FFmpeg と別のディレクトリにあるときだけ true', () => {
+		expect(
+			isFfprobeOutsideFfmpegDirectory({
+				ffmpeg: '/opt/homebrew/bin/ffmpeg',
+				ffprobe: '/opt/homebrew/bin/ffprobe',
+			}),
+		).toBe(false);
+		expect(
+			isFfprobeOutsideFfmpegDirectory({
+				ffmpeg: '/opt/homebrew/bin/ffmpeg',
+				ffprobe: '/usr/local/bin/ffprobe',
+			}),
+		).toBe(true);
+		expect(isFfprobeOutsideFfmpegDirectory({ ffmpeg: '/opt/homebrew/bin/ffmpeg' })).toBe(false);
+		expect(isFfprobeOutsideFfmpegDirectory({})).toBe(false);
 	});
 });

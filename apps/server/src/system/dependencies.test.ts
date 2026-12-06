@@ -35,7 +35,9 @@ describe('createDependencyChecker', () => {
 			{ name: 'ffprobe', path: null, version: null, status: 'not_configured' },
 		]);
 		// 相対パスは実行しない。yt-dlp は利用者の設定ファイルを読まない
-		expect(calls).toEqual([{ file: '/opt/bin/yt-dlp', args: ['--ignore-config', '--version'] }]);
+		expect(calls).toEqual([
+			{ file: '/opt/bin/yt-dlp', args: ['--ignore-config', '--no-plugin-dirs', '--version'] },
+		]);
 	});
 
 	it('起動に失敗したツールは unavailable にする', async () => {

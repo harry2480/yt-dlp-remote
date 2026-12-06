@@ -20,8 +20,9 @@
 - Node.js LTS
 - pnpm
 - Git
-- yt-dlp
-- FFmpeg / FFprobe
+- yt-dlp（2025.03.21 以降。プラグインを読み込ませない `--no-plugin-dirs` を使うため。docs/security.md §5）
+- FFmpeg / FFprobe（同じディレクトリに置く。yt-dlp は FFmpeg と同じディレクトリの FFprobe を使うため）
+- yt-dlp が使う JavaScript ランタイム（deno など）を入れる場合は、yt-dlp・FFmpeg と同じディレクトリ（Homebrew なら `/opt/homebrew/bin`）か `/usr/bin`・`/bin` に置く。録画時の子プロセスの `PATH` はこれらのディレクトリだけに絞るため、ほかの場所にあると yt-dlp から見えず、取得が劣化することがある（docs/security.md §5）
 - Tailscale
 - yt-dlpが要求する追加依存コンポーネント（実装時点の公式要件に従う）
 

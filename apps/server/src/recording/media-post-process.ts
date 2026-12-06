@@ -26,7 +26,7 @@ export type ProbeResult =
 	  }
 	| { ok: false; reason: string };
 
-export type MergeResult =
+type MergeResult =
 	| { status: 'not_needed' }
 	| { status: 'merged'; outputPath: string; sourcePaths: string[] }
 	| { status: 'skipped'; reason: string; sourcePaths: string[] };

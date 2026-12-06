@@ -8,7 +8,7 @@ import { inheritedEnv } from '../recording/engine';
  * caffeinate には -w でサーバーの PID を渡し、サーバーが落ちたら caffeinate も終わるようにする。
  */
 
-export type SleepPreventionMode = (typeof SLEEP_PREVENTION_MODES)[number];
+type SleepPreventionMode = (typeof SLEEP_PREVENTION_MODES)[number];
 
 export const CAFFEINATE_PATH = '/usr/bin/caffeinate';
 const PMSET_PATH = '/usr/bin/pmset';

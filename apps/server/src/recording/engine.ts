@@ -8,7 +8,7 @@ import { buildYtDlpCommand } from './ytdlp-args';
  * テストでは実行ファイルを模擬録画エンジンに差し替える（§24.5）。
  */
 
-export type RecordingSpec = {
+type RecordingSpec = {
 	recordingId: string;
 	videoId: string;
 	quality: RecordingQuality;

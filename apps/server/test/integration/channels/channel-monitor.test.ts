@@ -4,7 +4,13 @@ import path from 'node:path';
 import type { ServerEvent } from '@app/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { channels, events, recordings, schedules } from '../../../src/database/schema';
+import {
+	channelRules,
+	channels,
+	events,
+	recordings,
+	schedules,
+} from '../../../src/database/schema';
 import { createLogger } from '../../../src/logging/logger';
 import { createMemoryStream } from '../../../src/logging/test-stream';
 import type { ChannelLiveChecker } from '../../../src/monitoring/channel-checker';
@@ -610,5 +616,168 @@ describe('チャンネル監視と自動録画', () => {
 
 		expect(checkedChannels()).toEqual([CHANNEL_A]);
 		expect(channel(disabled).lastCheckedAt).toBeNull();
+	});
+
+	describe('定期録画ルール（監視する時間帯、FR-015）', () => {
+		/** Asia/Tokyo の壁時計の時刻。2026-12-20 は日曜 */
+		function tokyo(value: string): Date {
+			return new Date(`${value}:00+09:00`);
+		}
+
+		function insertRule(
+			channelId: string,
+			overrides: Partial<typeof channelRules.$inferInsert> = {},
+		): string {
+			const id = randomUUID();
+			t.db
+				.insert(channelRules)
+				.values({
+					id,
+					channelId,
+					daysOfWeek: '[0]',
+					startTime: '20:00',
+					durationMinutes: 120,
+					validUntil: null,
+					enabled: true,
+					createdAt: clock.now,
+					updatedAt: clock.now,
+					...overrides,
+				})
+				.run();
+			return id;
+		}
+
+		it('時間帯の外のチャンネルは確認せず、時間帯に入ったら確認する。ルールの無いチャンネルは常に確認する', async () => {
+			const ruled = insertChannel(CHANNEL_A);
+			insertRule(ruled);
+			insertChannel(CHANNEL_B);
+			setStates({ [CHANNEL_A]: { state: 'live', videoId: VIDEO_A, title: '配信' } });
+			const { monitor } = setup();
+
+			clock.now = tokyo('2026-12-20T19:59');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_B]);
+			expect(channel(ruled).lastCheckedAt).toBeNull();
+			// 時間帯の外では配信中でも録画を作らない。予約も前もって作らない
+			expect(allRecordings()).toEqual([]);
+			expect(t.db.select().from(schedules).all()).toEqual([]);
+
+			clock.now = tokyo('2026-12-20T20:00');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_B, CHANNEL_A]);
+			expect(allRecordings().map((r) => [r.channelId, r.videoId])).toEqual([[ruled, VIDEO_A]]);
+
+			// 時間帯の終わり（22:00）からは確認しない。ルールの無いチャンネルは確認を続ける
+			clock.now = tokyo('2026-12-20T22:00');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_B, CHANNEL_A, CHANNEL_B]);
+		});
+
+		it('日をまたぐ時間帯は開始時刻の曜日で判定し、翌日の続きの間も確認する', async () => {
+			const channelId = insertChannel(CHANNEL_A);
+			// 土曜 23:00 から 3 時間（日曜 02:00 まで）
+			insertRule(channelId, { daysOfWeek: '[6]', startTime: '23:00', durationMinutes: 180 });
+			const { monitor } = setup();
+
+			clock.now = tokyo('2026-12-20T01:30');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_A]);
+
+			// 日曜 23:00 は対象の曜日ではない
+			clock.now = tokyo('2026-12-20T23:30');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_A]);
+		});
+
+		it('有効なルールのどれかの時間帯の中だけ確認し、無効・期限切れのルールだけなら常に確認する', async () => {
+			const both = insertChannel(CHANNEL_A);
+			insertRule(both, { startTime: '08:00', durationMinutes: 60 });
+			insertRule(both, { startTime: '20:00', durationMinutes: 60 });
+			const inactive = insertChannel(CHANNEL_B);
+			insertRule(inactive, { startTime: '08:00', durationMinutes: 60, enabled: false });
+			insertRule(inactive, { startTime: '08:00', durationMinutes: 60, validUntil: '2026-12-19' });
+			const { monitor } = setup();
+
+			clock.now = tokyo('2026-12-20T12:00');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_B]);
+
+			clock.now = tokyo('2026-12-20T20:30');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_B, CHANNEL_A, CHANNEL_B]);
+		});
+
+		it('有効期限の日の終わり（Asia/Tokyo）までは確認し、次の日からは時間帯を外れたものとして常に確認に戻る', async () => {
+			const channelId = insertChannel(CHANNEL_A);
+			insertRule(channelId, {
+				daysOfWeek: '[0,1,2,3,4,5,6]',
+				startTime: '20:00',
+				durationMinutes: 60,
+				validUntil: '2026-12-20',
+			});
+			const { monitor } = setup();
+
+			clock.now = tokyo('2026-12-20T20:30');
+			await monitor.runOnce();
+			clock.now = tokyo('2026-12-20T23:59');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_A]);
+
+			// 期限を過ぎたルールは有効なルールとして数えない（ルールの無いチャンネルと同じく常に確認する）
+			clock.now = tokyo('2026-12-21T00:00');
+			await monitor.runOnce();
+			expect(checkedChannels()).toEqual([CHANNEL_A, CHANNEL_A]);
+		});
+
+		it('時間帯が終わっても、録画中の録画は止めない', async () => {
+			worker = createRecordingWorker({
+				db: t.db,
+				engine: createMockEngine('long'),
+				logger,
+				storageRoot: t.dir,
+				pollIntervalMs: 60_000,
+			});
+			worker.start();
+			const channelId = insertChannel(CHANNEL_A);
+			insertRule(channelId, { startTime: '20:00', durationMinutes: 30 });
+			setStates({ [CHANNEL_A]: { state: 'live', videoId: VIDEO_A, title: '配信' } });
+			const recordingWorker = worker;
+			const { monitor } = setup({ onRecordingCreated: () => recordingWorker.tick() });
+
+			clock.now = tokyo('2026-12-20T20:10');
+			await monitor.runOnce();
+			await waitFor(allRecordings, (rows) => rows[0]?.status === 'recording', 10_000);
+
+			clock.now = tokyo('2026-12-20T20:45');
+			await monitor.runOnce();
+
+			expect(checkedChannels()).toEqual([CHANNEL_A]);
+			const [recording] = allRecordings();
+			expect(recording).toMatchObject({ status: 'recording', stopRequestedAt: null });
+		});
+
+		it('一巡の途中で時間帯の外になるようにルールを変えたチャンネルは確認しない', async () => {
+			insertChannel(CHANNEL_A);
+			const changed = insertChannel(CHANNEL_B);
+			const inner = createMockChannelChecker({
+				MOCK_YTDLP_CHANNELS_FILE: statesFile,
+				MOCK_YTDLP_CHANNEL_LOG: checkLog,
+			});
+			const { monitor } = setup({
+				checker: {
+					async check(id, signal) {
+						const result = await inner.check(id, signal);
+						// 1 件目の確認中に、2 件目のチャンネルへ時間帯の外のルールを付ける
+						insertRule(changed, { startTime: '08:00', durationMinutes: 60 });
+						return result;
+					},
+				},
+			});
+
+			clock.now = tokyo('2026-12-20T12:00');
+			await monitor.runOnce();
+
+			expect(checkedChannels()).toEqual([CHANNEL_A]);
+		});
 	});
 });

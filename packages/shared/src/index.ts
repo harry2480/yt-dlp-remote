@@ -4,6 +4,7 @@ export * from './constants/recording';
 export * from './constants/status';
 export * from './schemas/auth';
 export * from './schemas/channel';
+export * from './schemas/channel-rule';
 export * from './schemas/metadata';
 export * from './schemas/recording';
 export * from './schemas/schedule';

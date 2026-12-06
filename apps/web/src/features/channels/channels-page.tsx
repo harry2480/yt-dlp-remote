@@ -6,7 +6,7 @@ import {
 } from '@app/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { type FormEvent, useId, useState } from 'react';
 import { PageHeader } from '@/components/layout/page-header';
 import { useSettings } from '@/features/dashboard/queries';
 import {
@@ -14,7 +14,7 @@ import {
 	INPUT_CLASS,
 	QUALITY_LABELS,
 } from '@/features/new-recording/recording-options-fields';
-import { ApiError, apiSend, UnreachableError } from '@/lib/api';
+import { apiSend } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import {
@@ -24,39 +24,9 @@ import {
 	channelToForm,
 	emptyChannelForm,
 } from './channel-form';
+import { ChannelRules } from './channel-rules';
+import { errorMessage, SmallButton } from './channel-ui';
 import { CHANNELS_KEY, useChannels } from './queries';
-
-function errorMessage(error: unknown): string {
-	if (error instanceof UnreachableError) return 'Macに接続できないため、操作できませんでした。';
-	if (error instanceof ApiError) return error.message;
-	return '操作できませんでした。';
-}
-
-function SmallButton({
-	children,
-	onClick,
-	destructive,
-	disabled,
-}: {
-	children: ReactNode;
-	onClick: () => void;
-	destructive?: boolean;
-	disabled?: boolean;
-}) {
-	return (
-		<button
-			type="button"
-			onClick={onClick}
-			disabled={disabled}
-			className={cn(
-				'rounded-md border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50',
-				destructive && 'border-destructive/40 text-destructive',
-			)}
-		>
-			{children}
-		</button>
-	);
-}
 
 const TEXTAREA_CLASS =
 	'min-h-24 w-full rounded-input border bg-background px-3 py-2 text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50';
@@ -370,6 +340,7 @@ function ChannelRow({ channel }: { channel: ChannelResponse }) {
 				</p>
 			)}
 			{editing && <EditChannel channel={channel} onDone={() => setEditing(false)} />}
+			<ChannelRules channelId={channel.id} />
 		</li>
 	);
 }

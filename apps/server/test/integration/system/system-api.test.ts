@@ -199,6 +199,23 @@ describe('システム・設定 API', () => {
 			expect(JSON.stringify(res.body)).not.toMatch(/AUTHSECRET|100\.64\.0\.9/);
 		});
 
+		it('公開オリジン（YTLR_PUBLIC_ORIGIN）を設定しているかを返す', async () => {
+			const unset = await request(setup(), 'GET', '/api/v1/system');
+			expect(unset.body.publicOriginConfigured).toBe(false);
+			const configured = createApp({
+				db: t.db,
+				logger,
+				allowedOrigins: ['https://mac.example.ts.net'],
+			});
+			const res = await configured.request('/api/v1/system', {
+				headers: { ...authenticatedHeaders(t.db), Origin: 'https://mac.example.ts.net' },
+			});
+			expect(res.status).toBe(200);
+			expect(
+				((await res.json()) as { publicOriginConfigured: boolean }).publicOriginConfigured,
+			).toBe(true);
+		});
+
 		it('API トークン（Bearer）では、すべてのスコープがあっても拒否し、Tailscale の状態を返さない', async () => {
 			const { token } = createApiToken(t.db, {
 				name: 'iPhone',

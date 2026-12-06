@@ -12,6 +12,7 @@
 - 更新系APIは冪等性を考慮する（重複登録防止）
 - 一覧APIはページネーションを持つ
 - 変更系リクエストはOrigin検証を行う（[security.md](security.md) §4）
+- 応答には既定で `Cache-Control: no-store` を付ける（エラー応答を含む）。個別に値を付ける応答（録画ファイルの配信は `private, no-cache`、SSE は `no-cache`）はその値を使う
 - 録画APIは `202`、予約APIは `201` を返す
 
 ### 1.1 録画要求と取得完了の区別
@@ -99,7 +100,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - ログインのたびに、期限切れのセッション（作成日時＋現在の有効期間を過ぎたものを含む）と失効済みのセッションを削除します。
 - `/auth/login`・`/auth/logout`・`/auth/session` 以外の API は、有効なセッションが無いと `401`（`UNAUTHENTICATED`）を返します。新しい API を追加したときに認証の付け忘れが起きないよう、`/api/v1/*` 全体を既定で保護しています。
 - 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返し、security ログに記録します（§15.4）。
-- 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `YTLR_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。
+- 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `YTLR_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。未設定のときは、起動時に security ログへ警告（`PUBLIC_ORIGIN_NOT_SET`）を残し、`GET /system` の `publicOriginConfigured` を `false` にします。
 
 ### 2.1 APIトークン
 
@@ -299,7 +300,8 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 ### 5.1 システム API の動作
 
 - `GET /health`：認証なしで応答します（監視・起動確認のため）。DB を読めれば `200` と `{ "status": "ok" }`、読めなければ `503` と `{ "status": "error" }` を返します。構成や内部の情報は含めません（Tailscale の接続状態・保存先のパス・依存ツールの状態も含めません）。
-- `GET /system`：`version`、`serverTime`（UTC）、`timezone`、`startedAt`、`uptimeSeconds`、`nodeVersion`、`platform`、`activeRecordings`（未終了の録画数）、`power` を返します。
+- `GET /system`：`version`、`serverTime`（UTC）、`timezone`、`startedAt`、`uptimeSeconds`、`nodeVersion`、`platform`、`activeRecordings`（未終了の録画数）、`power`、`tailscale`、`publicOriginConfigured` を返します。
+  - `publicOriginConfigured`：公開オリジン（`YTLR_PUBLIC_ORIGIN`）を設定しているか。`false` なら、画面の Tailscale の欄に設定を促す警告を出します（§2）。
   - `power` は電源とスリープ防止の状態（§16.3）です：`{ onBattery, batteryPercent, mode, preventOnBattery, active }`。`onBattery`・`batteryPercent` は調べられなければ `null` です。`active` は caffeinate でスリープを防いでいるかどうかです。スリープ防止を動かしていない場合（テストなど）は `power: null` です。
   - `tailscale` は Tailscale の状態（要件定義 §11.5・§22.3）です：`{ state, backendState, cliFound, serve, funnel, dnsName, serveCommand, checkedAt }`。Tailscale を調べない構成（テストなど）では `tailscale: null` です。
     - `state`：`connected`（接続中）・`disconnected`（ログインしていない・停止中など）・`unknown`（CLI が無い、実行に失敗した、出力を読めない）。`backendState` は CLI が返した状態名（例：`Running`、`NeedsLogin`、`Stopped`）で、読めなければ `null` です。`cliFound` は tailscale の CLI が決まった場所に見つかったかどうかです。

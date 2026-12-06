@@ -125,6 +125,8 @@ describe('録画ファイルの再生 API（Range Request）', () => {
 		expect(res.headers.get('Content-Type')).toBe('video/mp4');
 		expect(res.headers.get('Content-Length')).toBe('100');
 		expect(res.headers.get('Content-Disposition')).toMatch(/^inline; /);
+		// 動画の配信は API の既定（no-store）ではなく、個別の値を使う
+		expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
 		expect(Buffer.from(await res.arrayBuffer())).toEqual(CONTENT);
 	});
 

@@ -84,6 +84,12 @@ export function createApp(deps: AppDeps) {
 	app.use(securityHeadersMiddleware());
 	app.use(requestIdMiddleware(deps.logger));
 	app.onError(errorHandler);
+	// API の応答（認証・トークン一覧・設定・システム情報・エラーを含む）を既定でキャッシュさせない（§15.4）。
+	// 個別に Cache-Control を付けた応答（録画ファイルの配信、SSE）はその値を使う
+	app.use(`${API_BASE_PATH}/*`, async (c, next) => {
+		await next();
+		if (!c.res.headers.has('Cache-Control')) c.res.headers.set('Cache-Control', 'no-store');
+	});
 	const originCheck = originCheckMiddleware({ allowedOrigins: deps.allowedOrigins });
 	// API トークン（Authorization ヘッダー）で呼ぶ要求は Origin 検証の対象外にする（§15.3）。
 	// ブラウザは別オリジンから Authorization ヘッダーを付けて送れない（CORS を許可していない）ため CSRF にならず、
@@ -129,6 +135,7 @@ export function createApp(deps: AppDeps) {
 			dependencies: deps.dependencies,
 			powerStatus: deps.powerStatus,
 			tailscale: deps.tailscale,
+			publicOriginConfigured: (deps.allowedOrigins?.length ?? 0) > 0,
 		}),
 	);
 	app.route(

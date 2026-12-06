@@ -58,6 +58,8 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
   - `Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付けます。
   - 別オリジン、`Origin: null`、`cross-site` / `same-site`、どちらのヘッダーも無い要求は `403`（`ORIGIN_NOT_ALLOWED`）にします（[api.md](api.md) §2）。
   - 公開オリジン（`YTLR_PUBLIC_ORIGIN`）を設定しないと、`Origin` を Host ヘッダーと比べます。DNS リバインディングで両方を攻撃者のドメインにそろえられるため、Tailscale で公開する本番では必ず公開オリジンを設定します。セッション Cookie は `__Host-` で本来のホストに結びつくので、セッションを使う操作は影響を受けません。
+  - 未設定のときは、Mac 上のブラウザを踏み台に `POST /auth/login` を送られ、ログインの試行制限で締め出されうるため、サーバーの起動時に security ログへ警告（`PUBLIC_ORIGIN_NOT_SET`）を残し、`GET /api/v1/system`（`publicOriginConfigured: false`）と画面の Tailscale の欄にも表示します。
+- API の応答には、既定で `Cache-Control: no-store` を付けます（認証・API トークンの一覧・設定・システム情報・エラー応答を含む）。個別に値を付けた応答（録画ファイルの配信の `private, no-cache`、SSE の `no-cache`）はその値を使います（`app.ts`）。
 - Cookie認証に対するCSRF対策は、上の `Origin` 検証と、セッション Cookie の `SameSite=Strict` の二重で行います。
 - 適切な Content-Security-Policy を設定します。すべての応答に付けます（`apps/server/src/middleware/security-headers.ts`）。
   - 画面の HTML：`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://i.ytimg.com; connect-src 'self'; font-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`。

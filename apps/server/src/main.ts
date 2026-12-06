@@ -15,6 +15,7 @@ import { storageWarningEvent } from './events/storage-events';
 import { createLogDestination, resolveLogDirectories } from './logging/log-files';
 import { type AppLogger, categoryLogger, createLogger } from './logging/logger';
 import { maskString, maskValue } from './logging/mask';
+import { warnIfPublicOriginMissing } from './middleware/origin-check';
 import { createYtDlpChannelChecker } from './monitoring/channel-checker';
 import { createChannelMonitor } from './monitoring/channel-monitor';
 import { createDiscordClient } from './notifications/discord-client';
@@ -237,6 +238,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	if (!config.webRoot) {
 		appLogger.warn('Web UI のビルド結果が見つからないため、API だけを提供します（pnpm build）');
 	}
+	// 公開オリジンの設定漏れを、起動ログ（security）と GET /system に出す
+	warnIfPublicOriginMissing(logger, config.allowedOrigins);
 
 	// ポートを確保できてから録画ワーカーを動かす。二重起動した側が、動いている側の録画を
 	// 「前回の残り」と見なして止めないようにする

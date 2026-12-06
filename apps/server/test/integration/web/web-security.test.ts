@@ -94,6 +94,37 @@ describe('Web のセキュリティ対策', () => {
 		expect(head.headers.get('Content-Security-Policy')).toContain("script-src 'self'");
 	});
 
+	describe('Cache-Control（§15.4）', () => {
+		it('API の応答（成功・認証エラー・Origin の拒否・未定義のパス）は既定でキャッシュさせない', async () => {
+			const app = setup();
+			const auth = authenticatedHeaders(t.db);
+			const responses = [
+				await app.request('/api/v1/auth/session', { headers: auth }),
+				await app.request('/api/v1/auth/tokens', { headers: auth }),
+				await app.request('/api/v1/settings', { headers: auth }),
+				await app.request('/api/v1/system', { headers: auth }),
+				await app.request('/api/v1/health'),
+				await app.request('/api/v1/system'),
+				await app.request('/api/v1/unknown', { headers: auth }),
+				await app.request('/api/v1/auth/logout', {
+					method: 'POST',
+					headers: { Origin: EVIL_ORIGIN },
+				}),
+			];
+			expect(responses.map((res) => res.status)).toEqual([200, 200, 200, 200, 200, 401, 404, 403]);
+			for (const res of responses) expect(res.headers.get('Cache-Control')).toBe('no-store');
+		});
+
+		it('個別に Cache-Control を付けた API の応答（SSE）はその値を使い、画面の応答には付けない', async () => {
+			const app = setup();
+			const sse = await app.request('/api/v1/events', { headers: authenticatedHeaders(t.db) });
+			expect(sse.headers.get('Cache-Control')).toBe('no-cache');
+			await sse.body?.cancel();
+			const html = await app.request('/history');
+			expect(html.headers.get('Cache-Control')).not.toBe('no-store');
+		});
+	});
+
 	describe('CORS', () => {
 		it('別オリジンからの事前確認（preflight）を許可しない', async () => {
 			const res = await setup().request('/api/v1/recordings', {

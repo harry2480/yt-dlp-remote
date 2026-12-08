@@ -460,8 +460,12 @@ export function SchedulesPage() {
 			</PageHeader>
 			<h2 className="mb-2 font-bold text-base">これからの予約</h2>
 			<ScheduleList query={upcoming} empty="予約はありません。" />
-			<h2 className="mt-6 mb-2 font-bold text-base">配信開始を待っている録画</h2>
-			<WaitingRecordings />
+			<section aria-labelledby="waiting-recordings-heading">
+				<h2 id="waiting-recordings-heading" className="mt-6 mb-2 font-bold text-base">
+					配信開始を待っている録画
+				</h2>
+				<WaitingRecordings />
+			</section>
 			<h2 className="mt-6 mb-2 font-bold text-base">終わった予約</h2>
 			<ScheduleList query={past} empty="終わった予約はありません。" recordings={recordings} />
 		</section>

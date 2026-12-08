@@ -5,6 +5,7 @@ import {
 	openFromMenu,
 	recentResultRow,
 	submitRecording,
+	waitingRecordingRow,
 } from './support/pages';
 
 /** 即時録画・配信開始待機・録画停止・複数同時録画（要件定義 §24.3、FR-001〜FR-003、FR-009） */
@@ -89,10 +90,7 @@ test.describe('録画', () => {
 
 		// 予約画面にも、配信の開始を待っている録画として出る（§12.5）
 		await openFromMenu(page, '予約');
-		const waitingList = page
-			.getByRole('heading', { name: '配信開始を待っている録画' })
-			.locator('xpath=following-sibling::*[1]');
-		const waitingRow = waitingList.getByRole('listitem').filter({ hasText: videoId });
+		const waitingRow = waitingRecordingRow(page, videoId);
 		await expect(waitingRow).toContainText('配信開始待ち');
 		await expect(waitingRow.getByRole('link', { name: videoId })).toBeVisible();
 		await expect(waitingRow.getByRole('button', { name: `${videoId}を停止` })).toBeVisible();

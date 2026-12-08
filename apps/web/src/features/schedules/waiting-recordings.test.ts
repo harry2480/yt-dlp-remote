@@ -43,6 +43,17 @@ describe('isStandaloneWaitingRecording', () => {
 		expect(isStandaloneWaitingRecording(recording({ status: 'queued' }))).toBe(true);
 	});
 
+	it('配信開始前に再試行して待ち続けている録画も出す', () => {
+		expect(isStandaloneWaitingRecording(recording({ status: 'retrying' }))).toBe(true);
+		expect(isStandaloneWaitingRecording(recording({ status: 'starting' }))).toBe(true);
+	});
+
+	it('一度録画を始めた後の再試行は出さない', () => {
+		const startedAt = '2026-12-01T00:05:00.000Z';
+		expect(isStandaloneWaitingRecording(recording({ status: 'retrying', startedAt }))).toBe(false);
+		expect(isStandaloneWaitingRecording(recording({ status: 'starting', startedAt }))).toBe(false);
+	});
+
 	it('予約から作られた録画は「終わった予約」に出るので出さない', () => {
 		expect(isStandaloneWaitingRecording(recording({ scheduleId: 'sch-1' }))).toBe(false);
 	});
@@ -54,7 +65,12 @@ describe('isStandaloneWaitingRecording', () => {
 	});
 
 	it('録画が始まった後や終わった録画は出さない', () => {
-		for (const status of ['starting', 'recording', 'stopping', 'completed', 'missed'] as const) {
+		const startedAt = '2026-12-01T00:05:00.000Z';
+		for (const status of ['recording', 'stopping', 'processing', 'completed'] as const) {
+			expect(isStandaloneWaitingRecording(recording({ status, startedAt }))).toBe(false);
+		}
+		// 配信が始まらずに終わった録画も出さない
+		for (const status of ['missed', 'cancelled', 'failed'] as const) {
 			expect(isStandaloneWaitingRecording(recording({ status }))).toBe(false);
 		}
 	});

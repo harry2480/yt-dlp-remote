@@ -217,14 +217,12 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 		for (const file of files) expect(existsSync(file.filePath)).toBe(true);
 	});
 
-	/** 1 回目の試行が結合済みの動画を残して失敗し、2 回目（配信の最初から取り直し）に入った録画（§10.4） */
-	async function recordWithRetry(
-		scenario: 'merged-then-error' | 'merged-then-crash',
-		stop: boolean,
-	) {
+	/** 1 回目の試行が失敗し、2 回目の試行に入った録画（§10.4）。各試行の yt-dlp の引数も返す */
+	async function recordWithRetry(scenario: MockScenario, stop: boolean) {
+		const argsHistory = path.join(t.dir, 'args-history.jsonl');
 		worker = createRecordingWorker({
 			db: t.db,
-			engine: createMockEngine(scenario),
+			engine: createMockEngine(scenario, { MOCK_YTDLP_ARGS_HISTORY: argsHistory }),
 			logger,
 			storageRoot: t.dir,
 			pollIntervalMs: 50,
@@ -242,7 +240,11 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 		const created = await app.request('/api/v1/recordings', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', ...headers },
-			body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${VIDEO}`, waitForLive: false }),
+			body: JSON.stringify({
+				url: `https://www.youtube.com/watch?v=${VIDEO}`,
+				waitForLive: false,
+				liveFromStart: true,
+			}),
 		});
 		const { id } = (await created.json()) as { id: string };
 		if (stop) {
@@ -271,7 +273,11 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 			.from(recordingFiles)
 			.where(eq(recordingFiles.recordingId, id))
 			.all();
-		return { recording: finished, files };
+		const attemptArgs = readFileSync(argsHistory, 'utf8')
+			.trim()
+			.split('\n')
+			.map((line) => JSON.parse(line) as string[]);
+		return { recording: finished, files, attemptArgs };
 	}
 
 	it('前の試行に検証済みの動画があれば、再試行を利用者が止めても failed にせず completed にする', async () => {
@@ -294,6 +300,20 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 	it('前の試行に検証済みの動画があり、再試行がファイルを残さず失敗したら partial にする', async () => {
 		const { recording } = await recordWithRetry('merged-then-crash', false);
 		expect(recording).toMatchObject({ status: 'partial', stopReason: 'process_error' });
+	});
+
+	it('前の試行が結合済みの動画を残していれば、再試行は配信の最初から取り直さない', async () => {
+		const { attemptArgs } = await recordWithRetry('merged-then-crash', false);
+		expect(attemptArgs).toHaveLength(2);
+		expect(attemptArgs[0]).toContain('--live-from-start');
+		expect(attemptArgs[1]).not.toContain('--live-from-start');
+	});
+
+	it('前の試行が動画を残していなければ、再試行も配信の最初から取る', async () => {
+		const { recording, attemptArgs } = await recordWithRetry('crash', false);
+		expect(recording?.status).toBe('failed');
+		expect(attemptArgs).toHaveLength(2);
+		for (const args of attemptArgs) expect(args).toContain('--live-from-start');
 	});
 });
 

@@ -183,8 +183,9 @@ function finish(code) {
 }
 
 if (scenario === 'never-live' || scenario === 'never-live-flaky') {
-	// 配信が始まらないまま待機し続ける。止められたら何も書かずに終わる
-	process.on('SIGINT', () => process.exit(1));
+	// 配信が始まらないまま待機し続ける。実際の yt-dlp と同じく、待機中の SIGINT では終わらずに
+	// 配信を確かめ直す（`[wait] Interrupted by user`）。SIGTERM は既定の動作どおり何も書かずに終わる
+	process.on('SIGINT', () => process.stdout.write('[wait] Interrupted by user\n'));
 } else if (scenario === 'ignore-sigint' || scenario === 'unmerged-partial') {
 	process.on('SIGINT', () => process.stdout.write('[mock] SIGINT を無視します\n'));
 } else {

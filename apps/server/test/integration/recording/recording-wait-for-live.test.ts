@@ -44,7 +44,12 @@ describe('配信開始待機（FR-003）', () => {
 			retryPolicy: { maxAttempts: 2, initialDelayMs: 10, maxDelayMs: 40 },
 			...extra,
 		});
-		return createApp({ db: t.db, logger, onRecordingQueued: () => worker?.tick() });
+		return createApp({
+			db: t.db,
+			logger,
+			onRecordingQueued: () => worker?.tick(),
+			onRecordingStopRequested: (id) => void worker?.requestStop(id),
+		});
 	}
 
 	async function post(app: ReturnType<typeof setup>, n: number) {
@@ -84,6 +89,39 @@ describe('配信開始待機（FR-003）', () => {
 		);
 		expect(finished).toMatchObject({ errorCode: 'LIVE_WAIT_EXPIRED', retryCount: 0 });
 		expect(statusHistory(id)).toEqual(['waiting', 'missed']);
+	});
+
+	it('配信開始の待機中に停止すると、SIGKILL を待たずにすぐ取り消す', async () => {
+		// 待機中の SIGINT で終わらない実際の yt-dlp と同じ模擬。SIGINT を送っていたら猶予時間（10 秒）まで終わらない
+		const app = setup('never-live', { gracefulStopTimeoutMs: 10_000 });
+		const id = await post(app, 9);
+		await waitFor(
+			() => recording(id),
+			(r) => r?.status === 'waiting',
+		);
+		// 録画プロセスが起動して待機に入ってから止める（起動前の停止は別の経路で止まる）
+		await waitFor(
+			() => log.lines().filter((line) => line.recordingId === id),
+			(lines) => lines.some((line) => line.msg === '録画プロセスを起動しました'),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		const stopRequestedAt = Date.now();
+		const res = await app.request(`/api/v1/recordings/${id}/stop`, {
+			method: 'POST',
+			headers: authenticatedHeaders(t.db),
+		});
+		expect(res.status).toBe(202);
+		const finished = await waitFor(
+			() => recording(id),
+			(r) => r?.status === 'cancelled',
+		);
+		expect(Date.now() - stopRequestedAt).toBeLessThan(5_000);
+		expect(finished).toMatchObject({ stopReason: 'user_requested' });
+		const killed = log
+			.lines()
+			.filter((line) => line.recordingId === id)
+			.some((line) => String(line.msg).includes('SIGKILL'));
+		expect(killed).toBe(false);
 	});
 
 	it('認証要求で終わった録画は再試行せず failed にする', async () => {

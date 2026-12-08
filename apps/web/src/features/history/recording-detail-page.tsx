@@ -25,6 +25,7 @@ import { FilePlayback } from './file-playback';
 import { StatusBadge } from './history-page';
 import { thumbnailFor } from './history-query';
 import { canStopRecording, confirmStop } from './stop-recording';
+import { coveringFinalFile } from './superseded-file';
 
 const ACTIVE = new Set<string>(ACTIVE_RECORDING_STATUSES);
 const RETRYABLE = new Set(['failed', 'interrupted']);
@@ -88,6 +89,7 @@ function FileRow({
 		!ACTIVE.has(recording.status) &&
 		(file.directory === 'recordings' || file.directory === 'partial');
 	const missing = file.availabilityStatus === 'missing';
+	const coveredBy = coveringFinalFile(recording, file);
 	return (
 		<li className="space-y-1 p-3 text-sm">
 			<div className="flex items-start justify-between gap-2">
@@ -113,6 +115,12 @@ function FileRow({
 				file={file}
 				recordingActive={ACTIVE.has(recording.status)}
 			/>
+			{coveredBy && (
+				<p className="text-muted-foreground text-xs">
+					再試行で配信の最初から取り直したため、このファイルの内容は「{coveredBy.fileName}
+					」に含まれています。不要なら削除できます（自動では削除しません）。
+				</p>
+			)}
 			{file.availabilityStatus === 'missing' && (
 				<p className="text-destructive text-xs">
 					ファイルが見つかりません。Mac 上で移動・削除された可能性があります（履歴は残しています）。

@@ -14,6 +14,7 @@
 //   MOCK_YTDLP_DURATION_MS: normal での録画時間（既定 200）
 //   MOCK_YTDLP_DELAY_MS: delayed-start での配信開始までの待機（既定 200）
 //   MOCK_YTDLP_ARGS_LOG: 受け取った引数を JSON で書き出すファイル
+//   MOCK_YTDLP_ARGS_HISTORY: 起動のたびに、受け取った引数を JSON の 1 行で追記するファイル（再試行の引数を比べる）
 //   --dump-single-json を受け取ったら、チャンネルの配信状態の確認として動く（checkChannel を参照）
 import { appendFileSync, writeFileSync } from 'node:fs';
 
@@ -24,6 +25,9 @@ const delayMs = Number(process.env.MOCK_YTDLP_DELAY_MS ?? 200);
 
 if (process.env.MOCK_YTDLP_ARGS_LOG) {
 	writeFileSync(process.env.MOCK_YTDLP_ARGS_LOG, JSON.stringify(args));
+}
+if (process.env.MOCK_YTDLP_ARGS_HISTORY) {
+	appendFileSync(process.env.MOCK_YTDLP_ARGS_HISTORY, `${JSON.stringify(args)}\n`);
 }
 
 const separator = args.indexOf('--');
@@ -311,7 +315,7 @@ switch (scenario) {
 	case 'merged-then-error':
 	case 'merged-then-crash':
 		// 1 回目の試行は結合済みの動画を書き終えた後に失敗する（実機の `Did not get any data blocks`。testing.md §3.5）。
-		// 2 回目以降は配信の最初から取り直し、映像の部分ファイルだけを書き続ける（音声はまだ取得していない）。
+		// 2 回目以降は映像の部分ファイルだけを書き続ける（音声はまだ取得していない）。
 		// merged-then-crash は 2 回目もファイルを残さずに失敗する
 		if (outputPath.includes('/attempt-1/')) {
 			writeFileSync(outputPath, Buffer.alloc(2048));

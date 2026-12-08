@@ -876,7 +876,9 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				recordingId: job.id,
 				videoId: job.videoId,
 				quality: job.requestedQuality,
-				liveFromStart: job.liveFromStart,
+				// 前の試行が結合済みの動画を残していれば、再試行では配信の最初から取り直さず、今の時点から続きを取る。
+				// 取り直すと前の試行と同じ範囲をもう一度取得し、長い配信では続きの録画が大きく遅れる（§10.4）
+				liveFromStart: job.liveFromStart && !hasVideoFromEarlierAttempt(job.id),
 				// 配信開始待ちは yt-dlp の待機機能を使い、アプリ側でポーリングしない（FR-003、§29.4）
 				waitForLive: job.waitForLive,
 				outputTemplate: path.join(outputDirectory, '%(id)s.%(ext)s'),
@@ -1419,6 +1421,26 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	 * 録画の動画ファイルを FFprobe で検証し、コーデックと長さを記録する（§7.7）。
 	 * 検証に失敗しても録画の状態は変えず、ファイルも削除しない。verification_status だけを failed にする
 	 */
+	/**
+	 * これまでの試行が、結合済みで使える動画を残しているか（§10.4）。
+	 * 検証は録画の確定時にまとめて行うため、再試行の時点では検証の結果を問わない
+	 */
+	function hasVideoFromEarlierAttempt(recordingId: string): boolean {
+		return (
+			db
+				.select({ id: recordingFiles.id })
+				.from(recordingFiles)
+				.where(
+					and(
+						eq(recordingFiles.recordingId, recordingId),
+						eq(recordingFiles.fileType, 'video'),
+						eq(recordingFiles.availabilityStatus, 'available'),
+					),
+				)
+				.get() !== undefined
+		);
+	}
+
 	/** 最後の試行より前の試行が残した、検証済みで使える動画があるか（§10.4） */
 	function hasVerifiedVideoFromEarlierAttempt(
 		recordingId: string,

@@ -45,6 +45,18 @@ const MERGE_OUTPUT_FORMAT = 'mp4/mkv';
  */
 const WAIT_FOR_VIDEO_INTERVAL = '30-120';
 
+/**
+ * 情報の取得（配信の断片一覧の更新を含む）に失敗したときの再試行の回数と間隔。
+ * `--live-from-start` の長時間の録画で `ERROR: Did not get any data blocks` により映像・音声の取得が止まる不具合が
+ * yt-dlp 側に残っており（yt-dlp #15516）、再試行を増やして間隔を空けると起きにくくなったという報告がある。
+ * 間隔は 2 秒から倍々で最大 60 秒にし、YouTube への短時間の集中を避ける。
+ * 【未検証】この設定で上記のエラーが減るかは実機で確かめていない
+ */
+const EXTRACTOR_RETRIES = '5';
+const EXTRACTOR_RETRY_SLEEP = 'extractor:exp=2:60';
+/** 断片の取得の再試行（既定で 10 回）の間隔。既定では間隔を空けずに続けて取り直す */
+const FRAGMENT_RETRY_SLEEP = 'fragment:exp=1:10';
+
 function assertAbsolutePath(value: string, label: string): void {
 	if (!path.isAbsolute(value) || /[\r\n\0]/.test(value)) {
 		throw new Error(`${label}は絶対パスで指定してください`);
@@ -67,6 +79,12 @@ export function buildYtDlpCommand(options: YtDlpCommandOptions): SpawnCommand {
 		'--progress-template',
 		YTDLP_PROGRESS_TEMPLATE,
 		'--no-overwrites',
+		'--extractor-retries',
+		EXTRACTOR_RETRIES,
+		'--retry-sleep',
+		EXTRACTOR_RETRY_SLEEP,
+		'--retry-sleep',
+		FRAGMENT_RETRY_SLEEP,
 	];
 	if (options.ffmpegPath !== undefined) {
 		assertAbsolutePath(options.ffmpegPath, 'FFmpeg の実行ファイル');

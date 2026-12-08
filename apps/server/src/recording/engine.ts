@@ -29,6 +29,13 @@ export type RecordingExit = {
 	stderrTail: string;
 };
 
+/**
+ * 録画プロセスを止めるシグナル。録画中は SIGINT（書きかけのファイルを閉じて終わる）、
+ * 配信開始の待機中は SIGTERM（yt-dlp は待機中の SIGINT では終わらず配信を確かめ直す）、
+ * 猶予時間を過ぎたら SIGKILL
+ */
+export type StopSignal = 'SIGINT' | 'SIGTERM' | 'SIGKILL';
+
 export type RecordingProcess = {
 	/** 起動に失敗した場合は null */
 	pid: number | null;
@@ -37,7 +44,7 @@ export type RecordingProcess = {
 	/** 進捗行。解析に失敗しても録画は継続する（§7.4） */
 	onProgress(listener: (line: string) => void): void;
 	/** プロセスグループへシグナルを送る */
-	signal(signal: 'SIGINT' | 'SIGKILL'): void;
+	signal(signal: StopSignal): void;
 	/** 終了を待つ */
 	exited: Promise<RecordingExit>;
 };

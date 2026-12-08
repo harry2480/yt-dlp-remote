@@ -24,7 +24,12 @@ import { storageWarningEvent } from '../events/storage-events';
 import { type AppLogger, categoryLogger } from '../logging/logger';
 import { maskString } from '../logging/mask';
 import { resolveStopDeadline, type StopDeadline } from '../recording/end-condition';
-import type { RecordingEngine, RecordingExit, RecordingProcess } from '../recording/engine';
+import type {
+	RecordingEngine,
+	RecordingExit,
+	RecordingProcess,
+	StopSignal,
+} from '../recording/engine';
 import { classifyExit, isAccessRestricted, summarizeStderr } from '../recording/exit-classifier';
 import type { MediaPostProcessor } from '../recording/media-post-process';
 import {
@@ -716,7 +721,18 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	}
 
 	/**
+	 * 最初に送る停止シグナル。配信開始を待っていて録画を始めていない間だけ SIGTERM にする。
+	 * 停止要求を受けた時点で status は stopping に変わるため、DB ではなく待機中のジョブの集合で判断する
+	 */
+	function stopSignalFor(id: string): StopSignal {
+		return waitingJobs.has(id) ? 'SIGTERM' : 'SIGINT';
+	}
+
+	/**
 	 * 録画プロセスへ SIGINT を送り、猶予時間内に終わらなければ SIGKILL を送る（FR-007、§29.4）。
+	 * 配信開始の待機中（waiting）は SIGTERM を送る。yt-dlp は待機中の SIGINT では終わらず、
+	 * 配信を確かめ直して待ち続ける（`[wait] Interrupted by user`）。待機中はファイルを書いていないので、
+	 * SIGTERM ですぐ終わらせてよい（§7.2）。
 	 * シグナルの前に PID とプロセス開始時刻を照合し、一致しなければ送らない（§7.2）
 	 */
 	async function signalStop(id: string): Promise<boolean> {
@@ -732,7 +748,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 		// 照合の間にプロセスが終了していれば何もしない
 		if (processes.get(id) !== process) return false;
-		process.signal('SIGINT');
+		process.signal(stopSignalFor(id));
 		const timer = setTimeout(async () => {
 			if (processes.get(id) !== process) return;
 			if (await verifyProcess(id, process)) {
@@ -874,7 +890,7 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 					// 最大待機時間までに配信が始まらなかった。待機をやめ、終了後に missed にする（FR-003）
 					liveWaitExpired.add(job.id);
 					jobLogger.warn({ limitMs }, '最大待機時間を過ぎたため、配信開始の待機をやめます');
-					// 利用者の停止と同じ手順（プロセスの照合、SIGINT、猶予後の SIGKILL）で止める（§7.2）
+					// 利用者の停止と同じ手順（プロセスの照合、待機中なので SIGTERM、猶予後の SIGKILL）で止める（§7.2）
 					void signalStop(job.id);
 				}, limitMs);
 			}

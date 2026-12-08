@@ -9,6 +9,7 @@ import { Plus } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '@/components/layout/page-header';
+import { ActiveRecordingRow } from '@/features/dashboard/dashboard-page';
 import { useSettings } from '@/features/dashboard/queries';
 import { RECORDINGS_KEY, SCHEDULES_KEY } from '@/features/events/event-effects';
 import { canStopRecording, confirmStop } from '@/features/history/stop-recording';
@@ -29,6 +30,7 @@ import {
 	useScheduleRecordings,
 	useUpcomingSchedules,
 	useVideoTitle,
+	useWaitingRecordings,
 } from './queries';
 import { buildDuplicate, buildScheduleUpdate, scheduleToForm } from './schedule-form';
 
@@ -412,6 +414,30 @@ function ScheduleList({
 	);
 }
 
+/** 配信開始待機で登録し、配信の開始を待っている録画（§12.5）。始まったらホームの録画中に移る */
+function WaitingRecordings() {
+	const waiting = useWaitingRecordings();
+	if (!waiting.data) {
+		return waiting.isError ? (
+			<p role="alert" className="text-destructive text-sm">
+				配信開始を待っている録画を取得できませんでした。
+			</p>
+		) : (
+			<p className="text-muted-foreground text-sm">読み込み中…</p>
+		);
+	}
+	if (waiting.data.length === 0) {
+		return <p className="text-muted-foreground text-sm">配信開始を待っている録画はありません。</p>;
+	}
+	return (
+		<ul className="divide-y rounded-card border bg-card">
+			{waiting.data.map((recording) => (
+				<ActiveRecordingRow key={recording.id} recording={recording} />
+			))}
+		</ul>
+	);
+}
+
 /** 予約画面（要件定義 §12.5、FR-010） */
 export function SchedulesPage() {
 	const upcoming = useUpcomingSchedules();
@@ -434,6 +460,8 @@ export function SchedulesPage() {
 			</PageHeader>
 			<h2 className="mb-2 font-bold text-base">これからの予約</h2>
 			<ScheduleList query={upcoming} empty="予約はありません。" />
+			<h2 className="mt-6 mb-2 font-bold text-base">配信開始を待っている録画</h2>
+			<WaitingRecordings />
 			<h2 className="mt-6 mb-2 font-bold text-base">終わった予約</h2>
 			<ScheduleList query={past} empty="終わった予約はありません。" recordings={recordings} />
 		</section>

@@ -1121,7 +1121,12 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 		}
 		const mergedAttempts = await mergeLeftoverFormats(job.id, job.videoId);
 		await verifyFiles(job.id);
-		const hasValidFile = result.hasValidFile || mergedAttempts.has(result.attemptId);
+		// 前の試行が配信の途中まで録画して検証まで済んでいれば、その動画も有効なファイルに数える（§10.4）。
+		// 再試行を利用者が止めた、再試行がファイルを残さず失敗した、などで録画全体を failed にしない
+		const hasValidFile =
+			result.hasValidFile ||
+			mergedAttempts.has(result.attemptId) ||
+			hasVerifiedVideoFromEarlierAttempt(job.id, result.attemptId);
 		// 進捗行を出さずにファイルを書き終えた場合も、ファイルがあれば録画したとみなす
 		const recordingStarted = result.recordingStarted || hasValidFile;
 		const finalStatus = resolveFinalStatus({
@@ -1414,6 +1419,26 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 	 * 録画の動画ファイルを FFprobe で検証し、コーデックと長さを記録する（§7.7）。
 	 * 検証に失敗しても録画の状態は変えず、ファイルも削除しない。verification_status だけを failed にする
 	 */
+	/** 最後の試行より前の試行が残した、検証済みで使える動画があるか（§10.4） */
+	function hasVerifiedVideoFromEarlierAttempt(
+		recordingId: string,
+		finalAttemptId: string,
+	): boolean {
+		return db
+			.select({ attemptId: recordingFiles.attemptId })
+			.from(recordingFiles)
+			.where(
+				and(
+					eq(recordingFiles.recordingId, recordingId),
+					eq(recordingFiles.fileType, 'video'),
+					eq(recordingFiles.verificationStatus, 'verified'),
+					eq(recordingFiles.availabilityStatus, 'available'),
+				),
+			)
+			.all()
+			.some((file) => file.attemptId !== null && file.attemptId !== finalAttemptId);
+	}
+
 	async function verifyFiles(recordingId: string): Promise<void> {
 		if (!postProcessor) return;
 		const targets = db

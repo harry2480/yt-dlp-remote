@@ -216,6 +216,85 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 		expect(files.filter((file) => file.fileType === 'partial')).toHaveLength(2);
 		for (const file of files) expect(existsSync(file.filePath)).toBe(true);
 	});
+
+	/** 1 回目の試行が結合済みの動画を残して失敗し、2 回目（配信の最初から取り直し）に入った録画（§10.4） */
+	async function recordWithRetry(
+		scenario: 'merged-then-error' | 'merged-then-crash',
+		stop: boolean,
+	) {
+		worker = createRecordingWorker({
+			db: t.db,
+			engine: createMockEngine(scenario),
+			logger,
+			storageRoot: t.dir,
+			pollIntervalMs: 50,
+			gracefulStopTimeoutMs: 2_000,
+			retryPolicy: { maxAttempts: 1, initialDelayMs: 10, maxDelayMs: 40 },
+			postProcessor: createMockPostProcessor(),
+		});
+		const app = createApp({
+			db: t.db,
+			logger,
+			onRecordingQueued: () => worker?.tick(),
+			onRecordingStopRequested: (recordingId) => void worker?.requestStop(recordingId),
+		});
+		const headers = authenticatedHeaders(t.db);
+		const created = await app.request('/api/v1/recordings', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', ...headers },
+			body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${VIDEO}`, waitForLive: false }),
+		});
+		const { id } = (await created.json()) as { id: string };
+		if (stop) {
+			await waitFor(
+				() =>
+					t.db.select().from(recordingAttempts).where(eq(recordingAttempts.recordingId, id)).all(),
+				(attempts) => attempts.some((attempt) => attempt.attemptNumber === 2),
+			);
+			await waitFor(
+				() => t.db.select().from(recordings).where(eq(recordings.id, id)).get(),
+				(r) => r?.status === 'recording',
+			);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			const stopped = await app.request(`/api/v1/recordings/${id}/stop`, {
+				method: 'POST',
+				headers,
+			});
+			expect(stopped.status).toBe(202);
+		}
+		const finished = await waitFor(
+			() => t.db.select().from(recordings).where(eq(recordings.id, id)).get(),
+			(r) => ['completed', 'partial', 'failed'].includes(r?.status ?? ''),
+		);
+		const files = t.db
+			.select()
+			.from(recordingFiles)
+			.where(eq(recordingFiles.recordingId, id))
+			.all();
+		return { recording: finished, files };
+	}
+
+	it('前の試行に検証済みの動画があれば、再試行を利用者が止めても failed にせず completed にする', async () => {
+		const { recording, files } = await recordWithRetry('merged-then-error', true);
+		expect(recording).toMatchObject({
+			status: 'completed',
+			stopReason: 'user_requested',
+			errorCode: null,
+		});
+		// 1 回目の動画は partial/ に置いたまま動かさない。2 回目の映像の部分ファイルも消さない（§7.6）
+		const earlier = files.find((file) => file.fileType === 'video');
+		expect(earlier).toMatchObject({
+			verificationStatus: 'verified',
+			availabilityStatus: 'available',
+		});
+		expect(earlier?.filePath.startsWith(path.join(t.dir, 'partial'))).toBe(true);
+		expect(files.some((file) => file.filePath.endsWith('.f303.webm.part'))).toBe(true);
+	});
+
+	it('前の試行に検証済みの動画があり、再試行がファイルを残さず失敗したら partial にする', async () => {
+		const { recording } = await recordWithRetry('merged-then-crash', false);
+		expect(recording).toMatchObject({ status: 'partial', stopReason: 'process_error' });
+	});
 });
 
 describe('createMediaPostProcessor の結合', () => {

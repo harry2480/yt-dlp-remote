@@ -31,6 +31,8 @@ export type MockScenario =
 	| 'unmerged'
 	| 'unmerged-partial'
 	| 'never-live'
+	| 'merged-then-error'
+	| 'merged-then-crash'
 	| 'never-live-flaky'
 	| 'auth-required';
 

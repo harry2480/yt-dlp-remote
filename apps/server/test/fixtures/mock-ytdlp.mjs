@@ -186,6 +186,12 @@ if (scenario === 'never-live' || scenario === 'never-live-flaky') {
 	// 配信が始まらないまま待機し続ける。実際の yt-dlp と同じく、待機中の SIGINT では終わらずに
 	// 配信を確かめ直す（`[wait] Interrupted by user`）。SIGTERM は既定の動作どおり何も書かずに終わる
 	process.on('SIGINT', () => process.stdout.write('[wait] Interrupted by user\n'));
+} else if (scenario === 'merged-then-error' || scenario === 'merged-then-crash') {
+	// 実際の yt-dlp と同じく、配信の最初から取得している途中の SIGINT は終了コード 1 で終わる
+	process.on('SIGINT', () => {
+		process.stderr.write('ERROR: Interrupted by user\n');
+		finish(1);
+	});
 } else if (scenario === 'ignore-sigint' || scenario === 'unmerged-partial') {
 	process.on('SIGINT', () => process.stdout.write('[mock] SIGINT を無視します\n'));
 } else {
@@ -300,6 +306,34 @@ switch (scenario) {
 			startRecording();
 			await sleep(100);
 			finish(0);
+		}
+		break;
+	case 'merged-then-error':
+	case 'merged-then-crash':
+		// 1 回目の試行は結合済みの動画を書き終えた後に失敗する（実機の `Did not get any data blocks`。testing.md §3.5）。
+		// 2 回目以降は配信の最初から取り直し、映像の部分ファイルだけを書き続ける（音声はまだ取得していない）。
+		// merged-then-crash は 2 回目もファイルを残さずに失敗する
+		if (outputPath.includes('/attempt-1/')) {
+			writeFileSync(outputPath, Buffer.alloc(2048));
+			writeProgress(2048);
+			await sleep(50);
+			process.stderr.write('ERROR: Did not get any data blocks\n');
+			finish(1);
+		} else if (scenario === 'merged-then-crash') {
+			writeProgress(1024);
+			await sleep(50);
+			process.stderr.write('ERROR: mock: 録画プロセスが異常終了しました\n');
+			finish(1);
+		} else {
+			const video = outputPath.replace(/\.mp4$/, '.f303.webm.part');
+			writeFileSync(video, '');
+			let bytes = 0;
+			progressTimer = setInterval(() => {
+				bytes += 1024;
+				appendFileSync(video, Buffer.alloc(1024));
+				writeProgress(bytes);
+			}, 20);
+			setInterval(() => {}, 1_000);
 		}
 		break;
 	case 'long':

@@ -20,6 +20,14 @@ export function activeRecordingRow(page: Page, videoId: string) {
 }
 
 /** ホームの「直近の録画結果」の一覧で、指定した動画の行 */
+/** 予約画面の「配信開始を待っている録画」の行（§12.5） */
+export function waitingRecordingRow(page: Page, videoId: string) {
+	return page
+		.getByRole('region', { name: '配信開始を待っている録画' })
+		.getByRole('listitem')
+		.filter({ hasText: videoId });
+}
+
 export function recentResultRow(page: Page, videoId: string) {
 	return page
 		.getByRole('region', { name: '直近の録画結果' })

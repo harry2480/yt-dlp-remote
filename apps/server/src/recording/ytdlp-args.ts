@@ -40,6 +40,13 @@ type SpawnCommand = {
 const MERGE_OUTPUT_FORMAT = 'mp4/mkv';
 
 /**
+ * 同じ解像度・フレームレートの候補では、H.264 の映像と AAC の音声を優先する（§7.7）。
+ * 優先しないと yt-dlp は VP9・AV1 と Opus を選びがちで、MP4 に格納できず MKV になり、スマホのブラウザで再生できない。
+ * 解像度とフレームレートを先に比べるため、H.264 を選ぶために画質を下げることはない
+ */
+const FORMAT_SORT = 'res,fps,vcodec:h264,acodec:aac';
+
+/**
  * 配信開始を待つ間に yt-dlp が確認する間隔（秒、最小-最大）。
  * 【未検証】実際の配信予定枠での待機の挙動は実機で確かめていない（#58）
  */
@@ -99,6 +106,7 @@ export function buildYtDlpCommand(options: YtDlpCommandOptions): SpawnCommand {
 	}
 	args.push('-f', toYtDlpFormat(options.quality));
 	if (!isAudioOnly(options.quality)) {
+		args.push('-S', FORMAT_SORT);
 		args.push('--merge-output-format', MERGE_OUTPUT_FORMAT);
 	}
 	args.push('-o', options.outputTemplate);

@@ -30,6 +30,8 @@ describe('buildYtDlpCommand', () => {
 			'fragment:exp=1:10',
 			'-f',
 			'bv*[height<=1080]+ba/b[height<=1080]',
+			'-S',
+			'res,fps,vcodec:h264,acodec:aac',
 			'--merge-output-format',
 			'mp4/mkv',
 			'-o',
@@ -71,6 +73,15 @@ describe('buildYtDlpCommand', () => {
 		const { args } = buildYtDlpCommand({ ...base, quality: 'audio_only' });
 		expect(args[args.indexOf('-f') + 1]).toBe('ba[ext=m4a]');
 		expect(args).not.toContain('--merge-output-format');
+		expect(args).not.toContain('-S');
+	});
+
+	it('映像は同じ解像度・フレームレートなら H.264 と AAC を優先する', () => {
+		for (const quality of ['best', '2160p', '1080p', '480p'] as const) {
+			const { args } = buildYtDlpCommand({ ...base, quality });
+			expect(args[args.indexOf('-S') + 1]).toBe('res,fps,vcodec:h264,acodec:aac');
+			expect(args.indexOf('-S')).toBeLessThan(args.indexOf('--'));
+		}
 	});
 
 	it('FFmpeg を設定していれば --ffmpeg-location で渡し、PATH から探させない', () => {

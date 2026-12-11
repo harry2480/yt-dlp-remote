@@ -177,6 +177,151 @@ describe('認証', () => {
 		});
 	});
 
+	describe('復旧コード（/auth/recovery-code、/auth/reset-password）', () => {
+		function post(url: string, body: unknown, headers: Record<string, string>) {
+			return app.request(url, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', ...headers },
+				body: JSON.stringify(body),
+			});
+		}
+
+		async function issue(headers = authenticatedHeaders(t.db)) {
+			const res = await post('/api/v1/auth/recovery-code', { currentPassword: password }, headers);
+			expect(res.status).toBe(201);
+			expect(res.headers.get('Cache-Control')).toBe('no-store');
+			return ((await res.json()) as { code: string }).code;
+		}
+
+		function reset(recoveryCode: string, newPassword: string) {
+			return post(
+				'/api/v1/auth/reset-password',
+				{ recoveryCode, newPassword },
+				{ Origin: TEST_ORIGIN },
+			);
+		}
+
+		it('発行した復旧コードでログインせずに再設定でき、すべてのセッションを失効させ、コードは使えなくなる', async () => {
+			const headers = authenticatedHeaders(t.db);
+			expect(await (await app.request('/api/v1/auth/recovery-code', { headers })).json()).toEqual({
+				issuedAt: null,
+			});
+			const code = await issue(headers);
+			expect(code).toMatch(/^[A-Z2-7]{4}(-[A-Z2-7]{4}){5}$/);
+			const status = (await (
+				await app.request('/api/v1/auth/recovery-code', { headers })
+			).json()) as { issuedAt: string | null };
+			expect(status.issuedAt).not.toBeNull();
+			const { token: apiToken } = createApiToken(t.db, {
+				name: 'iPhone',
+				scopes: ['recordings:create'],
+				expiresInDays: 30,
+			});
+
+			// 小文字・ハイフンなしでも受け付ける
+			const newPassword = randomPassword();
+			const res = await reset(code.replaceAll('-', '').toLowerCase(), newPassword);
+			expect(res.status).toBe(204);
+			expect((await app.request('/api/v1/auth/session', { headers })).status).toBe(401);
+			expect(findValidApiToken(t.db, apiToken)).not.toBeNull();
+			expect((await login({ password: newPassword })).status).toBe(200);
+
+			// 同じコードは二度と使えない
+			const again = await reset(code, randomPassword());
+			expect(again.status).toBe(400);
+			expect(await again.json()).toMatchObject({ error: { code: 'INVALID_RECOVERY_CODE' } });
+		});
+
+		it('発行し直すと前のコードは使えない', async () => {
+			const first = await issue();
+			const second = await issue();
+			expect((await reset(first, randomPassword())).status).toBe(400);
+			expect((await reset(second, randomPassword())).status).toBe(204);
+		});
+
+		it('未発行のコードでは再設定できない', async () => {
+			const res = await reset('AAAA-AAAA-AAAA-AAAA-AAAA-AAAA', randomPassword());
+			expect(res.status).toBe(400);
+			expect(await res.json()).toMatchObject({ error: { code: 'INVALID_RECOVERY_CODE' } });
+		});
+
+		it('誤ったコードはログインと同じ試行回数制限で数える', async () => {
+			const code = await issue();
+			for (let i = 0; i < 3; i++) {
+				expect((await reset('BBBB-BBBB-BBBB-BBBB-BBBB-BBBB', randomPassword())).status).toBe(400);
+			}
+			expect((await reset(code, randomPassword())).status).toBe(429);
+			expect((await login({ password })).status).toBe(429);
+		});
+
+		it('新しいパスワードが短すぎればコードを消費しない', async () => {
+			const code = await issue();
+			const res = await reset(code, 'short');
+			expect(res.status).toBe(400);
+			expect(await res.json()).toMatchObject({ error: { code: 'PASSWORD_POLICY' } });
+			expect((await reset(code, randomPassword())).status).toBe(204);
+		});
+
+		it('発行には現在のパスワードが要り、API トークンや未ログインでは発行できない', async () => {
+			const wrong = await post(
+				'/api/v1/auth/recovery-code',
+				{ currentPassword: 'wrong-password-123' },
+				authenticatedHeaders(t.db),
+			);
+			expect(wrong.status).toBe(400);
+			expect(await wrong.json()).toMatchObject({ error: { code: 'INVALID_CURRENT_PASSWORD' } });
+			expect(
+				(
+					await post(
+						'/api/v1/auth/recovery-code',
+						{ currentPassword: password },
+						{ Origin: TEST_ORIGIN },
+					)
+				).status,
+			).toBe(401);
+			const { token } = createApiToken(t.db, {
+				name: 'iPhone',
+				scopes: ['recordings:create', 'recordings:read', 'schedules:create', 'schedules:read'],
+				expiresInDays: 30,
+			});
+			const res = await post(
+				'/api/v1/auth/recovery-code',
+				{ currentPassword: password },
+				{ Origin: TEST_ORIGIN, Authorization: `Bearer ${token}` },
+			);
+			expect(res.status).toBe(403);
+		});
+
+		it('別オリジンからの再設定は受け付けない', async () => {
+			const code = await issue();
+			const res = await post(
+				'/api/v1/auth/reset-password',
+				{ recoveryCode: code, newPassword: randomPassword() },
+				{ Origin: 'https://evil.example' },
+			);
+			expect(res.status).toBe(403);
+		});
+
+		it('Mac 上のコマンドで再設定すると復旧コードも使えなくなる', async () => {
+			const code = await issue();
+			await setAdminPassword(t.db, randomPassword());
+			expect((await reset(code, randomPassword())).status).toBe(400);
+		});
+
+		it('平文の復旧コードと新しいパスワードをログにも DB にも残さない', async () => {
+			const code = await issue();
+			const newPassword = randomPassword();
+			const dumpBefore = JSON.stringify(t.db.select().from(settings).all());
+			expect(dumpBefore).not.toContain(code);
+			expect(dumpBefore).not.toContain(code.replaceAll('-', ''));
+			await reset(code, newPassword);
+			const logs = JSON.stringify(log.lines());
+			expect(logs).not.toContain(code);
+			expect(logs).not.toContain(code.replaceAll('-', ''));
+			expect(logs).not.toContain(newPassword);
+		});
+	});
+
 	describe('ログイン', () => {
 		it('成功すると HttpOnly・Secure・SameSite の Cookie を発行し、トークンのハッシュだけを保存する', async () => {
 			const res = await login({ password });

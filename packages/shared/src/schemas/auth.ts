@@ -13,6 +13,27 @@ export const changePasswordRequestSchema = z.object({
 
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
 
+/** POST /api/v1/auth/recovery-code の要求 */
+export const issueRecoveryCodeRequestSchema = z.object({
+	currentPassword: z.string().min(1).max(1024),
+});
+
+export type IssueRecoveryCodeRequest = z.infer<typeof issueRecoveryCodeRequestSchema>;
+
+/** POST /api/v1/auth/recovery-code の応答。平文の復旧コードはこの応答でだけ返す */
+export type IssueRecoveryCodeResponse = { code: string; issuedAt: string };
+
+/** GET /api/v1/auth/recovery-code の応答。未発行なら issuedAt は null */
+export type RecoveryCodeStatusResponse = { issuedAt: string | null };
+
+/** POST /api/v1/auth/reset-password の要求（ログイン不要） */
+export const resetPasswordRequestSchema = z.object({
+	recoveryCode: z.string().min(1).max(100),
+	newPassword: z.string().min(1).max(1024),
+});
+
+export type ResetPasswordRequest = z.infer<typeof resetPasswordRequestSchema>;
+
 /** POST /api/v1/auth/login と GET /api/v1/auth/session の応答 */
 export type SessionResponse = {
 	authenticated: true;

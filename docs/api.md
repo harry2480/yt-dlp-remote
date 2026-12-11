@@ -106,7 +106,11 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - `POST /auth/password`（`{ "currentPassword": "...", "newPassword": "..." }`）でパスワードを変更します。成功すると `204` を返し、この要求のセッション以外をすべて失効させます。API トークンは失効させません。API トークンでは使えません（`403`）。
   - 現在のパスワードが違うときは `400`（`INVALID_CURRENT_PASSWORD`）。ログインと同じ試行回数制限で数え、上限に達すると `429`（`TOO_MANY_LOGIN_ATTEMPTS`）を返します。
   - 新しいパスワードが 12〜256 文字でないときは `400`（`PASSWORD_POLICY`）。
-  - パスワードを忘れた場合は、Mac 上で `pnpm --filter server admin:set-password` を実行して再設定します（すべてのセッションと API トークンが失効します）。
+- 復旧コード（要件定義 §15.2）
+  - `GET /auth/recovery-code` は `{ "issuedAt": "<ISO 8601>" | null }` を返します。
+  - `POST /auth/recovery-code`（`{ "currentPassword": "..." }`）は `201` で `{ "code": "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", "issuedAt": "..." }` を返します（`Cache-Control: no-store`）。平文はこの応答でだけ返し、DB には SHA-256 のハッシュだけを保存します。発行し直すと前のコードは使えなくなります。現在のパスワードの誤りは `400`（`INVALID_CURRENT_PASSWORD`）、試行回数の上限は `429`。API トークンでは使えません（`403`）。
+  - `POST /auth/reset-password`（`{ "recoveryCode": "...", "newPassword": "..." }`）はログインせずに使えます。成功すると `204` を返し、復旧コードを使えなくし、すべてのセッションを失効させます。API トークンは失効させません。コードは大文字・小文字、ハイフン・空白の有無を問いません。コードが違う・未発行のときは `400`（`INVALID_RECOVERY_CODE`）で、ログインと同じ試行回数制限で数えます。新しいパスワードの長さ違反は `400`（`PASSWORD_POLICY`、コードは消費しない）。
+  - 復旧コードも無くした場合は、Mac 上で `pnpm --filter server admin:set-password` を実行して再設定します（すべてのセッション・API トークン・復旧コードが失効します）。
 - 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返し、security ログに記録します（§15.4）。
 - 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `YTLR_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。未設定のときは、起動時に security ログへ警告（`PUBLIC_ORIGIN_NOT_SET`）を残し、`GET /system` の `publicOriginConfigured` を `false` にします。
 

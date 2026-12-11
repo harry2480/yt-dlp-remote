@@ -2,15 +2,33 @@ import {
 	type ApiTokenListResponse,
 	changePasswordRequestSchema,
 	createApiTokenRequestSchema,
+	type IssueRecoveryCodeResponse,
+	issueRecoveryCodeRequestSchema,
 	loginRequestSchema,
+	type RecoveryCodeStatusResponse,
+	resetPasswordRequestSchema,
 	type SessionResponse,
 } from '@app/shared';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { changeAdminPassword, getAdminPasswordHash } from '../auth/admin-credential';
+import {
+	changeAdminPassword,
+	getAdminPasswordHash,
+	resetAdminPasswordWithRecoveryCode,
+} from '../auth/admin-credential';
 import { createApiToken, listApiTokens, revokeApiToken } from '../auth/api-token';
 import type { LoginRateLimiter } from '../auth/login-rate-limiter';
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, verifyPassword } from '../auth/password';
+import {
+	checkPasswordPolicy,
+	PASSWORD_MAX_LENGTH,
+	PASSWORD_MIN_LENGTH,
+	verifyPassword,
+} from '../auth/password';
+import {
+	getRecoveryCodeIssuedAt,
+	issueRecoveryCode,
+	matchesRecoveryCode,
+} from '../auth/recovery-code';
 import {
 	createSession,
 	findValidSession,
@@ -122,19 +140,18 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 		});
 	});
 
-	// パスワードの変更（§15.2）。認証の middleware を通った後なので、ここに来るのはセッションか API トークン。
-	// API トークンはスコープの表に無いため middleware で 403 になる。念のためセッションも確かめる
-	app.post('/password', async (c) => {
-		const security = categoryLogger(c.get('logger'), 'security');
+	/** ログイン中のセッション。無ければ null（API トークンはスコープの表に無いため、ここへ来る前に 403 になる） */
+	function currentSession(c: Context) {
 		const token = getCookie(c, SESSION_COOKIE_NAME, 'host');
-		const session = token ? findValidSession(deps.db, token) : null;
-		if (!session) {
-			return errorResponse(c, 401, 'UNAUTHENTICATED', 'ログインが必要です');
-		}
-		const parsed = changePasswordRequestSchema.safeParse(await c.req.json().catch(() => undefined));
-		if (!parsed.success) {
-			return errorResponse(c, 400, 'VALIDATION_ERROR', '入力内容が正しくありません');
-		}
+		return token ? findValidSession(deps.db, token) : null;
+	}
+
+	/**
+	 * 現在のパスワードを照合する。一致すれば null、そうでなければ返す応答。
+	 * ログインと同じ試行回数制限で数える（セッションを奪われても総当たりさせない）
+	 */
+	async function verifyCurrentPassword(c: Context, password: string): Promise<Response | null> {
+		const security = categoryLogger(c.get('logger'), 'security');
 		const passwordHash = getAdminPasswordHash(deps.db);
 		if (!passwordHash) {
 			return errorResponse(
@@ -144,25 +161,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 				'管理者パスワードが登録されていません。Mac 上でセットアップコマンドを実行してください',
 			);
 		}
-
-		// 現在のパスワードの照合は、ログインと同じ試行回数制限で数える（セッションを奪われても総当たりさせない）
 		const attempt = deps.rateLimiter.begin();
-		if (!attempt.allowed) {
-			security.warn(
-				{ errorCode: 'LOGIN_RATE_LIMITED' },
-				'パスワードの照合回数の上限に達しています',
-			);
-			c.header('Retry-After', String(Math.ceil(attempt.retryAfterMs / 1_000)));
-			return errorResponse(
-				c,
-				429,
-				'TOO_MANY_LOGIN_ATTEMPTS',
-				'しばらく時間をおいてから再度お試しください',
-			);
-		}
+		if (!attempt.allowed) return rateLimited(c, attempt.retryAfterMs);
 		let result: Awaited<ReturnType<typeof verifyPassword>> = 'error';
 		try {
-			result = await verifyPassword(passwordHash, parsed.data.currentPassword);
+			result = await verifyPassword(passwordHash, password);
 		} finally {
 			attempt.finish(result === 'match' ? 'success' : result === 'mismatch' ? 'failure' : 'error');
 		}
@@ -179,7 +182,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 			);
 		}
 		if (result === 'mismatch') {
-			security.warn({ errorCode: 'PASSWORD_CHANGE_FAILED' }, 'パスワードの変更に失敗しました');
+			security.warn(
+				{ errorCode: 'CURRENT_PASSWORD_MISMATCH' },
+				'現在のパスワードの照合に失敗しました',
+			);
 			// 401 にすると画面がログアウト扱いにするため、400 で返す
 			return errorResponse(
 				c,
@@ -188,17 +194,108 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 				'現在のパスワードが正しくありません',
 			);
 		}
+		return null;
+	}
+
+	function rateLimited(c: Context, retryAfterMs: number) {
+		categoryLogger(c.get('logger'), 'security').warn(
+			{ errorCode: 'LOGIN_RATE_LIMITED' },
+			'パスワードの照合回数の上限に達しています',
+		);
+		c.header('Retry-After', String(Math.ceil(retryAfterMs / 1_000)));
+		return errorResponse(
+			c,
+			429,
+			'TOO_MANY_LOGIN_ATTEMPTS',
+			'しばらく時間をおいてから再度お試しください',
+		);
+	}
+
+	function passwordPolicyError(c: Context) {
+		return errorResponse(
+			c,
+			400,
+			'PASSWORD_POLICY',
+			`新しいパスワードは ${PASSWORD_MIN_LENGTH}〜${PASSWORD_MAX_LENGTH} 文字にしてください`,
+		);
+	}
+
+	// パスワードの変更（§15.2）。セッションでだけ使える
+	app.post('/password', async (c) => {
+		const session = currentSession(c);
+		if (!session) return errorResponse(c, 401, 'UNAUTHENTICATED', 'ログインが必要です');
+		const parsed = changePasswordRequestSchema.safeParse(await c.req.json().catch(() => undefined));
+		if (!parsed.success) {
+			return errorResponse(c, 400, 'VALIDATION_ERROR', '入力内容が正しくありません');
+		}
+		const rejected = await verifyCurrentPassword(c, parsed.data.currentPassword);
+		if (rejected) return rejected;
 
 		const changed = await changeAdminPassword(deps.db, parsed.data.newPassword, session.id);
-		if (!changed.ok) {
-			return errorResponse(
-				c,
-				400,
-				'PASSWORD_POLICY',
-				`新しいパスワードは ${PASSWORD_MIN_LENGTH}〜${PASSWORD_MAX_LENGTH} 文字にしてください`,
-			);
+		if (!changed.ok) return passwordPolicyError(c);
+		categoryLogger(c.get('logger'), 'security').info(
+			'パスワードを変更しました。ほかの端末のセッションを失効させました',
+		);
+		return c.body(null, 204);
+	});
+
+	// 復旧コード（§15.2）。発行状況の確認と発行はセッションでだけ使える
+	app.get('/recovery-code', (c) => {
+		if (!currentSession(c)) return errorResponse(c, 401, 'UNAUTHENTICATED', 'ログインが必要です');
+		return c.json<RecoveryCodeStatusResponse>({
+			issuedAt: getRecoveryCodeIssuedAt(deps.db)?.toISOString() ?? null,
+		});
+	});
+
+	app.post('/recovery-code', async (c) => {
+		if (!currentSession(c)) return errorResponse(c, 401, 'UNAUTHENTICATED', 'ログインが必要です');
+		const parsed = issueRecoveryCodeRequestSchema.safeParse(
+			await c.req.json().catch(() => undefined),
+		);
+		if (!parsed.success) {
+			return errorResponse(c, 400, 'VALIDATION_ERROR', '入力内容が正しくありません');
 		}
-		security.info('パスワードを変更しました。ほかの端末のセッションを失効させました');
+		// セッションを奪われても復旧コードを作らせないよう、現在のパスワードを求める
+		const rejected = await verifyCurrentPassword(c, parsed.data.currentPassword);
+		if (rejected) return rejected;
+		const { code, issuedAt } = issueRecoveryCode(deps.db);
+		// 平文の復旧コードはログに残さない
+		categoryLogger(c.get('logger'), 'security').info('復旧コードを発行しました');
+		c.header('Cache-Control', 'no-store');
+		return c.json<IssueRecoveryCodeResponse>({ code, issuedAt: issuedAt.toISOString() }, 201);
+	});
+
+	// 復旧コードでのパスワードの再設定（§15.2）。ログインせずに使う
+	app.post('/reset-password', async (c) => {
+		const security = categoryLogger(c.get('logger'), 'security');
+		const parsed = resetPasswordRequestSchema.safeParse(await c.req.json().catch(() => undefined));
+		if (!parsed.success) {
+			return errorResponse(c, 400, 'VALIDATION_ERROR', '入力内容が正しくありません');
+		}
+		// 照合の前に試行の枠を確保する（並列に送って制限を回避させない）
+		const attempt = deps.rateLimiter.begin();
+		if (!attempt.allowed) return rateLimited(c, attempt.retryAfterMs);
+		let matched: boolean;
+		try {
+			matched = matchesRecoveryCode(deps.db, parsed.data.recoveryCode);
+		} catch (error) {
+			attempt.finish('error');
+			throw error;
+		}
+		if (!matched) {
+			attempt.finish('failure');
+			security.warn({ errorCode: 'RECOVERY_CODE_INVALID' }, '復旧コードで再設定できませんでした');
+			return errorResponse(c, 400, 'INVALID_RECOVERY_CODE', '復旧コードが正しくありません');
+		}
+		// 新しいパスワードが条件を満たさないときは、コードを消費せず、失敗にも数えない
+		if (checkPasswordPolicy(parsed.data.newPassword)) {
+			attempt.finish('error');
+			return passwordPolicyError(c);
+		}
+		attempt.finish('success');
+		const reset = await resetAdminPasswordWithRecoveryCode(deps.db, parsed.data.newPassword);
+		if (!reset.ok) return passwordPolicyError(c);
+		security.info('復旧コードでパスワードを再設定しました。すべてのセッションを失効させました');
 		return c.body(null, 204);
 	});
 

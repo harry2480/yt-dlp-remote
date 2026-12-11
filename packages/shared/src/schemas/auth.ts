@@ -5,6 +5,14 @@ export const loginRequestSchema = z.object({ password: z.string().min(1).max(102
 
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
+/** POST /api/v1/auth/password の要求。新しいパスワードの長さはサーバーで確かめる（12〜256 文字） */
+export const changePasswordRequestSchema = z.object({
+	currentPassword: z.string().min(1).max(1024),
+	newPassword: z.string().min(1).max(1024),
+});
+
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
+
 /** POST /api/v1/auth/login と GET /api/v1/auth/session の応答 */
 export type SessionResponse = {
 	authenticated: true;

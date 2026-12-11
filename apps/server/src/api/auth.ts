@@ -1,15 +1,16 @@
 import {
 	type ApiTokenListResponse,
+	changePasswordRequestSchema,
 	createApiTokenRequestSchema,
 	loginRequestSchema,
 	type SessionResponse,
 } from '@app/shared';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { getAdminPasswordHash } from '../auth/admin-credential';
+import { changeAdminPassword, getAdminPasswordHash } from '../auth/admin-credential';
 import { createApiToken, listApiTokens, revokeApiToken } from '../auth/api-token';
 import type { LoginRateLimiter } from '../auth/login-rate-limiter';
-import { verifyPassword } from '../auth/password';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, verifyPassword } from '../auth/password';
 import {
 	createSession,
 	findValidSession,
@@ -119,6 +120,86 @@ export function createAuthRoutes(deps: AuthRoutesDeps) {
 			authenticated: true,
 			expiresAt: session.expiresAt.toISOString(),
 		});
+	});
+
+	// パスワードの変更（§15.2）。認証の middleware を通った後なので、ここに来るのはセッションか API トークン。
+	// API トークンはスコープの表に無いため middleware で 403 になる。念のためセッションも確かめる
+	app.post('/password', async (c) => {
+		const security = categoryLogger(c.get('logger'), 'security');
+		const token = getCookie(c, SESSION_COOKIE_NAME, 'host');
+		const session = token ? findValidSession(deps.db, token) : null;
+		if (!session) {
+			return errorResponse(c, 401, 'UNAUTHENTICATED', 'ログインが必要です');
+		}
+		const parsed = changePasswordRequestSchema.safeParse(await c.req.json().catch(() => undefined));
+		if (!parsed.success) {
+			return errorResponse(c, 400, 'VALIDATION_ERROR', '入力内容が正しくありません');
+		}
+		const passwordHash = getAdminPasswordHash(deps.db);
+		if (!passwordHash) {
+			return errorResponse(
+				c,
+				503,
+				'ADMIN_NOT_CONFIGURED',
+				'管理者パスワードが登録されていません。Mac 上でセットアップコマンドを実行してください',
+			);
+		}
+
+		// 現在のパスワードの照合は、ログインと同じ試行回数制限で数える（セッションを奪われても総当たりさせない）
+		const attempt = deps.rateLimiter.begin();
+		if (!attempt.allowed) {
+			security.warn(
+				{ errorCode: 'LOGIN_RATE_LIMITED' },
+				'パスワードの照合回数の上限に達しています',
+			);
+			c.header('Retry-After', String(Math.ceil(attempt.retryAfterMs / 1_000)));
+			return errorResponse(
+				c,
+				429,
+				'TOO_MANY_LOGIN_ATTEMPTS',
+				'しばらく時間をおいてから再度お試しください',
+			);
+		}
+		let result: Awaited<ReturnType<typeof verifyPassword>> = 'error';
+		try {
+			result = await verifyPassword(passwordHash, parsed.data.currentPassword);
+		} finally {
+			attempt.finish(result === 'match' ? 'success' : result === 'mismatch' ? 'failure' : 'error');
+		}
+		if (result === 'error') {
+			security.error(
+				{ errorCode: 'ADMIN_HASH_INVALID' },
+				'保存されている管理者パスワードのハッシュを照合できません',
+			);
+			return errorResponse(
+				c,
+				503,
+				'ADMIN_NOT_CONFIGURED',
+				'管理者パスワードを照合できません。Mac 上でセットアップコマンドを実行し直してください',
+			);
+		}
+		if (result === 'mismatch') {
+			security.warn({ errorCode: 'PASSWORD_CHANGE_FAILED' }, 'パスワードの変更に失敗しました');
+			// 401 にすると画面がログアウト扱いにするため、400 で返す
+			return errorResponse(
+				c,
+				400,
+				'INVALID_CURRENT_PASSWORD',
+				'現在のパスワードが正しくありません',
+			);
+		}
+
+		const changed = await changeAdminPassword(deps.db, parsed.data.newPassword, session.id);
+		if (!changed.ok) {
+			return errorResponse(
+				c,
+				400,
+				'PASSWORD_POLICY',
+				`新しいパスワードは ${PASSWORD_MIN_LENGTH}〜${PASSWORD_MAX_LENGTH} 文字にしてください`,
+			);
+		}
+		security.info('パスワードを変更しました。ほかの端末のセッションを失効させました');
+		return c.body(null, 204);
 	});
 
 	app.get('/tokens', (c) => c.json<ApiTokenListResponse>({ items: listApiTokens(deps.db) }));

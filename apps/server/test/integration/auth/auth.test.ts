@@ -3,6 +3,7 @@ import { eq, isNull } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app';
 import { getAdminPasswordHash, setAdminPassword } from '../../../src/auth/admin-credential';
+import { createApiToken, findValidApiToken } from '../../../src/auth/api-token';
 import { createLoginRateLimiter } from '../../../src/auth/login-rate-limiter';
 import { createSession, hashToken } from '../../../src/auth/session';
 import { sessions, settings } from '../../../src/database/schema';
@@ -76,6 +77,103 @@ describe('認証', () => {
 			const res = await login({ password });
 			expect(res.status).toBe(503);
 			expect(await res.json()).toMatchObject({ error: { code: 'ADMIN_NOT_CONFIGURED' } });
+		});
+	});
+
+	describe('パスワードの変更（POST /auth/password）', () => {
+		function changePassword(body: unknown, headers: Record<string, string>) {
+			return app.request('/api/v1/auth/password', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', ...headers },
+				body: JSON.stringify(body),
+			});
+		}
+
+		it('現在のパスワードが正しければ変更し、この端末以外のセッションだけを失効させ、API トークンは残す', async () => {
+			const other = createSession(t.db);
+			const { token: apiToken } = createApiToken(t.db, {
+				name: 'iPhone',
+				scopes: ['recordings:create'],
+				expiresInDays: 30,
+			});
+			const headers = authenticatedHeaders(t.db);
+			const newPassword = randomPassword();
+			const res = await changePassword({ currentPassword: password, newPassword }, headers);
+			expect(res.status).toBe(204);
+
+			// 変更した端末はログインしたまま、ほかの端末はログアウトされる
+			expect((await app.request('/api/v1/auth/session', { headers })).status).toBe(200);
+			const otherRes = await app.request('/api/v1/auth/session', {
+				headers: { Cookie: `__Host-ytlr_session=${other.token}` },
+			});
+			expect(otherRes.status).toBe(401);
+			expect(findValidApiToken(t.db, apiToken)).not.toBeNull();
+
+			// 新しいパスワードでだけログインできる
+			expect((await login({ password })).status).toBe(401);
+			expect((await login({ password: newPassword })).status).toBe(200);
+		});
+
+		it('現在のパスワードが違えば 400 で変更せず、セッションも失効させない', async () => {
+			const headers = authenticatedHeaders(t.db);
+			const res = await changePassword(
+				{ currentPassword: 'wrong-password-123', newPassword: randomPassword() },
+				headers,
+			);
+			expect(res.status).toBe(400);
+			expect(await res.json()).toMatchObject({ error: { code: 'INVALID_CURRENT_PASSWORD' } });
+			expect((await app.request('/api/v1/auth/session', { headers })).status).toBe(200);
+			expect((await login({ password })).status).toBe(200);
+		});
+
+		it('現在のパスワードの誤りはログインと同じ試行回数制限で数える', async () => {
+			const headers = authenticatedHeaders(t.db);
+			for (let i = 0; i < 3; i++) {
+				await changePassword(
+					{ currentPassword: `wrong-${i}-password`, newPassword: randomPassword() },
+					headers,
+				);
+			}
+			const res = await changePassword(
+				{ currentPassword: password, newPassword: randomPassword() },
+				headers,
+			);
+			expect(res.status).toBe(429);
+			expect((await login({ password })).status).toBe(429);
+		});
+
+		it('新しいパスワードが短すぎれば 400 で変更しない', async () => {
+			const headers = authenticatedHeaders(t.db);
+			const res = await changePassword(
+				{ currentPassword: password, newPassword: 'short' },
+				headers,
+			);
+			expect(res.status).toBe(400);
+			expect(await res.json()).toMatchObject({ error: { code: 'PASSWORD_POLICY' } });
+			expect((await login({ password })).status).toBe(200);
+		});
+
+		it('ログインしていなければ 401、API トークンでは 403 で変更できない', async () => {
+			const body = { currentPassword: password, newPassword: randomPassword() };
+			expect((await changePassword(body, { Origin: TEST_ORIGIN })).status).toBe(401);
+			const { token } = createApiToken(t.db, {
+				name: 'iPhone',
+				scopes: ['recordings:create', 'recordings:read', 'schedules:create', 'schedules:read'],
+				expiresInDays: 30,
+			});
+			const res = await changePassword(body, {
+				Origin: TEST_ORIGIN,
+				Authorization: `Bearer ${token}`,
+			});
+			expect(res.status).toBe(403);
+			expect((await login({ password })).status).toBe(200);
+		});
+
+		it('平文のパスワードをログに残さない', async () => {
+			const newPassword = randomPassword();
+			await changePassword({ currentPassword: password, newPassword }, authenticatedHeaders(t.db));
+			expect(JSON.stringify(log.lines())).not.toContain(password);
+			expect(JSON.stringify(log.lines())).not.toContain(newPassword);
 		});
 	});
 

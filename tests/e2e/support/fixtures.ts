@@ -45,7 +45,7 @@ export function watchUrl(videoId: string): string {
 
 export async function login(page: Page): Promise<void> {
 	await page.goto('/login');
-	await page.getByLabel('パスワード').fill(ADMIN_PASSWORD);
+	await page.getByLabel('パスワード', { exact: true }).fill(ADMIN_PASSWORD);
 	await page.getByRole('button', { name: 'ログイン' }).click();
 	await expect(page.getByRole('heading', { name: 'ホーム', level: 1 })).toBeVisible();
 }

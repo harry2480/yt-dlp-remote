@@ -12,6 +12,7 @@ import { useSettings, useStorageStatus } from '@/features/dashboard/queries';
 import { INPUT_CLASS, QUALITY_LABELS } from '@/features/new-recording/recording-options-fields';
 import { ApiError, UnreachableError } from '@/lib/api';
 import { SLEEP_PREVENTION_LABELS } from '@/lib/labels';
+import { ChangePasswordForm } from './change-password-form';
 import { DependencyInfo } from './dependency-info';
 import {
 	commitSettingNumber,
@@ -425,9 +426,11 @@ function SettingsForm({ saved }: { saved: Settings }) {
 
 			<Card title="認証">
 				{number(numberField('session_expiration', 'ログインの有効期間', '日'))}
+				<ChangePasswordForm />
 				<Note>
-					パスワードは、安全のため Mac 上で <code>pnpm --filter server admin:set-password</code>{' '}
-					を実行して変更します。変更すると、すべての端末でログアウトされます。
+					変更すると、この端末以外はログアウトされます。APIトークンはそのまま使えます。
+					パスワードを忘れた場合は、Mac 上で <code>pnpm --filter server admin:set-password</code>{' '}
+					を実行して再設定します（すべての端末がログアウトされ、APIトークンも無効になります）。
 				</Note>
 			</Card>
 

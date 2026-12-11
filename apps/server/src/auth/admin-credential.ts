@@ -1,4 +1,4 @@
-import { eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { apiTokens, sessions, settings } from '../database/schema';
 import { checkPasswordPolicy, hashPassword, type PasswordPolicyError } from './password';
@@ -18,13 +18,35 @@ export function getAdminPasswordHash(db: AppDatabase): string | null {
 type SetResult = { ok: true } | { ok: false; error: PasswordPolicyError };
 
 /**
- * 管理者パスワードを登録・変更する。変更時は既存のセッションと API トークンをすべて失効させる
- * （セッションを奪われた間に発行されたトークンを残さない）
+ * 管理者パスワードを登録・再設定する（Mac 上のコマンド）。既存のセッションと API トークンをすべて失効させる
+ * （パスワードを忘れた・漏れた場合の再設定に使うため、セッションを奪われた間に発行されたトークンも残さない）
  */
-export async function setAdminPassword(
+export function setAdminPassword(
 	db: AppDatabase,
 	password: string,
 	now = new Date(),
+): Promise<SetResult> {
+	return storeAdminPassword(db, password, now, { revokeApiTokens: true });
+}
+
+/**
+ * ログイン中の画面からパスワードを変更する（§15.2）。現在のパスワードの照合は呼び出し側で済ませる。
+ * 変更した端末のセッション（keepSessionId）以外を失効させる。API トークンは失効させない（利用者の選択）
+ */
+export function changeAdminPassword(
+	db: AppDatabase,
+	password: string,
+	keepSessionId: string,
+	now = new Date(),
+): Promise<SetResult> {
+	return storeAdminPassword(db, password, now, { revokeApiTokens: false, keepSessionId });
+}
+
+async function storeAdminPassword(
+	db: AppDatabase,
+	password: string,
+	now: Date,
+	options: { revokeApiTokens: boolean; keepSessionId?: string },
 ): Promise<SetResult> {
 	const policyError = checkPasswordPolicy(password);
 	if (policyError) {
@@ -36,8 +58,17 @@ export async function setAdminPassword(
 			.values({ key: ADMIN_PASSWORD_HASH_KEY, value: passwordHash, updatedAt: now })
 			.onConflictDoUpdate({ target: settings.key, set: { value: passwordHash, updatedAt: now } })
 			.run();
-		tx.update(sessions).set({ revokedAt: now }).where(isNull(sessions.revokedAt)).run();
-		tx.update(apiTokens).set({ revokedAt: now }).where(isNull(apiTokens.revokedAt)).run();
+		tx.update(sessions)
+			.set({ revokedAt: now })
+			.where(
+				options.keepSessionId === undefined
+					? isNull(sessions.revokedAt)
+					: and(isNull(sessions.revokedAt), ne(sessions.id, options.keepSessionId)),
+			)
+			.run();
+		if (options.revokeApiTokens) {
+			tx.update(apiTokens).set({ revokedAt: now }).where(isNull(apiTokens.revokedAt)).run();
+		}
 	});
 	return { ok: true };
 }

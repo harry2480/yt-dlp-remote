@@ -77,14 +77,15 @@
 
 ## 2. 認証API
 
-| Method | Endpoint           | 用途                                    |
-| ------ | ------------------ | --------------------------------------- |
-| POST   | `/auth/login`      | ログイン（セッションCookieを発行）      |
-| POST   | `/auth/logout`     | ログアウト（セッションを失効）          |
-| GET    | `/auth/session`    | セッション確認                          |
-| GET    | `/auth/tokens`     | APIトークン一覧                         |
-| POST   | `/auth/tokens`     | APIトークン発行（平文は発行時のみ返す） |
-| DELETE | `/auth/tokens/:id` | APIトークン失効                         |
+| Method | Endpoint           | 用途                                     |
+| ------ | ------------------ | ---------------------------------------- |
+| POST   | `/auth/login`      | ログイン（セッションCookieを発行）       |
+| POST   | `/auth/logout`     | ログアウト（セッションを失効）           |
+| GET    | `/auth/session`    | セッション確認                           |
+| POST   | `/auth/password`   | パスワード変更（セッションでだけ使える） |
+| GET    | `/auth/tokens`     | APIトークン一覧                          |
+| POST   | `/auth/tokens`     | APIトークン発行（平文は発行時のみ返す）  |
+| DELETE | `/auth/tokens/:id` | APIトークン失効                          |
 
 初回の管理者設定はMac上のローカルセットアップコマンドで行い、APIからは行いません（§15.2）。
 
@@ -94,7 +95,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 ```
 
 - セットアップコマンドとサーバーの起動時に、データのルートと `database/` を 0700、DB ファイルと存在する `-wal`・`-shm` を 0600 にします（既存のものも絞ります）。
-- パスワードは 12〜256 文字。Argon2id（m=19456, t=2, p=1）のハッシュだけを `settings` に保存します。変更すると既存のセッションはすべて失効します。
+- パスワードは 12〜256 文字。Argon2id（m=19456, t=2, p=1）のハッシュだけを `settings` に保存します。Mac 上のコマンドで再設定すると、既存のセッションと API トークンはすべて失効します（画面からの変更は下記）。
 - `POST /auth/login`（`{ "password": "..." }`）に成功すると `__Host-ytlr_session` Cookie（HttpOnly・Secure・SameSite=Strict・Path=/、有効期限は設定 `session_expiration`、既定 30 日）を発行します。応答の `expiresAt` はその期限です。DB にはトークンの SHA-256 ハッシュだけを保存します。
 - 失敗が 15 分間に 5 回に達すると、`429`（`TOO_MANY_LOGIN_ATTEMPTS`、`Retry-After` 付き）を返します。照合中の試行も回数に含めるので、並列に送っても上限を超えて照合されません。単一ユーザーのため接続元を問わず合算します。そのため、Tailnet 内の別の端末からの失敗で管理者が一時的にログインできなくなることがあります。このリスクは受け入れる設計です。急いで解除する場合はサーバーを再起動します（回数はメモリ上でだけ数えています）。
 - パスワードは Unicode の NFC に正規化してから照合します（端末による濁点などの表現の違いを吸収します）。
@@ -102,6 +103,10 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 - 有効期間（`session_expiration`）はログインのたびに設定から読みます。有効期間を短くすると、既存のセッションも作成日時＋現在の有効期間を過ぎたものは無効になります（`401`）。`GET /auth/session` の `expiresAt` は、作成時の期限と作成日時＋現在の有効期間の早い方です。短くしたときは既存のセッションの期限を DB 上でも切り詰めるので、後で長く戻しても失効したセッションは復活しません。有効期間を長くしても、既存のセッションの期限は延びません。
 - ログインのたびに、期限切れのセッション（作成日時＋現在の有効期間を過ぎたものを含む）と失効済みのセッションを削除します。
 - `/auth/login`・`/auth/logout`・`/auth/session` 以外の API は、有効なセッションが無いと `401`（`UNAUTHENTICATED`）を返します。新しい API を追加したときに認証の付け忘れが起きないよう、`/api/v1/*` 全体を既定で保護しています。
+- `POST /auth/password`（`{ "currentPassword": "...", "newPassword": "..." }`）でパスワードを変更します。成功すると `204` を返し、この要求のセッション以外をすべて失効させます。API トークンは失効させません。API トークンでは使えません（`403`）。
+  - 現在のパスワードが違うときは `400`（`INVALID_CURRENT_PASSWORD`）。ログインと同じ試行回数制限で数え、上限に達すると `429`（`TOO_MANY_LOGIN_ATTEMPTS`）を返します。
+  - 新しいパスワードが 12〜256 文字でないときは `400`（`PASSWORD_POLICY`）。
+  - パスワードを忘れた場合は、Mac 上で `pnpm --filter server admin:set-password` を実行して再設定します（すべてのセッションと API トークンが失効します）。
 - 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返し、security ログに記録します（§15.4）。
 - 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `YTLR_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。未設定のときは、起動時に security ログへ警告（`PUBLIC_ORIGIN_NOT_SET`）を残し、`GET /system` の `publicOriginConfigured` を `false` にします。
 

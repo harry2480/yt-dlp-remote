@@ -4,6 +4,7 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router';
 import { ConnectionBanner } from '@/components/layout/connection-banner';
 import { ApiError, UnreachableError } from '@/lib/api';
 import { safeNextPath } from './next-path';
+import { PasswordInput } from './password-input';
 import { login, SESSION_QUERY_KEY, useSession } from './session';
 
 function errorMessage(error: unknown): string {
@@ -47,16 +48,14 @@ export function LoginPage() {
 					<label htmlFor="password" className="block font-medium text-sm">
 						パスワード
 					</label>
-					<input
+					<PasswordInput
 						id="password"
-						type="password"
 						autoComplete="current-password"
 						required
 						value={password}
 						onChange={(event) => setPassword(event.target.value)}
 						aria-invalid={mutation.isError}
 						aria-describedby={mutation.isError ? 'login-error' : undefined}
-						className="h-11 w-full rounded-md border bg-background px-3 text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 					/>
 				</div>
 				{mutation.isError && (
@@ -72,6 +71,10 @@ export function LoginPage() {
 					{mutation.isPending ? 'ログイン中…' : 'ログイン'}
 				</button>
 			</form>
+			<p className="mt-6 text-muted-foreground text-xs">
+				パスワードを忘れた場合は、Mac 上で <code>pnpm --filter server admin:set-password</code>{' '}
+				を実行して再設定してください。
+			</p>
 		</main>
 	);
 }

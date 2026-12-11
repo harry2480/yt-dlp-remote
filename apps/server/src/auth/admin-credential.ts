@@ -2,6 +2,7 @@ import { and, eq, isNull, ne } from 'drizzle-orm';
 import type { AppDatabase } from '../database/client';
 import { apiTokens, sessions, settings } from '../database/schema';
 import { checkPasswordPolicy, hashPassword, type PasswordPolicyError } from './password';
+import { clearRecoveryCode } from './recovery-code';
 
 /**
  * 単一の管理者認証情報（要件定義 §15.2）。
@@ -18,15 +19,27 @@ export function getAdminPasswordHash(db: AppDatabase): string | null {
 type SetResult = { ok: true } | { ok: false; error: PasswordPolicyError };
 
 /**
- * 管理者パスワードを登録・再設定する（Mac 上のコマンド）。既存のセッションと API トークンをすべて失効させる
- * （パスワードを忘れた・漏れた場合の再設定に使うため、セッションを奪われた間に発行されたトークンも残さない）
+ * 管理者パスワードを登録・再設定する（Mac 上のコマンド）。既存のセッション・API トークン・復旧コードをすべて失効させる
+ * （パスワードが漏れた場合の再設定にも使うため、セッションを奪われた間に発行されたトークンや復旧コードも残さない）
  */
 export function setAdminPassword(
 	db: AppDatabase,
 	password: string,
 	now = new Date(),
 ): Promise<SetResult> {
-	return storeAdminPassword(db, password, now, { revokeApiTokens: true });
+	return storeAdminPassword(db, password, now, { revokeApiTokens: true, clearRecoveryCode: true });
+}
+
+/**
+ * 復旧コードでパスワードを再設定する（§15.2）。復旧コードの照合は呼び出し側で済ませる。
+ * すべてのセッションを失効させ、使った復旧コードを使えなくする。API トークンは失効させない
+ */
+export function resetAdminPasswordWithRecoveryCode(
+	db: AppDatabase,
+	password: string,
+	now = new Date(),
+): Promise<SetResult> {
+	return storeAdminPassword(db, password, now, { revokeApiTokens: false, clearRecoveryCode: true });
 }
 
 /**
@@ -39,14 +52,18 @@ export function changeAdminPassword(
 	keepSessionId: string,
 	now = new Date(),
 ): Promise<SetResult> {
-	return storeAdminPassword(db, password, now, { revokeApiTokens: false, keepSessionId });
+	return storeAdminPassword(db, password, now, {
+		revokeApiTokens: false,
+		clearRecoveryCode: false,
+		keepSessionId,
+	});
 }
 
 async function storeAdminPassword(
 	db: AppDatabase,
 	password: string,
 	now: Date,
-	options: { revokeApiTokens: boolean; keepSessionId?: string },
+	options: { revokeApiTokens: boolean; clearRecoveryCode: boolean; keepSessionId?: string },
 ): Promise<SetResult> {
 	const policyError = checkPasswordPolicy(password);
 	if (policyError) {
@@ -69,6 +86,7 @@ async function storeAdminPassword(
 		if (options.revokeApiTokens) {
 			tx.update(apiTokens).set({ revokedAt: now }).where(isNull(apiTokens.revokedAt)).run();
 		}
+		if (options.clearRecoveryCode) clearRecoveryCode(tx);
 	});
 	return { ok: true };
 }

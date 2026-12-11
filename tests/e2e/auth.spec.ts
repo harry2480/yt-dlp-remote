@@ -67,4 +67,42 @@ test.describe('ログイン・ログアウト', () => {
 		// ほかのテストに影響しないよう、元のパスワードに戻す
 		await change(newPassword, ADMIN_PASSWORD);
 	});
+
+	test('設定画面で発行した復旧コードで、ログイン画面からパスワードを再設定できる', async ({
+		page,
+	}) => {
+		const newPassword = 'e2e-recovered-admin-password';
+		await login(page);
+		await page.goto('/settings');
+		const issueForm = page.getByRole('form', { name: '復旧コードの発行' });
+		await issueForm.getByLabel('現在のパスワード', { exact: true }).fill(ADMIN_PASSWORD);
+		await issueForm.getByRole('button', { name: '復旧コードを発行' }).click();
+		const shown = page.getByText(/^[A-Z2-7]{4}(-[A-Z2-7]{4}){5}$/);
+		await expect(shown).toBeVisible();
+		const code = (await shown.textContent()) ?? '';
+
+		// ログアウトしてから、ログイン画面の「パスワードを忘れた場合」で再設定する
+		await page.getByRole('button', { name: 'ログアウト' }).click();
+		await page.getByRole('link', { name: 'パスワードを忘れた場合' }).click();
+		await expect(page.getByRole('heading', { name: 'パスワードの再設定' })).toBeVisible();
+		await page.getByLabel('復旧コード', { exact: true }).fill(code);
+		await page.getByLabel('新しいパスワード（12〜256 文字）', { exact: true }).fill(newPassword);
+		await page.getByLabel('新しいパスワード（確認）', { exact: true }).fill(newPassword);
+		await page.getByRole('button', { name: 'パスワードを再設定' }).click();
+		await expect(page.getByRole('status')).toHaveText(/パスワードを再設定しました/);
+
+		await page.getByRole('link', { name: 'ログイン画面へ' }).click();
+		await page.getByLabel('パスワード', { exact: true }).fill(newPassword);
+		await page.getByRole('button', { name: 'ログイン' }).click();
+		await expect(page.getByRole('heading', { name: 'ホーム', level: 1 })).toBeVisible();
+
+		// ほかのテストに影響しないよう、元のパスワードに戻す
+		await page.goto('/settings');
+		const form = page.getByRole('form', { name: 'パスワードの変更' });
+		await form.getByLabel('現在のパスワード', { exact: true }).fill(newPassword);
+		await form.getByLabel('新しいパスワード（12〜256 文字）', { exact: true }).fill(ADMIN_PASSWORD);
+		await form.getByLabel('新しいパスワード（確認）', { exact: true }).fill(ADMIN_PASSWORD);
+		await form.getByRole('button', { name: 'パスワードを変更' }).click();
+		await expect(form.getByRole('status')).toHaveText(/パスワードを変更しました/);
+	});
 });

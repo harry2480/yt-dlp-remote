@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { ConnectionBanner } from '@/components/layout/connection-banner';
 import { ApiError, UnreachableError } from '@/lib/api';
 import { safeNextPath } from './next-path';
@@ -71,10 +71,9 @@ export function LoginPage() {
 					{mutation.isPending ? 'ログイン中…' : 'ログイン'}
 				</button>
 			</form>
-			<p className="mt-6 text-muted-foreground text-xs">
-				パスワードを忘れた場合は、Mac 上で <code>pnpm --filter server admin:set-password</code>{' '}
-				を実行して再設定してください。
-			</p>
+			<Link to="/reset-password" className="mt-6 text-center text-sm underline">
+				パスワードを忘れた場合
+			</Link>
 		</main>
 	);
 }

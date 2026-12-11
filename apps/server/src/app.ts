@@ -62,6 +62,8 @@ const PUBLIC_API_PATHS = new Set([
 	`${API_BASE_PATH}/auth/login`,
 	`${API_BASE_PATH}/auth/logout`,
 	`${API_BASE_PATH}/auth/session`,
+	// パスワードを忘れたときの復旧コードでの再設定。ログインできないときに使う
+	`${API_BASE_PATH}/auth/reset-password`,
 	// 監視・起動確認のため。応答は稼働状態だけ
 	`${API_BASE_PATH}/health`,
 ]);

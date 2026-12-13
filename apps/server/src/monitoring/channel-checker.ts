@@ -7,6 +7,7 @@ import {
 	CHANNEL_CHECK_TIMEOUT_MS,
 	type ChannelCheckResult,
 	interpretChannelCheck,
+	interpretStreamEndCheck,
 	interpretVideoCheck,
 	type LiveStream,
 	type NotLiveReason,
@@ -26,6 +27,14 @@ type ChannelCheckOutcome = ChannelCheckResult | { ok: false; code: 'aborted'; de
 
 export type ChannelLiveChecker = {
 	check(youtubeChannelId: string, signal: AbortSignal): Promise<ChannelCheckOutcome>;
+};
+
+/**
+ * 動画の配信がすでに終わっているかの確認（§7.5）。録画プロセスが異常終了したときに、再試行の前に 1 回だけ使う。
+ * 終わっていれば true、配信中・配信予定なら false、確かめられなければ null
+ */
+export type StreamEndChecker = {
+	hasStreamEnded(videoId: string, signal: AbortSignal): Promise<boolean | null>;
 };
 
 type SpawnFunction = (file: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
@@ -49,7 +58,9 @@ type StoppedOutcome =
 	| { ok: false; code: 'spawn_failed' | 'timeout' | 'output_too_large'; detail: null };
 type CommandOutput = { exitCode: number | null; stdout: string; stderr: string };
 
-export function createYtDlpChannelChecker(options: YtDlpChannelCheckerOptions): ChannelLiveChecker {
+export function createYtDlpChannelChecker(
+	options: YtDlpChannelCheckerOptions,
+): ChannelLiveChecker & StreamEndChecker {
 	const spawn = options.spawn ?? nodeSpawn;
 	const timeoutMs = options.timeoutMs ?? CHANNEL_CHECK_TIMEOUT_MS;
 	const maxOutputBytes = options.maxOutputBytes ?? CHANNEL_CHECK_MAX_OUTPUT_BYTES;
@@ -161,6 +172,14 @@ export function createYtDlpChannelChecker(options: YtDlpChannelCheckerOptions): 
 			if (!('candidates' in result)) return result;
 			if (result.candidates.length === 0) return { ok: true, streams: [], reason: 'offline' };
 			return verifyCandidates(youtubeChannelId, result.candidates, signal);
+		},
+		async hasStreamEnded(videoId, signal) {
+			const output = await run(
+				buildVideoCheckCommand({ executablePath: options.executablePath, videoId }),
+				signal,
+			);
+			if ('ok' in output) return null;
+			return interpretStreamEndCheck(output);
 		},
 	};
 }

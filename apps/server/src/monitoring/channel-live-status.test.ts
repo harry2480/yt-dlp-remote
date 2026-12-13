@@ -5,6 +5,7 @@ import {
 	buildVideoCheckCommand,
 	describeCheckError,
 	interpretChannelCheck,
+	interpretStreamEndCheck,
 	interpretVideoCheck,
 	liveCandidates,
 	MAX_LIVE_CANDIDATES,
@@ -294,5 +295,43 @@ describe('describeCheckError', () => {
 		expect(describeCheckError({ code: 'ytdlp_failed', detail: 'ERROR: HTTP Error 429' })).toBe(
 			'yt-dlp で配信状態を確認できませんでした: ERROR: HTTP Error 429',
 		);
+	});
+});
+
+describe('interpretStreamEndCheck', () => {
+	it.each(['post_live', 'was_live', 'not_live'])(
+		'live_status が %s なら配信は終わっている',
+		(status) => {
+			expect(interpretStreamEndCheck(ok(liveJson({ live_status: status, is_live: false })))).toBe(
+				true,
+			);
+		},
+	);
+
+	it('配信中なら終わっていない', () => {
+		expect(interpretStreamEndCheck(ok(liveJson()))).toBe(false);
+	});
+
+	it('配信予定なら終わっていない（JSON でもエラーでも）', () => {
+		expect(interpretStreamEndCheck(ok(liveJson({ live_status: 'is_upcoming' })))).toBe(false);
+		expect(
+			interpretStreamEndCheck({
+				exitCode: 1,
+				stdout: '',
+				stderr: 'ERROR: [youtube] abc: This live event will begin in 3 hours.',
+			}),
+		).toBe(false);
+	});
+
+	it('確かめられなければ null を返す', () => {
+		expect(
+			interpretStreamEndCheck({ exitCode: 1, stdout: '', stderr: 'ERROR: HTTP Error 429' }),
+		).toBeNull();
+		expect(interpretStreamEndCheck(ok('not json'))).toBeNull();
+		expect(
+			interpretStreamEndCheck(ok(JSON.stringify({ _type: 'playlist', entries: [] }))),
+		).toBeNull();
+		expect(interpretStreamEndCheck(ok(liveJson({ live_status: undefined })))).toBeNull();
+		expect(interpretStreamEndCheck(ok(liveJson({ live_status: 'unknown_status' })))).toBeNull();
 	});
 });

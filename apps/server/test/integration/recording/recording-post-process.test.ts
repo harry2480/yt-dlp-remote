@@ -218,8 +218,14 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 	});
 
 	/** 1 回目の試行が失敗し、2 回目の試行に入った録画（§10.4）。各試行の yt-dlp の引数も返す */
-	async function recordWithRetry(scenario: MockScenario, stop: boolean) {
+	async function recordWithRetry(
+		scenario: MockScenario,
+		stop: boolean,
+		/** 配信が終わったかの確認が返す値。undefined なら確認しない */
+		streamEnded?: boolean | null | Error,
+	) {
 		const argsHistory = path.join(t.dir, 'args-history.jsonl');
+		const checkedVideoIds: string[] = [];
 		worker = createRecordingWorker({
 			db: t.db,
 			engine: createMockEngine(scenario, { MOCK_YTDLP_ARGS_HISTORY: argsHistory }),
@@ -229,6 +235,17 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 			gracefulStopTimeoutMs: 2_000,
 			retryPolicy: { maxAttempts: 1, initialDelayMs: 10, maxDelayMs: 40 },
 			postProcessor: createMockPostProcessor(),
+			...(streamEnded === undefined
+				? {}
+				: {
+						streamEndChecker: {
+							async hasStreamEnded(videoId: string) {
+								checkedVideoIds.push(videoId);
+								if (streamEnded instanceof Error) throw streamEnded;
+								return streamEnded;
+							},
+						},
+					}),
 		});
 		const app = createApp({
 			db: t.db,
@@ -277,7 +294,12 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 			.trim()
 			.split('\n')
 			.map((line) => JSON.parse(line) as string[]);
-		return { recording: finished, files, attemptArgs };
+		const attempts = t.db
+			.select()
+			.from(recordingAttempts)
+			.where(eq(recordingAttempts.recordingId, id))
+			.all();
+		return { recording: finished, files, attemptArgs, attempts, checkedVideoIds };
 	}
 
 	it('前の試行に検証済みの動画があれば、再試行を利用者が止めても failed にせず completed にする', async () => {
@@ -314,6 +336,45 @@ describe('録画後の結合と FFprobe の検証（§7.7）', () => {
 		expect(recording?.status).toBe('failed');
 		expect(attemptArgs).toHaveLength(2);
 		for (const args of attemptArgs) expect(args).toContain('--live-from-start');
+	});
+
+	it('動画を残して異常終了し、配信がすでに終わっていれば、再試行せず completed にする', async () => {
+		const { recording, attemptArgs, attempts, checkedVideoIds } = await recordWithRetry(
+			'merged-then-error',
+			false,
+			true,
+		);
+		expect(recording).toMatchObject({
+			status: 'completed',
+			stopReason: 'stream_ended',
+			errorCode: null,
+			errorMessage: null,
+			retryCount: 0,
+		});
+		expect(checkedVideoIds).toEqual([VIDEO]);
+		expect(attemptArgs).toHaveLength(1);
+		expect(attempts).toHaveLength(1);
+		expect(attempts[0]).toMatchObject({ status: 'succeeded', exitCode: 1, errorMessage: null });
+	});
+
+	it('配信がまだ続いていれば、従来どおり再試行する', async () => {
+		const { recording, attemptArgs } = await recordWithRetry('merged-then-crash', false, false);
+		expect(recording).toMatchObject({ status: 'partial', stopReason: 'process_error' });
+		expect(attemptArgs).toHaveLength(2);
+	});
+
+	it.each([
+		['確認の結果が分からない', null],
+		['確認が例外で失敗した', new Error('mock: 確認に失敗しました')],
+	])('配信が終わったかを確かめられなければ（%s）、従来どおり再試行する', async (_label, result) => {
+		const { attemptArgs } = await recordWithRetry('merged-then-crash', false, result);
+		expect(attemptArgs).toHaveLength(2);
+	});
+
+	it('動画を残さずに異常終了したときは、配信が終わったかを確かめない', async () => {
+		const { recording, checkedVideoIds } = await recordWithRetry('crash', false, true);
+		expect(recording?.status).toBe('failed');
+		expect(checkedVideoIds).toEqual([]);
 	});
 });
 

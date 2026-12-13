@@ -110,6 +110,14 @@ type RecordingWorkerOptions = {
 	 * ファイル名（§8.3）と履歴の表示に使う。省略すると取得しない
 	 */
 	metadata?: { resolve(videoId: string): Promise<VideoMetadata | null> };
+	/**
+	 * 配信がすでに終わっているかの確認（yt-dlp で動画の live_status を問い合わせる、§7.5）。
+	 * 録画を始めた試行が動画ファイルを残して異常終了したときに、再試行の前に 1 回だけ使う。
+	 * 終わっていれば配信終了（stream_ended）として扱い、配信後のアーカイブを取り直さない。省略すると確かめない
+	 */
+	streamEndChecker?: {
+		hasStreamEnded(videoId: string, signal: AbortSignal): Promise<boolean | null>;
+	};
 	/** 終了処理で、メタデータの取得の完了を待つ最長の時間（既定 10 秒。取得側にもタイムアウトがある） */
 	metadataWaitMs?: number;
 	/**
@@ -968,11 +976,26 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			killTimers.delete(job.id);
 		}
 
-		const stopReason = classifyExit(exit, { hostShutdown: shuttingDown });
-		const errorMessage =
-			stopReason === 'stream_ended' ? null : maskString(summarizeStderr(exit.stderrTail) ?? '');
 		// 利用者の停止で終わった試行は失敗として記録しない
 		const stopRequested = (load(job.id)?.stopRequestedAt ?? null) !== null;
+		const files = registerFiles(job.id, attemptId, outputDirectory);
+		let stopReason = classifyExit(exit, { hostShutdown: shuttingDown });
+		if (
+			(stopReason === 'process_error' || stopReason === 'network_error') &&
+			recordingStarted &&
+			!stopRequested &&
+			!spawnFailed &&
+			!liveWaitExpired.has(job.id) &&
+			files.some((file) => file.fileType === 'video') &&
+			(await streamHasEnded(job.id, job.videoId))
+		) {
+			// 配信の終わり際に yt-dlp がエラーで終わることがある（「Did not get any data blocks」など）。
+			// 配信がすでに終わっていれば、取れた動画で録画を終える（配信後のアーカイブを取り直さない）
+			jobLogger.info({ exitCode: exit.exitCode }, '配信が終わっていたため、配信終了として扱います');
+			stopReason = 'stream_ended';
+		}
+		const errorMessage =
+			stopReason === 'stream_ended' ? null : maskString(summarizeStderr(exit.stderrTail) ?? '');
 		db.update(recordingAttempts)
 			.set({
 				finishedAt: now(),
@@ -983,7 +1006,6 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 			})
 			.where(eq(recordingAttempts.id, attemptId))
 			.run();
-		const files = registerFiles(job.id, attemptId, outputDirectory);
 		jobLogger.info(
 			{ exitCode: exit.exitCode, signal: exit.signal, stopReason },
 			'録画プロセスが終了しました',
@@ -1196,6 +1218,24 @@ export function createRecordingWorker(options: RecordingWorkerOptions): Recordin
 				'録画の最終状態を記録できませんでした',
 			);
 			failUnexpectedly(job.id);
+		}
+	}
+
+	/**
+	 * 配信がすでに終わっているかを確かめる（§7.5）。確かめられない・確認が失敗したときは false（従来どおり再試行する）。
+	 * 例外を外へ投げない
+	 */
+	async function streamHasEnded(recordingId: string, videoId: string): Promise<boolean> {
+		const checker = options.streamEndChecker;
+		if (!checker) return false;
+		try {
+			return (await checker.hasStreamEnded(videoId, postProcessAbort.signal)) === true;
+		} catch (error) {
+			logger.warn(
+				{ err: error, recordingId, errorCode: 'STREAM_END_CHECK_FAILED' },
+				'配信が終わったかを確かめられませんでした',
+			);
+			return false;
 		}
 	}
 

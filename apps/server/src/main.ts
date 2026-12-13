@@ -149,6 +149,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	// 画面のプレビューと録画開始時のタイトル取得で、取得結果のキャッシュを共有する（§15.6、§20.2）。
 	// YTLR_METADATA_LOOKUP=off（テスト用）なら取得せず、どちらも「取得できなかった」として扱う
 	const metadata = config.metadataLookup ? createMetadataResolver() : undefined;
+	// チャンネル監視と、録画の異常終了時に配信が終わったかの確認（§7.5）で、同じ yt-dlp の問い合わせを使う
+	const liveChecker = createYtDlpChannelChecker({ executablePath: ytDlp ?? MISSING_YTDLP });
 	worker = createRecordingWorker({
 		db,
 		engine: createSpawnRecordingEngine({
@@ -176,6 +178,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 		progressIntervalMs: settings.progress_update_interval * 1_000,
 		postProcessor: createPostProcessor(config.executables, appLogger),
 		metadata,
+		streamEndChecker: liveChecker,
 	});
 	const recordingWorker = worker;
 	let workerStarted = false;
@@ -199,7 +202,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	const channelMonitor = createChannelMonitor({
 		db,
 		logger,
-		checker: createYtDlpChannelChecker({ executablePath: ytDlp ?? MISSING_YTDLP }),
+		checker: liveChecker,
 		baseIntervalMs: settings.channel_check_interval * 1_000,
 		liveFromStart: settings.default_live_from_start,
 		onRecordingCreated: () => recordingWorker.tick(),

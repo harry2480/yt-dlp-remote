@@ -245,6 +245,23 @@ function interpretVideoInfo(
 	};
 }
 
+/** 配信が終わったことを示す live_status。配信後の処理中（post_live）とアーカイブ化済み（was_live）、通常の動画（not_live） */
+const ENDED_LIVE_STATUSES = new Set(['post_live', 'was_live', 'not_live']);
+
+/**
+ * 録画プロセスが異常終了したときに、配信がすでに終わっているかを動画の URL で問い合わせた結果を判断する（§7.5）。
+ * 終わっていれば true、配信中・配信予定なら false。確かめられなければ null（呼び出し側は従来どおり再試行する）
+ */
+export function interpretStreamEndCheck(output: CommandOutput): boolean | null {
+	if (output.exitCode !== 0) return UPCOMING_PATTERN.test(output.stderr) ? false : null;
+	const info = parseInfo(output.stdout);
+	if (!info || info._type === 'playlist' || Array.isArray(info.entries)) return null;
+	const liveStatus = typeof info.live_status === 'string' ? info.live_status : null;
+	if (liveStatus === null) return null;
+	if (ENDED_LIVE_STATUSES.has(liveStatus)) return true;
+	return liveStatus === 'is_live' || liveStatus === 'is_upcoming' ? false : null;
+}
+
 /** last_error に保存する文言。yt-dlp の出力の要約はマスクして付ける */
 export function describeCheckError(result: { code: ChannelCheckErrorCode; detail: string | null }) {
 	const base: Record<ChannelCheckErrorCode, string> = {

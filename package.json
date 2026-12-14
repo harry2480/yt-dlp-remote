@@ -25,7 +25,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.6",
 		"@playwright/test": "^1.65.2",
-		"@types/node": "^22.18.8",
+		"@types/node": "^26.6.12",
 		"dependency-cruiser": "^18.9.0",
 		"knip": "^6.52.0",
 		"simple-git-hooks": "^2.14.0",

@@ -24,10 +24,10 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6",
-		"@playwright/test": "^1.66.0",
+		"@playwright/test": "^1.66.1",
 		"@types/node": "^22.18.8",
 		"dependency-cruiser": "^18.9.1",
-		"knip": "^6.55.0",
+		"knip": "^6.56.2",
 		"simple-git-hooks": "^2.14.0",
 		"typescript": "^5.9.3"
 	},

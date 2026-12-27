@@ -136,18 +136,18 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env) {
 	if (!ytDlp) {
 		appLogger.error(
 			{ errorCode: 'YTDLP_NOT_FOUND' },
-			'yt-dlp が見つかりません。YTLR_YTDLP_PATH で絶対パスを指定してください',
+			'yt-dlp が見つかりません。LIVEKEEPER_YTDLP_PATH で絶対パスを指定してください',
 		);
 	}
 	if (isFfprobeOutsideFfmpegDirectory(config.executables)) {
 		appLogger.warn(
 			{ errorCode: 'FFPROBE_DIRECTORY_MISMATCH' },
-			'FFprobe が FFmpeg と別のディレクトリにあります。yt-dlp は FFmpeg と同じディレクトリの FFprobe を使うため、YTLR_FFPROBE_PATH の FFprobe と食い違います。FFmpeg と FFprobe は同じディレクトリに置いてください',
+			'FFprobe が FFmpeg と別のディレクトリにあります。yt-dlp は FFmpeg と同じディレクトリの FFprobe を使うため、LIVEKEEPER_FFPROBE_PATH の FFprobe と食い違います。FFmpeg と FFprobe は同じディレクトリに置いてください',
 		);
 	}
 	const missedGraceMs = settings.missed_schedule_grace * 1_000;
 	// 画面のプレビューと録画開始時のタイトル取得で、取得結果のキャッシュを共有する（§15.6、§20.2）。
-	// YTLR_METADATA_LOOKUP=off（テスト用）なら取得せず、どちらも「取得できなかった」として扱う
+	// LIVEKEEPER_METADATA_LOOKUP=off（テスト用）なら取得せず、どちらも「取得できなかった」として扱う
 	const metadata = config.metadataLookup ? createMetadataResolver() : undefined;
 	// チャンネル監視と、録画の異常終了時に配信が終わったかの確認（§7.5）で、同じ yt-dlp の問い合わせを使う
 	const liveChecker = createYtDlpChannelChecker({ executablePath: ytDlp ?? MISSING_YTDLP });

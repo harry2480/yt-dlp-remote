@@ -9,7 +9,7 @@ import { inheritedEnv } from '../recording/engine';
 
 /** Keychain の項目の識別子 */
 const WEBHOOK_KEYCHAIN_ITEM = {
-	service: 'com.local.youtube-live-recorder',
+	service: 'com.local.livekeeper',
 	account: 'discord-webhook-url',
 } as const;
 

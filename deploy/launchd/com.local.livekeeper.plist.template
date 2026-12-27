@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  YouTube Live Recorder の LaunchAgent（要件定義 §16.1）。
+  LiveKeeper の LaunchAgent（要件定義 §16.1）。
   このファイルはテンプレート。scripts/install/install-launchagent.sh が二重波括弧の値を置き換えて
-  ~/Library/LaunchAgents/com.local.youtube-live-recorder.plist を生成する。
+  ~/Library/LaunchAgents/com.local.livekeeper.plist を生成する。
   生成したファイルは直接編集せず、スクリプトで作り直す。
 
   - ログイン時に起動する（RunAtLoad）

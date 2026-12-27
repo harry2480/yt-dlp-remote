@@ -105,7 +105,7 @@ export function toolPath(executables: readonly (string | null | undefined)[]): s
 /**
  * FFprobe が FFmpeg と別のディレクトリにあるか。yt-dlp は --ffmpeg-location に FFmpeg のファイルを渡すと、
  * FFprobe を同じディレクトリのものに決め打ちする。別の場所だと、yt-dlp が使う FFprobe と
- * サーバーが直接起動する FFprobe（YTLR_FFPROBE_PATH）が食い違う
+ * サーバーが直接起動する FFprobe（LIVEKEEPER_FFPROBE_PATH）が食い違う
  */
 export function isFfprobeOutsideFfmpegDirectory(executables: {
 	ffmpeg?: string;

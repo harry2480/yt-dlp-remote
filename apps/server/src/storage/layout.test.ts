@@ -20,15 +20,15 @@ import {
 import { PathOutsideRootError } from './safe-path';
 
 describe('resolveStorageRoot', () => {
-	it('既定は ~/Movies/YouTubeLiveRecorder', () => {
-		expect(resolveStorageRoot({}, '/Users/a')).toBe('/Users/a/Movies/YouTubeLiveRecorder');
+	it('既定は ~/Movies/LiveKeeper', () => {
+		expect(resolveStorageRoot({}, '/Users/a')).toBe('/Users/a/Movies/LiveKeeper');
 	});
 
-	it('YTLR_RECORDINGS_DIR で変更でき、相対パスは拒否する', () => {
-		expect(resolveStorageRoot({ YTLR_RECORDINGS_DIR: '/Volumes/x/rec/' }, '/Users/a')).toBe(
+	it('LIVEKEEPER_RECORDINGS_DIR で変更でき、相対パスは拒否する', () => {
+		expect(resolveStorageRoot({ LIVEKEEPER_RECORDINGS_DIR: '/Volumes/x/rec/' }, '/Users/a')).toBe(
 			'/Volumes/x/rec',
 		);
-		expect(() => resolveStorageRoot({ YTLR_RECORDINGS_DIR: 'rec' }, '/Users/a')).toThrow();
+		expect(() => resolveStorageRoot({ LIVEKEEPER_RECORDINGS_DIR: 'rec' }, '/Users/a')).toThrow();
 	});
 });
 
@@ -43,7 +43,7 @@ describe('保存先のディレクトリ構成とファイルの配置', () => {
 	let root: string;
 
 	beforeEach(() => {
-		root = mkdtempSync(path.join(os.tmpdir(), 'ytlr-layout-'));
+		root = mkdtempSync(path.join(os.tmpdir(), 'livekeeper-layout-'));
 		ensureStorageLayout(root);
 	});
 
@@ -169,7 +169,7 @@ describe('保存先のディレクトリ構成とファイルの配置', () => {
 	});
 
 	it('保存先のディレクトリがシンボリックリンクなら、構成の準備でエラーにする', () => {
-		const other = mkdtempSync(path.join(os.tmpdir(), 'ytlr-layout-other-'));
+		const other = mkdtempSync(path.join(os.tmpdir(), 'livekeeper-layout-other-'));
 		try {
 			rmSync(path.join(root, 'partial'), { recursive: true });
 			symlinkSync(other, path.join(root, 'partial'));

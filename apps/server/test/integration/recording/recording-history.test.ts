@@ -683,7 +683,7 @@ describe('録画ファイルの削除の直前の照合（unlinkVerifiedFile、�
 	let target: string;
 
 	beforeEach(() => {
-		base = mkdtempSync(path.join(tmpdir(), 'ytlr-unlink-'));
+		base = mkdtempSync(path.join(tmpdir(), 'livekeeper-unlink-'));
 		root = path.join(base, 'root');
 		ensureStorageLayout(root);
 		directory = path.join(root, 'recordings', 'rec-1');

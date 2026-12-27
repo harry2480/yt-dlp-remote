@@ -469,8 +469,7 @@ export function deleteRecordingFile(
 }
 
 type SetProtectionResult =
-	| { ok: true; recording: RecordingResponse; changed: boolean }
-	| { ok: false; error: 'not_found' };
+	{ ok: true; recording: RecordingResponse; changed: boolean } | { ok: false; error: 'not_found' };
 
 /**
  * 録画の保護を付け外しする（§8.5）。保護を付けた録画は自動削除の対象外にする。

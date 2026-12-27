@@ -12,7 +12,7 @@ describe('warnIfPublicOriginMissing', () => {
 				level: 'warn',
 				category: 'security',
 				errorCode: 'PUBLIC_ORIGIN_NOT_SET',
-				msg: expect.stringContaining('YTLR_PUBLIC_ORIGIN'),
+				msg: expect.stringContaining('LIVEKEEPER_PUBLIC_ORIGIN'),
 			}),
 		]);
 	});

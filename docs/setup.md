@@ -50,7 +50,7 @@ scripts/setup/setup.sh --load   # 登録・起動・ヘルスチェックまで�
 | §22.2 の手順                            | スクリプトの処理                                                                                                                                                                                          |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. macOS・CPU の確認                    | `uname` で macOS（Apple シリコン・Intel）かを確かめる。それ以外では止まる                                                                                                                                 |
-| 2. 依存ツールの確認                     | node・pnpm・git・yt-dlp・ffmpeg・ffprobe・tailscale を探す（環境変数 `YTLR_*_PATH` → `PATH` → `/opt/homebrew/bin`・`/usr/local/bin`）                                                                     |
+| 2. 依存ツールの確認                     | node・pnpm・git・yt-dlp・ffmpeg・ffprobe・tailscale を探す（環境変数 `LIVEKEEPER_*_PATH` → `PATH` → `/opt/homebrew/bin`・`/usr/local/bin`）                                                               |
 | 3. 依存ツールの導入案内                 | 足りなければ `brew install ...` を表示して止まる。**自動では入れない**。Tailscale が無い場合は案内だけで続ける                                                                                            |
 | （稼働状態の確認）                      | サーバーが動いていれば（ヘルスチェックに応答する、または `runtime/server-<PID>.json` の PID のプロセスが生きている）、何も変更せずに止まる。録画中に依存パッケージやビルド結果を入れ替えないため（§22.4） |
 | 4. pnpm 依存パッケージ                  | `pnpm install --frozen-lockfile`                                                                                                                                                                          |
@@ -64,42 +64,42 @@ scripts/setup/setup.sh --load   # 登録・起動・ヘルスチェックまで�
 | 15. アクセス URL                        | `tailscale status --json` の自分の名前（DNSName）だけを読み、`https://<名前>` を表示する                                                                                                                  |
 
 - 管理者パスワードは、管理者設定のコマンドが端末から直接読みます（入力は表示しません）。セットアップスクリプトは値を受け取らず、ログにも出しません。
-- 公開オリジン `YTLR_PUBLIC_ORIGIN` を指定しなかった場合は、Tailscale の名前から `https://<名前>` を決めて plist に書きます。Tailscale にログインしていないと決められないため、ログインしてからもう一度実行するか、`YTLR_PUBLIC_ORIGIN=https://... scripts/setup/setup.sh` のように指定します。
-- `YTLR_DATA_DIR` などの置き場所を相対パスで指定した場合は、実行したディレクトリを基準に絶対パスにしてから、管理者設定と plist に渡します。
+- 公開オリジン `LIVEKEEPER_PUBLIC_ORIGIN` を指定しなかった場合は、Tailscale の名前から `https://<名前>` を決めて plist に書きます。Tailscale にログインしていないと決められないため、ログインしてからもう一度実行するか、`LIVEKEEPER_PUBLIC_ORIGIN=https://... scripts/setup/setup.sh` のように指定します。
+- `LIVEKEEPER_DATA_DIR` などの置き場所を相対パスで指定した場合は、実行したディレクトリを基準に絶対パスにしてから、管理者設定と plist に渡します。
 - 何度実行しても構いません。plist は毎回作り直します（作り直した plist は、登録し直すまで反映されません。§2.2）。
 - 終わったら診断コマンド（`scripts/doctor/doctor.sh`）で状態を確かめます（[operations.md](operations.md) §9）。
 
 ### 2.2 LaunchAgent（常駐）
 
-LaunchAgent の plist は、テンプレート `deploy/launchd/com.local.youtube-live-recorder.plist.template` の値を置き換えて生成します。生成した plist は直接編集せず、スクリプトで作り直します。
+LaunchAgent の plist は、テンプレート `deploy/launchd/com.local.livekeeper.plist.template` の値を置き換えて生成します。生成した plist は直接編集せず、スクリプトで作り直します。
 
 ```bash
 scripts/install/install-launchagent.sh          # plist を生成し、登録のコマンドを表示する
 scripts/install/install-launchagent.sh --load   # 生成して、launchctl で登録し直す
 ```
 
-- 出力先は `~/Library/LaunchAgents/com.local.youtube-live-recorder.plist` です。
+- 出力先は `~/Library/LaunchAgents/com.local.livekeeper.plist` です。
 - 登録（`launchctl bootstrap`）は利用者が行います。`--load` を付けたときだけ、スクリプトが登録し直します（登録済みなら先に `launchctl bootout` で外します）。
 
   ```bash
-  launchctl bootout gui/$(id -u)/com.local.youtube-live-recorder     # 登録済みなら外す
-  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.youtube-live-recorder.plist
+  launchctl bootout gui/$(id -u)/com.local.livekeeper     # 登録済みなら外す
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.livekeeper.plist
   ```
 
 - plist に書く内容（詳細は [operations.md](operations.md) §1.1）：
   - 実行するコマンド：`<node の絶対パス> --import tsx <リポジトリ>/apps/server/src/main.ts`（作業ディレクトリは `apps/server`）
-  - 環境変数：`PATH`（node・yt-dlp・FFmpeg の場所と `/usr/bin` など）、`YTLR_YTDLP_PATH`・`YTLR_FFMPEG_PATH`・`YTLR_FFPROBE_PATH`（見つけた絶対パス）。実行時に設定されていれば `YTLR_PUBLIC_ORIGIN`・`YTLR_PORT`・`YTLR_DATA_DIR`・`YTLR_LOG_DIR`・`YTLR_RECORDINGS_DIR`・`YTLR_WEB_DIR` も書きます
+  - 環境変数：`PATH`（node・yt-dlp・FFmpeg の場所と `/usr/bin` など）、`LIVEKEEPER_YTDLP_PATH`・`LIVEKEEPER_FFMPEG_PATH`・`LIVEKEEPER_FFPROBE_PATH`（見つけた絶対パス）。実行時に設定されていれば `LIVEKEEPER_PUBLIC_ORIGIN`・`LIVEKEEPER_PORT`・`LIVEKEEPER_DATA_DIR`・`LIVEKEEPER_LOG_DIR`・`LIVEKEEPER_RECORDINGS_DIR`・`LIVEKEEPER_WEB_DIR` も書きます
   - 秘密情報（パスワード、Webhook URL など）は書きません
 - node の場所が変わったとき（Node.js の更新でパスが変わる場合や、バージョン管理ツールを使っている場合）、yt-dlp・FFmpeg を入れ直したとき、リポジトリを移動したときは、plist を作り直して登録し直します。
-- 次の環境変数で置き場所を差し替えられます（テスト用）：`YTLR_LAUNCH_AGENTS_DIR`（plist の置き場所）、`YTLR_LAUNCHCTL`（launchctl の絶対パス）、`YTLR_NODE_PATH`（node の絶対パス）、`YTLR_TAILSCALE_PATH`。
+- 次の環境変数で置き場所を差し替えられます（テスト用）：`LIVEKEEPER_LAUNCH_AGENTS_DIR`（plist の置き場所）、`LIVEKEEPER_LAUNCHCTL`（launchctl の絶対パス）、`LIVEKEEPER_NODE_PATH`（node の絶対パス）、`LIVEKEEPER_TAILSCALE_PATH`。
 
 ### 2.3 ディレクトリ
 
-| 種類                   | パス                                                 |
-| ---------------------- | ---------------------------------------------------- |
-| 録画データ             | `~/Movies/YouTubeLiveRecorder/`                      |
-| アプリケーションデータ | `~/Library/Application Support/YouTubeLiveRecorder/` |
-| ログ                   | `~/Library/Logs/YouTubeLiveRecorder/`                |
+| 種類                   | パス                                        |
+| ---------------------- | ------------------------------------------- |
+| 録画データ             | `~/Movies/LiveKeeper/`                      |
+| アプリケーションデータ | `~/Library/Application Support/LiveKeeper/` |
+| ログ                   | `~/Library/Logs/LiveKeeper/`                |
 
 詳細な構成は [operations.md](operations.md) §2 を参照してください。
 
@@ -107,20 +107,20 @@ scripts/install/install-launchagent.sh --load   # 生成して、launchctl で�
 
 `pnpm build` で Web UI をビルドし、`pnpm start` で起動します。サーバーは `127.0.0.1` だけで待ち受け、Web UI と API を同じオリジンで提供します。Web UI のビルド結果が無い場合は API だけを提供し、警告を記録します。
 
-| 環境変数               | 内容                                                                                                                             | 既定値                                                                                   |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `YTLR_PORT`            | 待受ポート（待受アドレスは変更不可）                                                                                             | `3000`                                                                                   |
-| `YTLR_PUBLIC_ORIGIN`   | 公開オリジン（Tailscale Serve の URL）。カンマ区切りで複数可                                                                     | 未設定（Origin のホスト一致で判定）                                                      |
-| `YTLR_YTDLP_PATH`      | yt-dlp の絶対パス                                                                                                                | `/opt/homebrew/bin`、`/usr/local/bin` の順に探す                                         |
-| `YTLR_FFMPEG_PATH`     | FFmpeg の絶対パス                                                                                                                | 同上                                                                                     |
-| `YTLR_FFPROBE_PATH`    | FFprobe の絶対パス                                                                                                               | 同上                                                                                     |
-| `YTLR_DATA_DIR`        | アプリケーションデータ（DB など）の置き場所                                                                                      | `~/Library/Application Support/YouTubeLiveRecorder`                                      |
-| `YTLR_RECORDINGS_DIR`  | 録画データの保存先の絶対パス                                                                                                     | `~/Movies/YouTubeLiveRecorder`                                                           |
-| `YTLR_WEB_DIR`         | Web UI のビルド結果の絶対パス                                                                                                    | `apps/web/dist`                                                                          |
-| `YTLR_LOG_DIR`         | ログの置き場所                                                                                                                   | `~/Library/Logs/YouTubeLiveRecorder`（`YTLR_DATA_DIR` を指定した場合はその下の `logs/`） |
-| `YTLR_METADATA_LOOKUP` | テスト用。`off` で動画のメタデータ（oEmbed）を取得しない。録画のタイトルは記録せず、画面のプレビューも「取得できなかった」になる | `on`                                                                                     |
+| 環境変数                     | 内容                                                                                                                             | 既定値                                                                                |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `LIVEKEEPER_PORT`            | 待受ポート（待受アドレスは変更不可）                                                                                             | `3000`                                                                                |
+| `LIVEKEEPER_PUBLIC_ORIGIN`   | 公開オリジン（Tailscale Serve の URL）。カンマ区切りで複数可                                                                     | 未設定（Origin のホスト一致で判定）                                                   |
+| `LIVEKEEPER_YTDLP_PATH`      | yt-dlp の絶対パス                                                                                                                | `/opt/homebrew/bin`、`/usr/local/bin` の順に探す                                      |
+| `LIVEKEEPER_FFMPEG_PATH`     | FFmpeg の絶対パス                                                                                                                | 同上                                                                                  |
+| `LIVEKEEPER_FFPROBE_PATH`    | FFprobe の絶対パス                                                                                                               | 同上                                                                                  |
+| `LIVEKEEPER_DATA_DIR`        | アプリケーションデータ（DB など）の置き場所                                                                                      | `~/Library/Application Support/LiveKeeper`                                            |
+| `LIVEKEEPER_RECORDINGS_DIR`  | 録画データの保存先の絶対パス                                                                                                     | `~/Movies/LiveKeeper`                                                                 |
+| `LIVEKEEPER_WEB_DIR`         | Web UI のビルド結果の絶対パス                                                                                                    | `apps/web/dist`                                                                       |
+| `LIVEKEEPER_LOG_DIR`         | ログの置き場所                                                                                                                   | `~/Library/Logs/LiveKeeper`（`LIVEKEEPER_DATA_DIR` を指定した場合はその下の `logs/`） |
+| `LIVEKEEPER_METADATA_LOOKUP` | テスト用。`off` で動画のメタデータ（oEmbed）を取得しない。録画のタイトルは記録せず、画面のプレビューも「取得できなかった」になる | `on`                                                                                  |
 
-- Tailscale で公開する本番では、`YTLR_PUBLIC_ORIGIN` を必ず設定します（[security.md](security.md) §4）。
+- Tailscale で公開する本番では、`LIVEKEEPER_PUBLIC_ORIGIN` を必ず設定します（[security.md](security.md) §4）。
 - 画面から変更した設定（§19）は DB に保存され、次回の起動時に反映されます。
 
 ## 3. Tailscale
@@ -134,7 +134,7 @@ tailscale serve status
 ```
 
 - アプリも、セットアップの案内も、`tailscale serve` を自動では実行しません。利用者が自分で実行します。
-- 手順は `scripts/setup/tailscale-serve-guide.sh` でも表示できます（`YTLR_PORT` のポートで表示します。表示するだけで、コマンドは実行しません）。
+- 手順は `scripts/setup/tailscale-serve-guide.sh` でも表示できます（`LIVEKEEPER_PORT` のポートで表示します。表示するだけで、コマンドは実行しません）。
 - サーバーは起動後に Tailscale の状態を確かめ、Serve が未設定ならアプリケーションログに上のコマンドを記録します。Funnel が有効なら警告を記録します。
 
 - コマンドの形式は、インストールしたmacOS版Tailscaleの配布形態とバージョンに合わせて確認します。App Store 版の CLI は `/Applications/Tailscale.app/Contents/MacOS/Tailscale` にあります（診断コマンドが探します）。
@@ -208,7 +208,7 @@ YouTube アプリの共有メニューから録画・予約を登録するショ
    pnpm --filter server db:backup
    ```
 
-8. サービスを再起動する（`launchctl kickstart -k gui/$(id -u)/com.local.youtube-live-recorder`。LaunchAgent を使わずに端末で `pnpm start` を動かしている場合は、Ctrl-C で止めて `YTLR_PUBLIC_ORIGIN` を付けて起動し直します）。マイグレーションは起動のときに実行し、その直前にもバックアップ（`pre-migration`）を取ります。マイグレーションを含む更新では、旧バージョンとの互換性を事前に確認します（旧バージョンに戻すときは、マイグレーション前のバックアップを復元します）
+8. サービスを再起動する（`launchctl kickstart -k gui/$(id -u)/com.local.livekeeper`。LaunchAgent を使わずに端末で `pnpm start` を動かしている場合は、Ctrl-C で止めて `LIVEKEEPER_PUBLIC_ORIGIN` を付けて起動し直します）。マイグレーションは起動のときに実行し、その直前にもバックアップ（`pre-migration`）を取ります。マイグレーションを含む更新では、旧バージョンとの互換性を事前に確認します（旧バージョンに戻すときは、マイグレーション前のバックアップを復元します）
 9. ヘルスチェックを行う（`curl -s http://127.0.0.1:3000/api/v1/health`）。診断コマンドでも確かめる
 
 更新に失敗した場合は、旧バージョンのコミットに戻し、DBバックアップを使って復旧します（[troubleshooting.md](troubleshooting.md) §3・§4）。
@@ -235,12 +235,12 @@ scripts/uninstall/uninstall.sh --delete-data   # 設定・DB・ログを確認�
 4. 設定・DB（バックアップを含む）・ログを削除するかを確かめる。**既定は残す**。削除を選んでも、次の場合は削除しない
    - サーバーがまだ動いている（LaunchAgent を停止した場合は、止まるまで 70 秒まで待つ）
    - 削除する場所が、ルート・ホーム・リポジトリ・録画データの保存先そのものか、それらを含むか、録画データの保存先の中（`partial/` など）にある（「.」「..」・シンボリックリンクを解決してから判定する）
-   - 削除する場所が、既定の場所（`~/Library/Application Support/YouTubeLiveRecorder`・`~/Library/Logs/YouTubeLiveRecorder`）でも、セットアップが置く印（`.youtube-live-recorder`）のある場所でもない。印は、セットアップが新しく作ったか空のディレクトリにだけ置く（既存の共有ディレクトリは削除しない）
+   - 削除する場所が、既定の場所（`~/Library/Application Support/LiveKeeper`・`~/Library/Logs/LiveKeeper`）でも、セットアップが置く印（`.livekeeper`）のある場所でもない。印は、セットアップが新しく作ったか空のディレクトリにだけ置く（既存の共有ディレクトリは削除しない）
    - 削除する場所に録画ファイル・部分ファイル（`.mp4`・`.mkv`・`.m4a`・`.webm`・`.part`）がある
-   - 保存先の指定（`YTLR_DATA_DIR`・`YTLR_LOG_DIR`・`YTLR_RECORDINGS_DIR`）が、インストール時の plist と違う。インストール時と同じ指定で実行し直す
+   - 保存先の指定（`LIVEKEEPER_DATA_DIR`・`LIVEKEEPER_LOG_DIR`・`LIVEKEEPER_RECORDINGS_DIR`）が、インストール時の plist と違う。インストール時と同じ指定で実行し直す
    - シンボリックリンクの場合は、リンク先の中身を削除し、リンク自体は残す
-5. 録画動画（`~/Movies/YouTubeLiveRecorder/`）は削除しない
-6. Keychain の Discord Webhook URL（サービス名 `com.local.youtube-live-recorder`）を削除するコマンドを表示する
+5. 録画動画（`~/Movies/LiveKeeper/`）は削除しない
+6. Keychain の Discord Webhook URL（サービス名 `com.local.livekeeper`）を削除するコマンドを表示する
 7. アプリケーション（リポジトリのディレクトリ）は削除しない。不要なら利用者が削除する
 
 Tailscale本体や、他のアプリケーションが利用している設定は削除しません。
@@ -267,7 +267,7 @@ Tailscale本体や、他のアプリケーションが利用している設定�
 | 同一動画IDの重複録画を防止できる                | 同じ URL を 2 回登録する                                                           | 自動テスト                                  |
 | 録画品質を指定できる                            | 画質を選んで録画する                                                               | 自動テスト（引数）                          |
 | 対応配信で配信開始時点から録画できる            | 配信中のライブを `liveFromStart` で録画する                                        | 実機で確認                                  |
-| 録画データをMacに直接保存できる                 | `~/Movies/YouTubeLiveRecorder/recordings/` に保存される                            | 自動テスト（模擬）                          |
+| 録画データをMacに直接保存できる                 | `~/Movies/LiveKeeper/recordings/` に保存される                                     | 自動テスト（模擬）                          |
 | 録画状況をリアルタイムに確認できる              | ダッシュボード（SSE）                                                              | 自動テスト                                  |
 | 録画履歴を確認できる                            | 履歴の画面                                                                         | 自動テスト                                  |
 | バックエンド再起動後も予約情報が保持される      | 予約を登録してサーバーを再起動する                                                 | 自動テスト                                  |

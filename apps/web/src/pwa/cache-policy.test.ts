@@ -65,15 +65,18 @@ describe('isCacheableResponse', () => {
 	it('保存を禁じた応答・Cookie を設定する応答はキャッシュしない', () => {
 		expect(isCacheableResponse(ok({ 'Cache-Control': 'no-store' }))).toBe(false);
 		expect(isCacheableResponse(ok({ 'Cache-Control': 'private, max-age=60' }))).toBe(false);
-		expect(isCacheableResponse(ok({ 'Set-Cookie': 'ytlr_session=x' }))).toBe(false);
+		expect(isCacheableResponse(ok({ 'Set-Cookie': 'livekeeper_session=x' }))).toBe(false);
 	});
 });
 
 describe('staleCacheNames', () => {
 	it('このアプリの古い版のキャッシュだけを消す', () => {
 		expect(
-			staleCacheNames(['ytlr-static-old', 'ytlr-static-new', 'other-app'], 'ytlr-static-new'),
-		).toEqual(['ytlr-static-old']);
+			staleCacheNames(
+				['livekeeper-static-old', 'livekeeper-static-new', 'other-app'],
+				'livekeeper-static-new',
+			),
+		).toEqual(['livekeeper-static-old']);
 	});
 });
 

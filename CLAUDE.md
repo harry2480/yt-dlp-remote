@@ -1,4 +1,4 @@
-# YouTube Live Recorder — Claude Code への指示
+# LiveKeeper — Claude Code への指示
 
 ## 正本
 

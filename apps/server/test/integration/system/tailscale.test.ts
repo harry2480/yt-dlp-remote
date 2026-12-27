@@ -13,7 +13,7 @@ describe('Tailscale の状態確認（模擬の CLI）', () => {
 	let dir: string;
 
 	beforeEach(() => {
-		dir = mkdtempSync(path.join(os.tmpdir(), 'ytlr-tailscale-'));
+		dir = mkdtempSync(path.join(os.tmpdir(), 'livekeeper-tailscale-'));
 	});
 
 	afterEach(() => {

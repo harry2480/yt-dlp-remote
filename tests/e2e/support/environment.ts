@@ -18,17 +18,17 @@ s.listen(0, '127.0.0.1', () => { process.stdout.write(String(s.address().port));
 	return execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }).trim();
 }
 
-process.env.YTLR_E2E_PORT ??= findFreePort();
-process.env.YTLR_E2E_ROOT ??= path.join(
+process.env.LIVEKEEPER_E2E_PORT ??= findFreePort();
+process.env.LIVEKEEPER_E2E_ROOT ??= path.join(
 	os.tmpdir(),
-	`ytlr-e2e-${process.pid}-${Date.now().toString(36)}`,
+	`livekeeper-e2e-${process.pid}-${Date.now().toString(36)}`,
 );
 
-export const E2E_PORT = Number(process.env.YTLR_E2E_PORT);
+export const E2E_PORT = Number(process.env.LIVEKEEPER_E2E_PORT);
 export const BASE_URL = `http://127.0.0.1:${E2E_PORT}`;
-export const E2E_ROOT = process.env.YTLR_E2E_ROOT;
+export const E2E_ROOT = process.env.LIVEKEEPER_E2E_ROOT;
 
-/** 録画の保存先（start-server.mjs が YTLR_RECORDINGS_DIR に渡す） */
+/** 録画の保存先（start-server.mjs が LIVEKEEPER_RECORDINGS_DIR に渡す） */
 export const RECORDINGS_DIR = path.join(E2E_ROOT, 'recordings');
 
 /** 一時 DB に設定するテスト用の管理者パスワード。本番の DB には使わない */

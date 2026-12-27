@@ -28,16 +28,16 @@ const LOG_FILE_PATTERN = /^(app|recording)-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.log$
 
 type LogDirectories = { root: string; application: string; recordings: string };
 
-/** ログの置き場所。YTLR_LOG_DIR で変えられる。YTLR_DATA_DIR を指定したときはその下に置く（検証用） */
+/** ログの置き場所。LIVEKEEPER_LOG_DIR で変えられる。LIVEKEEPER_DATA_DIR を指定したときはその下に置く（検証用） */
 export function resolveLogDirectories(
 	env: NodeJS.ProcessEnv = process.env,
 	home = os.homedir(),
 ): LogDirectories {
-	const root = env.YTLR_LOG_DIR
-		? path.resolve(env.YTLR_LOG_DIR)
-		: env.YTLR_DATA_DIR
-			? path.join(path.resolve(env.YTLR_DATA_DIR), 'logs')
-			: path.join(home, 'Library', 'Logs', 'YouTubeLiveRecorder');
+	const root = env.LIVEKEEPER_LOG_DIR
+		? path.resolve(env.LIVEKEEPER_LOG_DIR)
+		: env.LIVEKEEPER_DATA_DIR
+			? path.join(path.resolve(env.LIVEKEEPER_DATA_DIR), 'logs')
+			: path.join(home, 'Library', 'Logs', 'LiveKeeper');
 	return {
 		root,
 		application: path.join(root, 'application'),

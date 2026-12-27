@@ -38,8 +38,7 @@ type AutoDeleteSkipReason =
 	| 'no_deletable_files';
 
 type AutoDeleteDecision =
-	| { eligible: true; fileIds: string[] }
-	| { eligible: false; reason: AutoDeleteSkipReason };
+	{ eligible: true; fileIds: string[] } | { eligible: false; reason: AutoDeleteSkipReason };
 
 /** この日時以前に終わった録画が、保持期間を過ぎている */
 export function autoDeleteCutoff(now: Date, retentionDays: number): Date {

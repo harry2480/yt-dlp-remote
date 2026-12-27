@@ -5,7 +5,7 @@ import { type DatabaseHandle, openDatabase, runMigrations } from '../../src/data
 
 /** テストごとに一時ディレクトリへ DB を作る。利用者の DB には触れない。 */
 export function createTempDatabase(): DatabaseHandle & { dir: string; dispose: () => void } {
-	const dir = mkdtempSync(path.join(tmpdir(), 'ytlr-db-'));
+	const dir = mkdtempSync(path.join(tmpdir(), 'livekeeper-db-'));
 	const handle = openDatabase(path.join(dir, 'test.sqlite'));
 	runMigrations(handle);
 	return {

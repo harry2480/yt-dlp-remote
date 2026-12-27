@@ -18,12 +18,12 @@ describe('診断', () => {
 
 	it('launchctl print からは状態・PID・終了コードだけを読み、環境変数を読まない', () => {
 		const output = [
-			'gui/501/com.local.youtube-live-recorder = {',
+			'gui/501/com.local.livekeeper = {',
 			'\tstate = running',
 			'\tpid = 4321',
 			'\tlast exit code = (never exited)',
 			'\tenvironment = {',
-			'\t\tYTLR_SECRET => super-secret-token',
+			'\t\tLIVEKEEPER_SECRET => super-secret-token',
 			'\t}',
 			'}',
 		].join('\n');

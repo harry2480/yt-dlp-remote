@@ -1,6 +1,6 @@
 // E2E 用にサーバーを起動する（docs/testing.md §5.2）。Playwright の webServer から呼ばれる。
 // 本番の LaunchAgent と同じく `node --import tsx src/main.ts` で起動し、環境変数だけを差し替える。
-//   - データ（DB・ログ）・録画の保存先・画面のビルド結果は、一時ディレクトリ（YTLR_E2E_ROOT）に置く
+//   - データ（DB・ログ）・録画の保存先・画面のビルド結果は、一時ディレクトリ（LIVEKEEPER_E2E_ROOT）に置く
 //   - yt-dlp・FFmpeg・FFprobe は模擬（mock-tool.mjs）を呼ぶラッパーを絶対パスで指定する。実 YouTube へは接続しない
 //   - 管理者パスワードは、本番と同じ CLI（set-admin-password --stdin）でテスト用の値を一時 DB に設定する
 //   - 最低空き容量は、本番と同じ設定サービスで一時 DB に小さい値を書く（configure-settings.mjs）
@@ -15,12 +15,12 @@ const serverDir = path.join(repoRoot, 'apps', 'server');
 const mockTool = fileURLToPath(new URL('mock-tool.mjs', import.meta.url));
 const configureSettings = fileURLToPath(new URL('configure-settings.mjs', import.meta.url));
 
-const root = process.env.YTLR_E2E_ROOT;
-const port = process.env.YTLR_E2E_PORT;
-const password = process.env.YTLR_E2E_ADMIN_PASSWORD;
+const root = process.env.LIVEKEEPER_E2E_ROOT;
+const port = process.env.LIVEKEEPER_E2E_PORT;
+const password = process.env.LIVEKEEPER_E2E_ADMIN_PASSWORD;
 if (!root || !path.isAbsolute(root) || !port || !password) {
 	process.stderr.write(
-		'YTLR_E2E_ROOT（絶対パス）・YTLR_E2E_PORT・YTLR_E2E_ADMIN_PASSWORD を指定してください（playwright.config.ts が設定します）\n',
+		'LIVEKEEPER_E2E_ROOT（絶対パス）・LIVEKEEPER_E2E_PORT・LIVEKEEPER_E2E_ADMIN_PASSWORD を指定してください（playwright.config.ts が設定します）\n',
 	);
 	process.exit(2);
 }
@@ -123,7 +123,7 @@ try {
 		PATH: process.env.PATH ?? '/usr/bin:/bin',
 		HOME: process.env.HOME ?? root,
 		TMPDIR: process.env.TMPDIR ?? '/tmp',
-		YTLR_DATA_DIR: dirs.data,
+		LIVEKEEPER_DATA_DIR: dirs.data,
 	};
 	if (stopping) throw new Error('起動の途中で止められました');
 	await run(
@@ -146,15 +146,15 @@ try {
 		stdio: ['ignore', 'inherit', 'inherit'],
 		env: {
 			...serverEnv,
-			YTLR_PORT: port,
-			YTLR_PUBLIC_ORIGIN: `http://127.0.0.1:${port}`,
-			YTLR_RECORDINGS_DIR: dirs.recordings,
-			YTLR_WEB_DIR: dirs.web,
-			YTLR_YTDLP_PATH: tools.ytDlp,
-			YTLR_FFMPEG_PATH: tools.ffmpeg,
-			YTLR_FFPROBE_PATH: tools.ffprobe,
+			LIVEKEEPER_PORT: port,
+			LIVEKEEPER_PUBLIC_ORIGIN: `http://127.0.0.1:${port}`,
+			LIVEKEEPER_RECORDINGS_DIR: dirs.recordings,
+			LIVEKEEPER_WEB_DIR: dirs.web,
+			LIVEKEEPER_YTDLP_PATH: tools.ytDlp,
+			LIVEKEEPER_FFMPEG_PATH: tools.ffmpeg,
+			LIVEKEEPER_FFPROBE_PATH: tools.ffprobe,
 			// 録画ワーカーと /metadata/resolve が実 YouTube の oEmbed へ問い合わせないようにする
-			YTLR_METADATA_LOOKUP: 'off',
+			LIVEKEEPER_METADATA_LOOKUP: 'off',
 		},
 	});
 	child.once('error', (error) => fail(`サーバーを起動できませんでした: ${error.message}`));

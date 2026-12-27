@@ -50,7 +50,7 @@ describe('認証', () => {
 
 	function sessionCookie(res: Response): string {
 		const header = res.headers.get('Set-Cookie') ?? '';
-		const match = /__Host-ytlr_session=([^;]*)/.exec(header);
+		const match = /__Host-livekeeper_session=([^;]*)/.exec(header);
 		return match?.[1] ?? '';
 	}
 
@@ -104,7 +104,7 @@ describe('認証', () => {
 			// 変更した端末はログインしたまま、ほかの端末はログアウトされる
 			expect((await app.request('/api/v1/auth/session', { headers })).status).toBe(200);
 			const otherRes = await app.request('/api/v1/auth/session', {
-				headers: { Cookie: `__Host-ytlr_session=${other.token}` },
+				headers: { Cookie: `__Host-livekeeper_session=${other.token}` },
 			});
 			expect(otherRes.status).toBe(401);
 			expect(findValidApiToken(t.db, apiToken)).not.toBeNull();
@@ -327,7 +327,7 @@ describe('認証', () => {
 			const res = await login({ password });
 			expect(res.status).toBe(200);
 			const header = res.headers.get('Set-Cookie') ?? '';
-			expect(header).toMatch(/^__Host-ytlr_session=/);
+			expect(header).toMatch(/^__Host-livekeeper_session=/);
 			expect(header).toContain('HttpOnly');
 			expect(header).toContain('Secure');
 			expect(header).toContain('SameSite=Strict');
@@ -416,7 +416,7 @@ describe('認証', () => {
 			const token = sessionCookie(res);
 			await login({ password: `${password}-wrong` });
 			await app.request('/api/v1/auth/session', {
-				headers: { Cookie: `__Host-ytlr_session=${token}` },
+				headers: { Cookie: `__Host-livekeeper_session=${token}` },
 			});
 			const output = JSON.stringify(log.lines());
 			expect(output).not.toContain(password);
@@ -427,7 +427,7 @@ describe('認証', () => {
 	describe('セッション', () => {
 		it('ログイン後はセッション確認が成功し、ログアウトで失効する', async () => {
 			const token = sessionCookie(await login({ password }));
-			const cookie = { Cookie: `__Host-ytlr_session=${token}` };
+			const cookie = { Cookie: `__Host-livekeeper_session=${token}` };
 			expect((await app.request('/api/v1/auth/session', { headers: cookie })).status).toBe(200);
 
 			const out = await app.request('/api/v1/auth/logout', {
@@ -449,7 +449,7 @@ describe('認証', () => {
 		it('期限切れのセッションは使えない', async () => {
 			const { token } = createSession(t.db, new Date(Date.now() - 2_000), 1_000);
 			const res = await app.request('/api/v1/auth/session', {
-				headers: { Cookie: `__Host-ytlr_session=${token}` },
+				headers: { Cookie: `__Host-livekeeper_session=${token}` },
 			});
 			expect(res.status).toBe(401);
 		});
@@ -468,7 +468,7 @@ describe('認証', () => {
 
 			function checkSession(token: string) {
 				return app.request('/api/v1/auth/session', {
-					headers: { Cookie: `__Host-ytlr_session=${token}` },
+					headers: { Cookie: `__Host-livekeeper_session=${token}` },
 				});
 			}
 
@@ -504,7 +504,7 @@ describe('認証', () => {
 				expect((await checkSession(old.token)).status).toBe(401);
 				// 認証が必要な API でも使えない
 				const res = await app.request('/api/v1/auth/tokens', {
-					headers: { Cookie: `__Host-ytlr_session=${old.token}` },
+					headers: { Cookie: `__Host-livekeeper_session=${old.token}` },
 				});
 				expect(res.status).toBe(401);
 
@@ -573,7 +573,7 @@ describe('認証', () => {
 				headers: {
 					'Content-Type': 'application/json',
 					Origin: TEST_ORIGIN,
-					Cookie: '__Host-ytlr_session=forged',
+					Cookie: '__Host-livekeeper_session=forged',
 				},
 				body,
 			});

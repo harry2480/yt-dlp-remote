@@ -87,7 +87,7 @@ describe('parseRestartHistory', () => {
 describe('checkRestartGuard / recordCleanExit（状態ファイル）', () => {
 	let directory: string;
 	beforeEach(() => {
-		directory = mkdtempSync(path.join(os.tmpdir(), 'ytlr-restart-guard-'));
+		directory = mkdtempSync(path.join(os.tmpdir(), 'livekeeper-restart-guard-'));
 	});
 	afterEach(() => {
 		rmSync(directory, { recursive: true, force: true });

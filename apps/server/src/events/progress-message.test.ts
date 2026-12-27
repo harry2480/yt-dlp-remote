@@ -12,7 +12,7 @@ describe('toProgressMessage', () => {
 	});
 
 	it.each([
-		'[download] Destination: /Users/someone/Movies/YouTubeLiveRecorder/temporary/x/attempt-1/abc.mp4',
+		'[download] Destination: /Users/someone/Movies/LiveKeeper/temporary/x/attempt-1/abc.mp4',
 		'[Merger] Merging formats into "/Users/someone/Movies/abc.mp4"',
 		'[youtube] Extracting URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ',
 		'[download] Resuming download at byte 1024',

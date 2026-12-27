@@ -7,7 +7,7 @@ const base: YtDlpCommandOptions = {
 	videoId: 'dQw4w9WgXcQ',
 	quality: '1080p',
 	liveFromStart: false,
-	outputTemplate: '/Users/me/Movies/YouTubeLiveRecorder/temporary/job-1/%(id)s.%(ext)s',
+	outputTemplate: '/Users/me/Movies/LiveKeeper/temporary/job-1/%(id)s.%(ext)s',
 };
 
 describe('buildYtDlpCommand', () => {

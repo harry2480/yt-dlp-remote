@@ -14,7 +14,7 @@ export type YtDlpCommandOptions = {
 	/** 設定で固定された yt-dlp の絶対パス */
 	executablePath: string;
 	/**
-	 * yt-dlp が結合に使う FFmpeg の絶対パス（YTLR_FFMPEG_PATH）。--ffmpeg-location で渡し、PATH から探させない。
+	 * yt-dlp が結合に使う FFmpeg の絶対パス（LIVEKEEPER_FFMPEG_PATH）。--ffmpeg-location で渡し、PATH から探させない。
 	 * 未設定なら付けない（yt-dlp は絞った PATH から探す）
 	 */
 	ffmpegPath?: string;

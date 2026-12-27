@@ -30,7 +30,7 @@ type AppDeps = {
 	onRecordingQueued?: () => void;
 	onRecordingStopRequested?: (id: string) => void;
 	loginRateLimiter?: LoginRateLimiter;
-	/** 公開オリジン（YTLR_PUBLIC_ORIGIN）。変更系リクエストの Origin を完全一致で検証する */
+	/** 公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）。変更系リクエストの Origin を完全一致で検証する */
 	allowedOrigins?: readonly string[];
 	/** SSE で配信するイベントの経路。録画ワーカーと共有する（§14） */
 	eventBus?: EventBus;

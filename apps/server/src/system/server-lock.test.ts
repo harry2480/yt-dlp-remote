@@ -15,7 +15,7 @@ describe('サーバーの印', () => {
 	let dir: string;
 
 	beforeEach(() => {
-		dir = path.join(mkdtempSync(path.join(tmpdir(), 'ytlr-lock-')), 'runtime');
+		dir = path.join(mkdtempSync(path.join(tmpdir(), 'livekeeper-lock-')), 'runtime');
 	});
 
 	afterEach(() => {

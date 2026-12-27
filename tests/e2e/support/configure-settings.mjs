@@ -2,7 +2,7 @@
 // apps/server を作業ディレクトリにして `node --import tsx` で呼ぶ。本番と同じ設定サービス（updateSettings）で書き、
 // 起動時と同じ readSettings で読み直して、範囲外として既定値に戻されないことを確かめる。
 //   - minimum_free_disk: 手元や CI の空き容量が少なくても録画を始められるよう、設定できる最小値（1GB）にする
-// DB の場所は YTLR_DATA_DIR（本番と同じ解決方法）。
+// DB の場所は LIVEKEEPER_DATA_DIR（本番と同じ解決方法）。
 const server = new URL('../../../apps/server/src/', import.meta.url);
 const { resolveAppPaths } = await import(new URL('config/paths.ts', server).href);
 const { openPrivateDatabase } = await import(new URL('database/private-files.ts', server).href);

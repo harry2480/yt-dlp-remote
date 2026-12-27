@@ -61,7 +61,7 @@ describe('API トークン', () => {
 	describe('発行・一覧・失効', () => {
 		it('平文は発行時にだけ返し、DB にはハッシュだけを保存する', async () => {
 			const created = await issueToken(['recordings:create']);
-			expect(created.token).toMatch(/^ytlr_[A-Za-z0-9_-]{43}$/);
+			expect(created.token).toMatch(/^livekeeper_[A-Za-z0-9_-]{43}$/);
 			expect(created.scopes).toEqual(['recordings:create']);
 			const row = t.db.select().from(apiTokens).where(eq(apiTokens.id, created.id)).get();
 			expect(row?.tokenHash).toBe(hashToken(created.token));
@@ -127,7 +127,7 @@ describe('API トークン', () => {
 
 		it('不正なトークンの警告は間引き、ログを溢れさせない', async () => {
 			for (let i = 0; i < 5; i += 1) {
-				await app.request('/api/v1/recordings', bearer(`ytlr_${'B'.repeat(43)}`));
+				await app.request('/api/v1/recordings', bearer(`livekeeper_${'B'.repeat(43)}`));
 			}
 			const warnings = log.lines().filter((line) => line.errorCode === 'API_TOKEN_INVALID');
 			expect(warnings).toHaveLength(1);
@@ -254,8 +254,8 @@ describe('API トークン', () => {
 		it('トークンが正しくない・形式が違えば 401 にし、セッション Cookie があっても使わない', async () => {
 			const cookie = authenticatedHeaders(t.db).Cookie ?? '';
 			for (const authorization of [
-				'Bearer ytlr_wrong',
-				`Bearer ytlr_${'A'.repeat(43)}`,
+				'Bearer livekeeper_wrong',
+				`Bearer livekeeper_${'A'.repeat(43)}`,
 				'Basic dXNlcjpwYXNz',
 				'Bearer',
 			]) {
@@ -265,7 +265,7 @@ describe('API トークン', () => {
 				expect(res.status).toBe(401);
 				expect(res.headers.get('WWW-Authenticate')).toBe('Bearer');
 			}
-			expect(JSON.stringify(log.lines())).not.toContain('ytlr_wrong');
+			expect(JSON.stringify(log.lines())).not.toContain('livekeeper_wrong');
 		});
 
 		it('API トークンの要求は Origin を問わず、セッションの要求は従来どおり Origin を検証する', async () => {

@@ -8,19 +8,19 @@
 
 macOS launchd の LaunchAgent で常駐させます（要件定義 §16.1）。plist の生成と登録の手順は [setup.md](setup.md) §2.2 にあります。
 
-- LaunchAgent識別子：`com.local.youtube-live-recorder`
-- plist：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist`（テンプレートは `deploy/launchd/`）
+- LaunchAgent識別子：`com.local.livekeeper`
+- plist：`~/Library/LaunchAgents/com.local.livekeeper.plist`（テンプレートは `deploy/launchd/`）
 - ログインした利用者の権限で動きます。root 権限では動かしません（§15.9。サーバー本体・CLI・スクリプトとも、root では理由を表示して終了します）。
 - ターミナル非依存で、バックグラウンドで動きます。
 
-| 動作                         | 方式                                                                                                                                           | 状態                                                           |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| ログイン時の自動起動         | `RunAtLoad` = true                                                                                                                             | 【未検証】                                                     |
-| 異常終了のときだけ再起動     | `KeepAlive` の `SuccessfulExit` = false。終了コード 0 では再起動しない                                                                         | 実機で確認（2026-12-06。[testing.md](testing.md) §3.3）        |
-| 再起動の間隔 30 秒           | `ThrottleInterval` = 30                                                                                                                        | 実機で確認（直前の起動から 30 秒以内なら約 30 秒待って再起動） |
-| 10 分間に 5 回で起動をやめる | アプリが起動時に数える（下記）。やめるときは理由をログに残し、終了コード 0 で終わる                                                            | 実機で確認（2026-12-06）                                       |
-| 停止を待つ時間               | `ExitTimeOut` = 60 秒。停止の合図（SIGTERM）の後、録画の正常終了（既定 30 秒）を待ってから強制終了される                                       | 【未検証】                                                     |
-| ログ出力                     | アプリのログは §8 のとおり。起動前のエラーなど標準出力・標準エラー出力は `~/Library/Logs/YouTubeLiveRecorder/launchd/stdout.log`・`stderr.log` | 【未検証】                                                     |
+| 動作                         | 方式                                                                                                                                  | 状態                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| ログイン時の自動起動         | `RunAtLoad` = true                                                                                                                    | 【未検証】                                                     |
+| 異常終了のときだけ再起動     | `KeepAlive` の `SuccessfulExit` = false。終了コード 0 では再起動しない                                                                | 実機で確認（2026-12-06。[testing.md](testing.md) §3.3）        |
+| 再起動の間隔 30 秒           | `ThrottleInterval` = 30                                                                                                               | 実機で確認（直前の起動から 30 秒以内なら約 30 秒待って再起動） |
+| 10 分間に 5 回で起動をやめる | アプリが起動時に数える（下記）。やめるときは理由をログに残し、終了コード 0 で終わる                                                   | 実機で確認（2026-12-06）                                       |
+| 停止を待つ時間               | `ExitTimeOut` = 60 秒。停止の合図（SIGTERM）の後、録画の正常終了（既定 30 秒）を待ってから強制終了される                              | 【未検証】                                                     |
+| ログ出力                     | アプリのログは §8 のとおり。起動前のエラーなど標準出力・標準エラー出力は `~/Library/Logs/LiveKeeper/launchd/stdout.log`・`stderr.log` | 【未検証】                                                     |
 
 【未検証】は、plist の内容を自動テストで確かめているものの、実際の launchd での動きを Mac で確かめていないものです（#58）。実機で確かめた結果は [testing.md](testing.md) §3.3 にあります。
 
@@ -39,9 +39,9 @@ macOS launchd の LaunchAgent で常駐させます（要件定義 §16.1）。p
 #### 操作
 
 ```bash
-launchctl print gui/$(id -u)/com.local.youtube-live-recorder        # 状態（診断コマンドでも確かめられる）
-launchctl kickstart -k gui/$(id -u)/com.local.youtube-live-recorder # 再起動・起動をやめた後の起動し直し
-launchctl bootout gui/$(id -u)/com.local.youtube-live-recorder      # 停止して登録を外す（ログアウトまたは再登録まで起動しない）
+launchctl print gui/$(id -u)/com.local.livekeeper        # 状態（診断コマンドでも確かめられる）
+launchctl kickstart -k gui/$(id -u)/com.local.livekeeper # 再起動・起動をやめた後の起動し直し
+launchctl bootout gui/$(id -u)/com.local.livekeeper      # 停止して登録を外す（ログアウトまたは再登録まで起動しない）
 ```
 
 ### 1.2 サービスの確認
@@ -64,18 +64,18 @@ yt-dlp は YouTube の仕様変更で動かなくなることがあります（�
 ## 2. ディレクトリ構成
 
 ```
-~/Movies/YouTubeLiveRecorder/
+~/Movies/LiveKeeper/
   recordings/          # 完成した録画
   temporary/           # 録画・結合の作業用一時ファイル
   partial/             # 異常終了時の部分ファイル（自動削除しない）
 
-~/Library/Application Support/YouTubeLiveRecorder/
+~/Library/Application Support/LiveKeeper/
   database/app.sqlite  # SQLite本体（WALモード）
   backups/             # DBのオンラインバックアップ
   config/              # 設定
   runtime/             # 実行時の状態（PIDなど）
 
-~/Library/Logs/YouTubeLiveRecorder/
+~/Library/Logs/LiveKeeper/
   application/         # アプリケーションログ
   recordings/          # 録画ログ
 ```
@@ -264,7 +264,7 @@ pnpm --filter server db:backup list     # 一覧（名前・日時・理由）
 
 ### 7.2 復元
 
-1. 録画とファイル処理が無いことを確かめ、サービスを止める（`launchctl bootout gui/$(id -u)/com.local.youtube-live-recorder`。§1.1）。
+1. 録画とファイル処理が無いことを確かめ、サービスを止める（`launchctl bootout gui/$(id -u)/com.local.livekeeper`。§1.1）。
 2. `pnpm --filter server db:backup list` で、復元するバックアップの名前を選ぶ。
 3. 次を実行する。サーバーが動いていると拒否します。
    - サーバーは起動時に `runtime/server-<PID>.json`（PID とプロセス開始時刻）を書き、停止時に消します。復元コマンドはこれを `ps` の開始時刻と照合し、ヘルスチェックとあわせて判定します。異常終了で残った印は、プロセスが無いか PID が再利用されていれば無視します。
@@ -346,7 +346,7 @@ scripts/doctor/doctor.sh          # または pnpm --filter server run doctor
   - ディスク空き容量：最低空き容量（設定）を下回れば失敗、その 2 倍を下回れば注意
   - Tailscale：接続しているか。Tailscale Serve がこのサーバーのポートを公開しているか（未設定なら注意と `tailscale serve --bg <ポート>` の案内）。Tailscale Funnel が無効か（有効なら失敗）。Tailnet 上の名前や IP アドレスは表示しない
   - Web サーバー：ヘルスチェック（`/api/v1/health`）に応答するか
-  - LaunchAgent：`~/Library/LaunchAgents/com.local.youtube-live-recorder.plist` が登録され、動いているか
+  - LaunchAgent：`~/Library/LaunchAgents/com.local.livekeeper.plist` が登録され、動いているか
   - 実行ユーザー：データのルート・`database/`・DB・`backups/`・`runtime/`・ログのディレクトリ（`application/`・`recordings/` を含む）が診断を実行したユーザーの所有か（root などほかのユーザーの所有なら失敗と、該当するパスを並べた `chown` の案内）。動いているサーバーが root で動いていないか（`ps -o uid=`）
   - スリープ防止：設定・電源・録画と予約の状況から防ぐべきかを判定し、caffeinate の状態と合っているか（サーバーが止まっていれば省略）
 
@@ -360,12 +360,12 @@ scripts/doctor/doctor.sh          # または pnpm --filter server run doctor
 2. Mac の端末で、Webhook URL を Keychain に登録します。最後の `-w` に値を書かないと、入力を求められます（URL がコマンド履歴やプロセスの一覧に残りません）。
 
    ```sh
-   security add-generic-password -U -s com.local.youtube-live-recorder -a discord-webhook-url -w
+   security add-generic-password -U -s com.local.livekeeper -a discord-webhook-url -w
    ```
 
 3. 設定画面で「Discord 通知」を有効にします。録画・予約ごとの「通知する」も有効にします（既定は無効）。
 
-- Webhook URL は設定 DB に保存せず、Keychain の項目（サービス名 `com.local.youtube-live-recorder`、アカウント名 `discord-webhook-url`）で参照します。URL はログに出しません。
+- Webhook URL は設定 DB に保存せず、Keychain の項目（サービス名 `com.local.livekeeper`、アカウント名 `discord-webhook-url`）で参照します。URL はログに出しません。
 - 送り先は Discord の Webhook URL の形式（`https://discord.com/api/webhooks/...`）に限ります。形式が違えば送りません。
 
 ### 10.2 通知する内容

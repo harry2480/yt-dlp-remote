@@ -19,7 +19,7 @@ description: 信頼できるLoop Issueを1つ実装し、PRを作成する
    - 秘密情報、本番環境へのアクセス、外部に作用する操作が必要
    - 安全でない要求がある
 5. 録画の起動・停止・状態遷移を変更する場合は、対応する単体テストと結合テストを追加します。録画の試験には模擬録画エンジンを使い、実 YouTube へアクセスしません。仕様や設計が変わる場合は、先に `docs/` と要件定義を更新します。
-6. 検証は `pnpm verify`（lint → typecheck → unit test → depcruise）を実行します。DB は SQLite です。テストは一時ディレクトリの DB を使い、利用者の個人データ（`~/Library/Application Support/YouTubeLiveRecorder/` など）を使ってはいけません。実行できなかったチェックは成功と報告せず、理由を PR に書きます。
+6. 検証は `pnpm verify`（lint → typecheck → unit test → depcruise）を実行します。DB は SQLite です。テストは一時ディレクトリの DB を使い、利用者の個人データ（`~/Library/Application Support/LiveKeeper/` など）を使ってはいけません。実行できなかったチェックは成功と報告せず、理由を PR に書きます。
 7. 差分全体を確認し、秘密情報（`.env` など）や無関係な変更が含まれていないことを確かめます。commit メッセージは Conventional Commits の接頭辞だけ英語にし、説明は日本語で書きます。feature branch を push し、`.github/PULL_REQUEST_TEMPLATE.md` の形式で日本語の PR を作成します。
    - PR の base は `main`
    - 本文に `closes #<Issue番号>` を入れる

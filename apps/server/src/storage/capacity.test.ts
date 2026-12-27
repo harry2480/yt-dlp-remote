@@ -58,7 +58,7 @@ describe('容量の取得', () => {
 	let root: string;
 
 	beforeEach(() => {
-		root = mkdtempSync(path.join(tmpdir(), 'ytlr-capacity-'));
+		root = mkdtempSync(path.join(tmpdir(), 'livekeeper-capacity-'));
 		for (const dir of ['recordings', 'temporary/r1/attempt-1', 'partial']) {
 			mkdirSync(path.join(root, dir), { recursive: true });
 		}

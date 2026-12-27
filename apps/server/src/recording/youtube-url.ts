@@ -11,8 +11,7 @@ const SHORT_HOSTS = new Set(['youtu.be', 'www.youtu.be']);
 type YouTubeUrlError = 'invalid_url' | 'unsupported_host' | 'unsupported_path' | 'invalid_video_id';
 
 type YouTubeUrlResult =
-	| { ok: true; videoId: string; url: string }
-	| { ok: false; error: YouTubeUrlError };
+	{ ok: true; videoId: string; url: string } | { ok: false; error: YouTubeUrlError };
 
 export function isValidVideoId(value: string): boolean {
 	return VIDEO_ID_PATTERN.test(value);

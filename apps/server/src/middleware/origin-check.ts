@@ -31,7 +31,7 @@ export function warnIfPublicOriginMissing(
 	if (allowedOrigins.length > 0) return false;
 	categoryLogger(logger, 'security').warn(
 		{ errorCode: 'PUBLIC_ORIGIN_NOT_SET' },
-		'公開オリジン（YTLR_PUBLIC_ORIGIN）が設定されていません。Origin を Host ヘッダーと比べるため DNS リバインディングを防げません。Tailscale で公開する場合は https://<Mac の名前>.<tailnet>.ts.net を設定してください',
+		'公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）が設定されていません。Origin を Host ヘッダーと比べるため DNS リバインディングを防げません。Tailscale で公開する場合は https://<Mac の名前>.<tailnet>.ts.net を設定してください',
 	);
 	return true;
 }

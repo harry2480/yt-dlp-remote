@@ -59,7 +59,7 @@ describe('DB のバックアップと復元', () => {
 	}
 
 	beforeEach(() => {
-		dir = mkdtempSync(path.join(tmpdir(), 'ytlr-backup-'));
+		dir = mkdtempSync(path.join(tmpdir(), 'livekeeper-backup-'));
 		databaseFile = path.join(dir, 'database', 'app.sqlite');
 		backups = path.join(dir, 'backups');
 		mkdirSync(path.dirname(databaseFile), { recursive: true });

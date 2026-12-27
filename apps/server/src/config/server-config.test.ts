@@ -15,8 +15,8 @@ describe('resolveServerConfig', () => {
 	it('ポートと公開オリジンを環境変数で変えられる', () => {
 		const config = resolveServerConfig(
 			{
-				YTLR_PORT: '3100',
-				YTLR_PUBLIC_ORIGIN: 'https://mac.example.ts.net/, https://other.example.ts.net',
+				LIVEKEEPER_PORT: '3100',
+				LIVEKEEPER_PUBLIC_ORIGIN: 'https://mac.example.ts.net/, https://other.example.ts.net',
 			},
 			none,
 		);
@@ -28,17 +28,17 @@ describe('resolveServerConfig', () => {
 	});
 
 	it('正しくないポート・オリジン・相対パスは起動時にエラーにする', () => {
-		expect(() => resolveServerConfig({ YTLR_PORT: '0' }, none)).toThrow();
-		expect(() => resolveServerConfig({ YTLR_PORT: 'abc' }, none)).toThrow();
-		expect(() => resolveServerConfig({ YTLR_PUBLIC_ORIGIN: 'not a url' }, none)).toThrow();
-		expect(() => resolveServerConfig({ YTLR_PUBLIC_ORIGIN: 'file:///etc' }, none)).toThrow();
-		expect(() => resolveServerConfig({ YTLR_YTDLP_PATH: 'yt-dlp' }, none)).toThrow();
-		expect(() => resolveServerConfig({ YTLR_WEB_DIR: 'dist' }, none)).toThrow();
+		expect(() => resolveServerConfig({ LIVEKEEPER_PORT: '0' }, none)).toThrow();
+		expect(() => resolveServerConfig({ LIVEKEEPER_PORT: 'abc' }, none)).toThrow();
+		expect(() => resolveServerConfig({ LIVEKEEPER_PUBLIC_ORIGIN: 'not a url' }, none)).toThrow();
+		expect(() => resolveServerConfig({ LIVEKEEPER_PUBLIC_ORIGIN: 'file:///etc' }, none)).toThrow();
+		expect(() => resolveServerConfig({ LIVEKEEPER_YTDLP_PATH: 'yt-dlp' }, none)).toThrow();
+		expect(() => resolveServerConfig({ LIVEKEEPER_WEB_DIR: 'dist' }, none)).toThrow();
 	});
 
 	it('依存ツールは指定された絶対パス、なければ Homebrew の既定の場所から探す', () => {
 		const config = resolveServerConfig(
-			{ YTLR_YTDLP_PATH: '/Users/example/bin/yt-dlp' },
+			{ LIVEKEEPER_YTDLP_PATH: '/Users/example/bin/yt-dlp' },
 			(file) => file === '/usr/local/bin/ffmpeg',
 		);
 		expect(config.executables).toEqual({
@@ -48,16 +48,20 @@ describe('resolveServerConfig', () => {
 		});
 	});
 
-	it('動画のメタデータの取得は既定で行い、YTLR_METADATA_LOOKUP=off で止められる', () => {
+	it('動画のメタデータの取得は既定で行い、LIVEKEEPER_METADATA_LOOKUP=off で止められる', () => {
 		expect(resolveServerConfig({}, none).metadataLookup).toBe(true);
-		expect(resolveServerConfig({ YTLR_METADATA_LOOKUP: 'on' }, none).metadataLookup).toBe(true);
-		expect(resolveServerConfig({ YTLR_METADATA_LOOKUP: 'off' }, none).metadataLookup).toBe(false);
-		expect(() => resolveServerConfig({ YTLR_METADATA_LOOKUP: 'no' }, none)).toThrow();
+		expect(resolveServerConfig({ LIVEKEEPER_METADATA_LOOKUP: 'on' }, none).metadataLookup).toBe(
+			true,
+		);
+		expect(resolveServerConfig({ LIVEKEEPER_METADATA_LOOKUP: 'off' }, none).metadataLookup).toBe(
+			false,
+		);
+		expect(() => resolveServerConfig({ LIVEKEEPER_METADATA_LOOKUP: 'no' }, none)).toThrow();
 	});
 
 	it('Web UI は index.html があるときだけ配信する', () => {
 		const config = resolveServerConfig(
-			{ YTLR_WEB_DIR: '/srv/web' },
+			{ LIVEKEEPER_WEB_DIR: '/srv/web' },
 			(file) => file === '/srv/web/index.html',
 		);
 		expect(config.webRoot).toBe('/srv/web');

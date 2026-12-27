@@ -42,7 +42,7 @@ iOSショートカットなどの外部操作には、APIトークンを使い�
 - 有効期限を設定できるようにします。
 - 最終利用日時を記録します。
 
-- 平文は `ytlr_` で始まる 48 文字（32 バイトの乱数）です。有効期限は 1〜3650 日（既定 365 日）で、無期限のトークンは発行しません。
+- 平文は `livekeeper_` で始まる 48 文字（32 バイトの乱数）です。有効期限は 1〜3650 日（既定 365 日）で、無期限のトークンは発行しません。
 - スコープは `recordings:create`・`recordings:read`・`schedules:create`・`schedules:read` の 4 つです。停止・削除・設定・トークンの管理などは API トークンでは使えません（詳細は [api.md](api.md) §2.1）。
 - `Authorization` ヘッダー付きの要求は Origin 検証の対象外です（ブラウザは別オリジンからこのヘッダーを付けて送れず、Cookie も使わないため CSRF にならない）。
 
@@ -59,7 +59,7 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 - 変更系リクエストは `Origin` を検証します。
   - `Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付けます。
   - 別オリジン、`Origin: null`、`cross-site` / `same-site`、どちらのヘッダーも無い要求は `403`（`ORIGIN_NOT_ALLOWED`）にします（[api.md](api.md) §2）。
-  - 公開オリジン（`YTLR_PUBLIC_ORIGIN`）を設定しないと、`Origin` を Host ヘッダーと比べます。DNS リバインディングで両方を攻撃者のドメインにそろえられるため、Tailscale で公開する本番では必ず公開オリジンを設定します。セッション Cookie は `__Host-` で本来のホストに結びつくので、セッションを使う操作は影響を受けません。
+  - 公開オリジン（`LIVEKEEPER_PUBLIC_ORIGIN`）を設定しないと、`Origin` を Host ヘッダーと比べます。DNS リバインディングで両方を攻撃者のドメインにそろえられるため、Tailscale で公開する本番では必ず公開オリジンを設定します。セッション Cookie は `__Host-` で本来のホストに結びつくので、セッションを使う操作は影響を受けません。
   - 未設定のときは、Mac 上のブラウザを踏み台に `POST /auth/login` を送られ、ログインの試行制限で締め出されうるため、サーバーの起動時に security ログへ警告（`PUBLIC_ORIGIN_NOT_SET`）を残し、`GET /api/v1/system`（`publicOriginConfigured: false`）と画面の Tailscale の欄にも表示します。
 - API の応答には、既定で `Cache-Control: no-store` を付けます（認証・API トークンの一覧・設定・システム情報・エラー応答を含む）。個別に値を付けた応答（録画ファイルの配信の `private, no-cache`、SSE の `no-cache`）はその値を使います（`app.ts`）。
 - Cookie認証に対するCSRF対策は、上の `Origin` 検証と、セッション Cookie の `SameSite=Strict` の二重で行います。
@@ -103,8 +103,8 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 - `--ignore-config` を指定し、利用者のyt-dlp設定の影響を受けないようにします。
 - `--no-plugin-dirs` を指定し、yt-dlp のプラグイン（`~/.yt-dlp-plugins`・設定ディレクトリの `plugins/`・Python パッケージとして入れたもの）を読み込ませません。`--ignore-config` ではプラグインの読み込みは止まりません。
   - `--no-plugin-dirs` は yt-dlp 2025.03.21 で入りました（プラグインを必要になったときに読み込む変更、yt-dlp #11305）。**対応する yt-dlp の最低の版は 2025.03.21** です。それより古い版はこのオプションを知らないため、録画の起動に失敗します。2026.08.19 で動作を確認しています。
-- yt-dlp が結合に使う FFmpeg は `--ffmpeg-location <YTLR_FFMPEG_PATH>` で渡し、サーバーが直接起動する FFmpeg と揃えます。FFmpeg が未設定のときは付けません（yt-dlp は下の絞った `PATH` から探します）。
-  - yt-dlp は FFprobe を、渡した FFmpeg と同じディレクトリのものに決め打ちします。**FFmpeg と FFprobe は同じディレクトリに置きます**（Homebrew の `ffmpeg` はそうなっています）。`YTLR_FFPROBE_PATH` が別のディレクトリを指していると、起動時のログ（`FFPROBE_DIRECTORY_MISMATCH`）と診断コマンドで注意を出します。
+- yt-dlp が結合に使う FFmpeg は `--ffmpeg-location <LIVEKEEPER_FFMPEG_PATH>` で渡し、サーバーが直接起動する FFmpeg と揃えます。FFmpeg が未設定のときは付けません（yt-dlp は下の絞った `PATH` から探します）。
+  - yt-dlp は FFprobe を、渡した FFmpeg と同じディレクトリのものに決め打ちします。**FFmpeg と FFprobe は同じディレクトリに置きます**（Homebrew の `ffmpeg` はそうなっています）。`LIVEKEEPER_FFPROBE_PATH` が別のディレクトリを指していると、起動時のログ（`FFPROBE_DIRECTORY_MISMATCH`）と診断コマンドで注意を出します。
 - バージョンの確認（`--version`）でも、録画と同じく `--ignore-config`・`--no-plugin-dirs` を付けます。
 - 不要な環境変数を子プロセスに継承させません。
   - 引き継ぐのは許可リスト（`PATH`・`HOME`・`LANG`・`LC_ALL`・`LC_CTYPE`・`TMPDIR`・`TZ`）だけです（`recording/engine.ts`）。
@@ -146,7 +146,7 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 
 - Discord Webhook URLなど、復号が必要な秘密情報は macOS Keychain に保存します。
 - 設定DB（`settings`）には秘密情報そのものを保存せず、Keychainの識別子だけを保持します。
-- Discord Webhook URL の Keychain の項目は、サービス名 `com.local.youtube-live-recorder`・アカウント名 `discord-webhook-url` に固定しています（コードの定数。設定 DB には値も識別子も置きません）。登録の手順は [operations.md](operations.md) §10.1 にあります。
+- Discord Webhook URL の Keychain の項目は、サービス名 `com.local.livekeeper`・アカウント名 `discord-webhook-url` に固定しています（コードの定数。設定 DB には値も識別子も置きません）。登録の手順は [operations.md](operations.md) §10.1 にあります。
 
 ## 8. ファイルアクセス制御
 
@@ -160,7 +160,7 @@ APIトークンの漏洩時は、該当トークンを失効させ、新しい�
 - 録画中のファイルは削除しません。
 - 録画ファイルの自動削除（要件定義 §8.5）は、保存先の `recordings/` にある完了録画の動画だけを、手動の削除と同じ検証（上記）で削除します。部分ファイル・`partial/`・`temporary/` のファイルは消しません。自動削除では、ファイルが保存先ルートの中にあることも確かめ、`recordings/` 自体を保存先の外へのシンボリックリンクに差し替えられても消しません（[architecture.md](architecture.md) §8.2）。
 - 任意のOSファイルを参照するAPIは提供しません。
-- DB には管理者パスワードのハッシュなどが入るため、所有者だけが読めるようにします。サーバーの起動時、セットアップコマンド・バックアップコマンド（`db:backup`）の実行時に、データのルートと `database/` を 0700、DB 本体と存在する `-wal`・`-shm` を 0600 にします。新しく作ったときだけでなく、既存のもの（`YTLR_DATA_DIR` に既存の 0755 のディレクトリを指定した場合など）も絞ります（`database/private-files.ts`）。
+- DB には管理者パスワードのハッシュなどが入るため、所有者だけが読めるようにします。サーバーの起動時、セットアップコマンド・バックアップコマンド（`db:backup`）の実行時に、データのルートと `database/` を 0700、DB 本体と存在する `-wal`・`-shm` を 0600 にします。新しく作ったときだけでなく、既存のもの（`LIVEKEEPER_DATA_DIR` に既存の 0755 のディレクトリを指定した場合など）も絞ります（`database/private-files.ts`）。
 - 保存先の許可ルートの追加は、Mac上のローカル管理操作だけで行います。
 
 ## 9. 実行権限

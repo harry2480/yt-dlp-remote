@@ -66,7 +66,7 @@ describe('Tailscale の状態', () => {
 });
 
 describe('Tailscale のカード（公開オリジンの警告）', () => {
-	const WARNING = '公開オリジン（YTLR_PUBLIC_ORIGIN）が未設定です';
+	const WARNING = '公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）が未設定です';
 
 	it('Tailscale の状態を確認できなくても、公開オリジンが未設定なら警告する', () => {
 		const html = renderToStaticMarkup(

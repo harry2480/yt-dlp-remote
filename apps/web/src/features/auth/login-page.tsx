@@ -41,7 +41,7 @@ export function LoginPage() {
 
 	return (
 		<main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-4">
-			<h1 className="mb-6 text-center font-bold text-xl">YouTube Live Recorder</h1>
+			<h1 className="mb-6 text-center font-bold text-xl">LiveKeeper</h1>
 			<ConnectionBanner />
 			<form onSubmit={onSubmit} className="space-y-4" noValidate>
 				<div className="space-y-2">

@@ -10,7 +10,7 @@ describe('許可ルート配下のパス検証', () => {
 	let outside: string;
 
 	beforeEach(() => {
-		base = mkdtempSync(path.join(os.tmpdir(), 'ytlr-safe-path-'));
+		base = mkdtempSync(path.join(os.tmpdir(), 'livekeeper-safe-path-'));
 		root = path.join(base, 'root');
 		outside = path.join(base, 'outside');
 		mkdirSync(path.join(root, 'recordings'), { recursive: true });

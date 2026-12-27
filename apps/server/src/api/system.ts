@@ -35,7 +35,7 @@ type SystemRoutesDeps = {
 	powerStatus?: () => PowerStatusResponse;
 	/** Tailscale の状態（§11.5・§22.3）。認証の無い /health には出さない */
 	tailscale?: TailscaleChecker;
-	/** 公開オリジン（YTLR_PUBLIC_ORIGIN）を設定しているか（§15.4） */
+	/** 公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）を設定しているか（§15.4） */
 	publicOriginConfigured?: boolean;
 	now?: () => Date;
 };

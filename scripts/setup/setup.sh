@@ -33,42 +33,42 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-ytlr_refuse_root
-ytlr_resolve_paths
-PORT="${YTLR_PORT:-3000}"
+livekeeper_refuse_root
+livekeeper_resolve_paths
+PORT="${LIVEKEEPER_PORT:-3000}"
 
-ytlr_step '1. macOS と CPU アーキテクチャの確認'
+livekeeper_step '1. macOS と CPU アーキテクチャの確認'
 OS_NAME="$(uname -s)"
 ARCH="$(uname -m)"
 if [ "$OS_NAME" != "Darwin" ]; then
-	ytlr_error "macOS 専用です（この環境: ${OS_NAME}）"
+	livekeeper_error "macOS 専用です（この環境: ${OS_NAME}）"
 	exit 1
 fi
 case "$ARCH" in
-arm64) ytlr_info "macOS（Apple シリコン / ${ARCH}）" ;;
-x86_64) ytlr_info "macOS（Intel / ${ARCH}）。想定の環境は Apple シリコンです" ;;
+arm64) livekeeper_info "macOS（Apple シリコン / ${ARCH}）" ;;
+x86_64) livekeeper_info "macOS（Intel / ${ARCH}）。想定の環境は Apple シリコンです" ;;
 *)
-	ytlr_error "対応していない CPU アーキテクチャです: $ARCH"
+	livekeeper_error "対応していない CPU アーキテクチャです: $ARCH"
 	exit 1
 	;;
 esac
 
-ytlr_step '2. 依存ツールの確認'
+livekeeper_step '2. 依存ツールの確認'
 MISSING_FORMULAS=''
-NODE="$(ytlr_find_executable node "${YTLR_NODE_PATH:-}")"
-PNPM="$(ytlr_find_executable pnpm '')"
-GIT="$(ytlr_find_executable git '')"
-YTDLP="$(ytlr_find_executable yt-dlp "${YTLR_YTDLP_PATH:-}")"
-FFMPEG="$(ytlr_find_executable ffmpeg "${YTLR_FFMPEG_PATH:-}")"
-FFPROBE="$(ytlr_find_executable ffprobe "${YTLR_FFPROBE_PATH:-}")"
-TAILSCALE="$(ytlr_find_tailscale)"
+NODE="$(livekeeper_find_executable node "${LIVEKEEPER_NODE_PATH:-}")"
+PNPM="$(livekeeper_find_executable pnpm '')"
+GIT="$(livekeeper_find_executable git '')"
+YTDLP="$(livekeeper_find_executable yt-dlp "${LIVEKEEPER_YTDLP_PATH:-}")"
+FFMPEG="$(livekeeper_find_executable ffmpeg "${LIVEKEEPER_FFMPEG_PATH:-}")"
+FFPROBE="$(livekeeper_find_executable ffprobe "${LIVEKEEPER_FFPROBE_PATH:-}")"
+TAILSCALE="$(livekeeper_find_tailscale)"
 
 report_tool() {
 	local name="$1" found="$2" formula="$3"
 	if [ -n "$found" ]; then
-		ytlr_info "  OK      $name: $found"
+		livekeeper_info "  OK      $name: $found"
 	else
-		ytlr_info "  不足    $name"
+		livekeeper_info "  不足    $name"
 		case " $MISSING_FORMULAS " in
 		*" $formula "*) ;;
 		*) MISSING_FORMULAS="${MISSING_FORMULAS:+$MISSING_FORMULAS }$formula" ;;
@@ -82,78 +82,78 @@ report_tool yt-dlp "$YTDLP" yt-dlp
 report_tool ffmpeg "$FFMPEG" ffmpeg
 report_tool ffprobe "$FFPROBE" ffmpeg
 if [ -n "$TAILSCALE" ]; then
-	ytlr_info "  OK      tailscale: $TAILSCALE"
+	livekeeper_info "  OK      tailscale: $TAILSCALE"
 else
-	ytlr_info '  注意    tailscale が見つかりません（外出先から使うには必要です）'
+	livekeeper_info '  注意    tailscale が見つかりません（外出先から使うには必要です）'
 fi
 
-ytlr_step '3. 依存ツールの導入案内'
+livekeeper_step '3. 依存ツールの導入案内'
 if [ -n "$MISSING_FORMULAS" ]; then
-	ytlr_error '足りない依存ツールがあります。このスクリプトは自動では入れません。次のコマンドで入れてから、もう一度実行してください:'
-	ytlr_info "  brew install $MISSING_FORMULAS"
-	ytlr_info 'Homebrew が無い場合は https://brew.sh/ の手順で入れてください。'
+	livekeeper_error '足りない依存ツールがあります。このスクリプトは自動では入れません。次のコマンドで入れてから、もう一度実行してください:'
+	livekeeper_info "  brew install $MISSING_FORMULAS"
+	livekeeper_info 'Homebrew が無い場合は https://brew.sh/ の手順で入れてください。'
 	exit 1
 fi
 NODE_MAJOR="$("$NODE" -p 'process.versions.node.split(".")[0]')"
 if [ "$NODE_MAJOR" -lt 22 ] || [ $((NODE_MAJOR % 2)) -ne 0 ]; then
-	ytlr_warn "Node.js $NODE_MAJOR は LTS ではありません。22 以降の偶数の版（LTS）を使ってください"
+	livekeeper_warn "Node.js $NODE_MAJOR は LTS ではありません。22 以降の偶数の版（LTS）を使ってください"
 fi
 if [ -z "$TAILSCALE" ]; then
-	ytlr_info 'Tailscale は Mac App Store 版か公式サイトの配布物を入れ、iPhone と同じ Tailnet に参加させてください（docs/setup.md §3）。'
+	livekeeper_info 'Tailscale は Mac App Store 版か公式サイトの配布物を入れ、iPhone と同じ Tailnet に参加させてください（docs/setup.md §3）。'
 else
-	ytlr_info '依存ツールはそろっています。'
+	livekeeper_info '依存ツールはそろっています。'
 fi
 
-ytlr_step 'サーバーの稼働状態の確認'
+livekeeper_step 'サーバーの稼働状態の確認'
 # 録画中に依存パッケージやビルド結果を入れ替えないよう、サーバーが動いていれば止める（§22.4）
-if ytlr_server_running "$PORT"; then
-	ytlr_error 'サーバーが動いているため、中止しました。何も変更していません'
-	ytlr_info '録画・ファイル処理が無いことを確かめ、サーバーを止めてから、もう一度実行してください:'
-	ytlr_info "  launchctl bootout $YTLR_GUI_DOMAIN/$YTLR_LABEL   # LaunchAgent で動かしている場合"
-	ytlr_info '  （端末で pnpm start を動かしている場合は Ctrl-C で止めます）'
-	ytlr_info "止めても続く場合は、$YTLR_DATA_PATH/runtime/server-<PID>.json の PID のプロセスを確かめてください。"
+if livekeeper_server_running "$PORT"; then
+	livekeeper_error 'サーバーが動いているため、中止しました。何も変更していません'
+	livekeeper_info '録画・ファイル処理が無いことを確かめ、サーバーを止めてから、もう一度実行してください:'
+	livekeeper_info "  launchctl bootout $LIVEKEEPER_GUI_DOMAIN/$LIVEKEEPER_LABEL   # LaunchAgent で動かしている場合"
+	livekeeper_info '  （端末で pnpm start を動かしている場合は Ctrl-C で止めます）'
+	livekeeper_info "止めても続く場合は、$LIVEKEEPER_DATA_PATH/runtime/server-<PID>.json の PID のプロセスを確かめてください。"
 	exit 1
 fi
-ytlr_info 'サーバーは動いていません。'
+livekeeper_info 'サーバーは動いていません。'
 
-cd "$YTLR_REPO_DIR"
+cd "$LIVEKEEPER_REPO_DIR"
 
-ytlr_step '4. pnpm 依存パッケージのインストール'
+livekeeper_step '4. pnpm 依存パッケージのインストール'
 "$PNPM" install --frozen-lockfile
 
-ytlr_step '5. フロントエンドのビルド'
+livekeeper_step '5. フロントエンドのビルド'
 "$PNPM" run build
 
-ytlr_step '6. バックエンドの確認'
+livekeeper_step '6. バックエンドの確認'
 # バックエンドは tsx で TypeScript を直接実行するため、ビルドの成果物は作らない。型の検査で代える
 "$PNPM" --filter server typecheck
 
-ytlr_step '7. ディレクトリの作成'
+livekeeper_step '7. ディレクトリの作成'
 # 設定・DB とログには印を置く（アンインストールで削除してよい場所の判定に使う）。録画データの保存先には置かない
-ytlr_make_private_dir "$YTLR_DATA_PATH" 1
-ytlr_make_private_dir "$YTLR_LOG_PATH" 1
-ytlr_make_private_dir "$YTLR_RECORDINGS_PATH" 0
-for dir in "$YTLR_DATA_PATH" "$YTLR_LOG_PATH" "$YTLR_RECORDINGS_PATH"; do
-	ytlr_info "  $dir"
+livekeeper_make_private_dir "$LIVEKEEPER_DATA_PATH" 1
+livekeeper_make_private_dir "$LIVEKEEPER_LOG_PATH" 1
+livekeeper_make_private_dir "$LIVEKEEPER_RECORDINGS_PATH" 0
+for dir in "$LIVEKEEPER_DATA_PATH" "$LIVEKEEPER_LOG_PATH" "$LIVEKEEPER_RECORDINGS_PATH"; do
+	livekeeper_info "  $dir"
 done
 
-ytlr_step '8〜10. SQLite の初期化・マイグレーション・初回管理者設定'
-DATABASE_FILE="$YTLR_DATA_PATH/database/app.sqlite"
+livekeeper_step '8〜10. SQLite の初期化・マイグレーション・初回管理者設定'
+DATABASE_FILE="$LIVEKEEPER_DATA_PATH/database/app.sqlite"
 RUN_ADMIN=0
 if [ -f "$DATABASE_FILE" ]; then
-	ytlr_info "データベースがあります: $DATABASE_FILE"
-	ytlr_info 'マイグレーションはサーバーの起動時に、バックアップを取ってから適用します。'
-	if ytlr_confirm '管理者パスワードを設定し直しますか'; then RUN_ADMIN=1; fi
+	livekeeper_info "データベースがあります: $DATABASE_FILE"
+	livekeeper_info 'マイグレーションはサーバーの起動時に、バックアップを取ってから適用します。'
+	if livekeeper_confirm '管理者パスワードを設定し直しますか'; then RUN_ADMIN=1; fi
 else
 	RUN_ADMIN=1
 fi
 if [ "$RUN_ADMIN" = "1" ]; then
-	ytlr_info '【利用者の操作】管理者パスワードを入力してください。入力した文字は表示されず、ログにも残りません。'
-	ytlr_info 'データベースが無ければ作成し、マイグレーションを適用します。'
+	livekeeper_info '【利用者の操作】管理者パスワードを入力してください。入力した文字は表示されず、ログにも残りません。'
+	livekeeper_info 'データベースが無ければ作成し、マイグレーションを適用します。'
 	"$PNPM" --filter server --silent admin:set-password
 fi
 
-ytlr_step 'Tailscale の URL の確認'
+livekeeper_step 'Tailscale の URL の確認'
 ACCESS_URL=''
 if [ -n "$TAILSCALE" ]; then
 	# 自分の名前（DNSName）だけを取り出す。ほかの出力は表示しない
@@ -169,26 +169,26 @@ if [ -n "$TAILSCALE" ]; then
 	' 2>/dev/null || true)"
 	if [ -n "$DNS_NAME" ]; then ACCESS_URL="https://$DNS_NAME"; fi
 fi
-if [ -z "${YTLR_PUBLIC_ORIGIN:-}" ] && [ -n "$ACCESS_URL" ]; then
-	export YTLR_PUBLIC_ORIGIN="$ACCESS_URL"
-	ytlr_info "公開オリジン（YTLR_PUBLIC_ORIGIN）を $ACCESS_URL にします。"
-elif [ -n "${YTLR_PUBLIC_ORIGIN:-}" ]; then
-	ytlr_info "公開オリジン（YTLR_PUBLIC_ORIGIN）: $YTLR_PUBLIC_ORIGIN"
+if [ -z "${LIVEKEEPER_PUBLIC_ORIGIN:-}" ] && [ -n "$ACCESS_URL" ]; then
+	export LIVEKEEPER_PUBLIC_ORIGIN="$ACCESS_URL"
+	livekeeper_info "公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）を $ACCESS_URL にします。"
+elif [ -n "${LIVEKEEPER_PUBLIC_ORIGIN:-}" ]; then
+	livekeeper_info "公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）: $LIVEKEEPER_PUBLIC_ORIGIN"
 else
-	ytlr_warn 'Tailscale の URL が分かりません。Tailscale にログインしてから、YTLR_PUBLIC_ORIGIN を付けてもう一度実行してください'
+	livekeeper_warn 'Tailscale の URL が分かりません。Tailscale にログインしてから、LIVEKEEPER_PUBLIC_ORIGIN を付けてもう一度実行してください'
 fi
 
-ytlr_step '11. LaunchAgent の登録'
+livekeeper_step '11. LaunchAgent の登録'
 if [ "$LOAD" = "1" ]; then
-	"$YTLR_REPO_DIR/scripts/install/install-launchagent.sh" --load
+	"$LIVEKEEPER_REPO_DIR/scripts/install/install-launchagent.sh" --load
 else
-	"$YTLR_REPO_DIR/scripts/install/install-launchagent.sh"
+	"$LIVEKEEPER_REPO_DIR/scripts/install/install-launchagent.sh"
 fi
 
-ytlr_step '12〜13. Web サーバーの起動とヘルスチェック'
+livekeeper_step '12〜13. Web サーバーの起動とヘルスチェック'
 HEALTH_URL="http://127.0.0.1:$PORT/api/v1/health"
 if [ "$LOAD" = "1" ]; then
-	ytlr_info 'LaunchAgent がサーバーを起動するのを待っています…'
+	livekeeper_info 'LaunchAgent がサーバーを起動するのを待っています…'
 	HEALTHY=0
 	for _ in $(seq 1 30); do
 		if /usr/bin/curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
@@ -198,27 +198,27 @@ if [ "$LOAD" = "1" ]; then
 		sleep 1
 	done
 	if [ "$HEALTHY" = "1" ]; then
-		ytlr_info "ヘルスチェックに成功しました（${HEALTH_URL}）"
+		livekeeper_info "ヘルスチェックに成功しました（${HEALTH_URL}）"
 	else
-		ytlr_error "ヘルスチェックに応答がありません。$YTLR_LOG_PATH/launchd/stderr.log とアプリケーションログを確認してください"
+		livekeeper_error "ヘルスチェックに応答がありません。$LIVEKEEPER_LOG_PATH/launchd/stderr.log とアプリケーションログを確認してください"
 		exit 1
 	fi
 else
-	ytlr_info '【利用者の操作】上に表示した launchctl bootstrap のコマンドで登録すると、サーバーが起動します。'
-	ytlr_info "起動したら、ヘルスチェックで確かめてください: curl -s $HEALTH_URL"
+	livekeeper_info '【利用者の操作】上に表示した launchctl bootstrap のコマンドで登録すると、サーバーが起動します。'
+	livekeeper_info "起動したら、ヘルスチェックで確かめてください: curl -s $HEALTH_URL"
 fi
 
-ytlr_step '14. Tailscale Serve の設定案内'
-ytlr_info '【利用者の操作】Tailscale Serve は自動では設定しません。次のコマンドを実行してください（コマンドの形式は Tailscale の版に合わせて確かめてください）:'
-ytlr_info "  tailscale serve --bg $PORT"
-ytlr_info '  tailscale serve status'
-ytlr_info 'Tailnet の設定で MagicDNS と HTTPS 証明書を有効にしてください。Funnel は使いません。'
+livekeeper_step '14. Tailscale Serve の設定案内'
+livekeeper_info '【利用者の操作】Tailscale Serve は自動では設定しません。次のコマンドを実行してください（コマンドの形式は Tailscale の版に合わせて確かめてください）:'
+livekeeper_info "  tailscale serve --bg $PORT"
+livekeeper_info '  tailscale serve status'
+livekeeper_info 'Tailnet の設定で MagicDNS と HTTPS 証明書を有効にしてください。Funnel は使いません。'
 
-ytlr_step '15. アクセス URL'
+livekeeper_step '15. アクセス URL'
 if [ -n "$ACCESS_URL" ]; then
-	ytlr_info "  $ACCESS_URL"
+	livekeeper_info "  $ACCESS_URL"
 else
-	ytlr_info '  https://<Mac の名前>.<Tailnet 名>.ts.net（Tailscale にログインすると分かります）'
+	livekeeper_info '  https://<Mac の名前>.<Tailnet 名>.ts.net（Tailscale にログインすると分かります）'
 fi
-ytlr_info ''
-ytlr_info 'セットアップが終わりました。scripts/doctor/doctor.sh で状態を確かめられます。'
+livekeeper_info ''
+livekeeper_info 'セットアップが終わりました。scripts/doctor/doctor.sh で状態を確かめられます。'

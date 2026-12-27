@@ -1,6 +1,6 @@
 {
-	"name": "YouTube Live Recorder",
-	"short_name": "Live Recorder",
+	"name": "LiveKeeper",
+	"short_name": "LiveKeeper",
 	"description": "Mac で YouTube Live を録画・予約するための画面",
 	"lang": "ja",
 	"start_url": "/",

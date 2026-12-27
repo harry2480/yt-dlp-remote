@@ -37,11 +37,7 @@ export type LiveStream = {
 };
 
 export type ChannelCheckErrorCode =
-	| 'spawn_failed'
-	| 'timeout'
-	| 'output_too_large'
-	| 'ytdlp_failed'
-	| 'invalid_output';
+	'spawn_failed' | 'timeout' | 'output_too_large' | 'ytdlp_failed' | 'invalid_output';
 
 /**
  * 確認の結果。streams は録画の対象になる配信（同時に複数の配信がありうる）。

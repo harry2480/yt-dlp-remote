@@ -22,7 +22,7 @@ describe('ログファイル', () => {
 	let dir: string;
 
 	beforeEach(() => {
-		dir = mkdtempSync(path.join(tmpdir(), 'ytlr-logs-'));
+		dir = mkdtempSync(path.join(tmpdir(), 'livekeeper-logs-'));
 	});
 
 	afterEach(() => {
@@ -30,15 +30,14 @@ describe('ログファイル', () => {
 	});
 
 	describe('resolveLogDirectories', () => {
-		it('既定は ~/Library/Logs、YTLR_DATA_DIR を指定したらその下、YTLR_LOG_DIR が最優先', () => {
-			expect(resolveLogDirectories({}, '/Users/me').root).toBe(
-				'/Users/me/Library/Logs/YouTubeLiveRecorder',
-			);
-			expect(resolveLogDirectories({ YTLR_DATA_DIR: '/tmp/data' }, '/Users/me').recordings).toBe(
-				'/tmp/data/logs/recordings',
-			);
+		it('既定は ~/Library/Logs、LIVEKEEPER_DATA_DIR を指定したらその下、LIVEKEEPER_LOG_DIR が最優先', () => {
+			expect(resolveLogDirectories({}, '/Users/me').root).toBe('/Users/me/Library/Logs/LiveKeeper');
 			expect(
-				resolveLogDirectories({ YTLR_DATA_DIR: '/tmp/data', YTLR_LOG_DIR: '/tmp/l' }).application,
+				resolveLogDirectories({ LIVEKEEPER_DATA_DIR: '/tmp/data' }, '/Users/me').recordings,
+			).toBe('/tmp/data/logs/recordings');
+			expect(
+				resolveLogDirectories({ LIVEKEEPER_DATA_DIR: '/tmp/data', LIVEKEEPER_LOG_DIR: '/tmp/l' })
+					.application,
 			).toBe('/tmp/l/application');
 		});
 	});
@@ -151,7 +150,7 @@ describe('ログファイル', () => {
 
 	describe('createLogDestination', () => {
 		it('録画ログとそれ以外を別のディレクトリに書き、マスキングされた行を残す', () => {
-			const directories = resolveLogDirectories({ YTLR_LOG_DIR: dir });
+			const directories = resolveLogDirectories({ LIVEKEEPER_LOG_DIR: dir });
 			const destination = createLogDestination({
 				directories,
 				retentionDays: 14,
@@ -177,7 +176,7 @@ describe('ログファイル', () => {
 			const blocked = path.join(dir, 'blocked');
 			writeFileSync(blocked, '');
 			const destination = createLogDestination({
-				directories: resolveLogDirectories({ YTLR_LOG_DIR: blocked }),
+				directories: resolveLogDirectories({ LIVEKEEPER_LOG_DIR: blocked }),
 				retentionDays: 14,
 			});
 			const logger = createLogger({ destination });
@@ -186,7 +185,7 @@ describe('ログファイル', () => {
 		});
 
 		it('保存期間が決まるまで（null の間）は片付けない', () => {
-			const directories = resolveLogDirectories({ YTLR_LOG_DIR: dir });
+			const directories = resolveLogDirectories({ LIVEKEEPER_LOG_DIR: dir });
 			mkdirSync(directories.application, { recursive: true });
 			writeFileSync(path.join(directories.application, 'app-2026-10-01.log'), 'old');
 			const destination = createLogDestination({
@@ -203,7 +202,7 @@ describe('ログファイル', () => {
 		});
 
 		it('保存期間を後から変えると、すぐに片付ける', () => {
-			const directories = resolveLogDirectories({ YTLR_LOG_DIR: dir });
+			const directories = resolveLogDirectories({ LIVEKEEPER_LOG_DIR: dir });
 			mkdirSync(directories.application, { recursive: true });
 			writeFileSync(path.join(directories.application, 'app-2026-12-01.log'), 'old');
 			const destination = createLogDestination({

@@ -21,9 +21,9 @@ const EXECUTABLE_DIRECTORIES = ['/opt/homebrew/bin', '/usr/local/bin'];
 type ExecutableName = 'yt-dlp' | 'ffmpeg' | 'ffprobe';
 
 const EXECUTABLE_ENV: Record<ExecutableName, string> = {
-	'yt-dlp': 'YTLR_YTDLP_PATH',
-	ffmpeg: 'YTLR_FFMPEG_PATH',
-	ffprobe: 'YTLR_FFPROBE_PATH',
+	'yt-dlp': 'LIVEKEEPER_YTDLP_PATH',
+	ffmpeg: 'LIVEKEEPER_FFMPEG_PATH',
+	ffprobe: 'LIVEKEEPER_FFPROBE_PATH',
 };
 
 type ServerConfig = {
@@ -37,7 +37,7 @@ type ServerConfig = {
 	/** 公開オリジン（Tailscale Serve の URL）。変更系リクエストの Origin をこれと照合する */
 	allowedOrigins: string[];
 	/**
-	 * 動画のメタデータを oEmbed から取得するか（§12.4、§15.6）。YTLR_METADATA_LOOKUP=off で止める（テスト用。
+	 * 動画のメタデータを oEmbed から取得するか（§12.4、§15.6）。LIVEKEEPER_METADATA_LOOKUP=off で止める（テスト用。
 	 * E2E で実 YouTube へ問い合わせないため）。取得先の URL は変えられない
 	 */
 	metadataLookup: boolean;
@@ -47,7 +47,7 @@ function resolvePort(value: string | undefined): number {
 	if (value === undefined || value === '') return DEFAULT_PORT;
 	const port = Number(value);
 	if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-		throw new Error('YTLR_PORT は 1〜65535 の整数で指定してください');
+		throw new Error('LIVEKEEPER_PORT は 1〜65535 の整数で指定してください');
 	}
 	return port;
 }
@@ -78,10 +78,10 @@ function resolveOrigins(value: string | undefined): string[] {
 			try {
 				url = new URL(origin);
 			} catch {
-				throw new Error('YTLR_PUBLIC_ORIGIN の URL が正しくありません');
+				throw new Error('LIVEKEEPER_PUBLIC_ORIGIN の URL が正しくありません');
 			}
 			if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-				throw new Error('YTLR_PUBLIC_ORIGIN には http(s) の URL を指定してください');
+				throw new Error('LIVEKEEPER_PUBLIC_ORIGIN には http(s) の URL を指定してください');
 			}
 			return url.origin;
 		});
@@ -90,7 +90,7 @@ function resolveOrigins(value: string | undefined): string[] {
 function resolveMetadataLookup(value: string | undefined): boolean {
 	if (value === undefined || value === '' || value === 'on') return true;
 	if (value === 'off') return false;
-	throw new Error('YTLR_METADATA_LOOKUP は on か off で指定してください');
+	throw new Error('LIVEKEEPER_METADATA_LOOKUP は on か off で指定してください');
 }
 
 /** 既定の Web UI の置き場所（apps/web/dist） */
@@ -100,14 +100,14 @@ export function resolveServerConfig(
 	env: NodeJS.ProcessEnv = process.env,
 	exists: (file: string) => boolean = existsSync,
 ): ServerConfig {
-	const configuredWebRoot = env.YTLR_WEB_DIR;
+	const configuredWebRoot = env.LIVEKEEPER_WEB_DIR;
 	if (configuredWebRoot && !path.isAbsolute(configuredWebRoot)) {
-		throw new Error('YTLR_WEB_DIR は絶対パスで指定してください');
+		throw new Error('LIVEKEEPER_WEB_DIR は絶対パスで指定してください');
 	}
 	const webRoot = configuredWebRoot ? path.resolve(configuredWebRoot) : DEFAULT_WEB_ROOT;
 	return {
 		host: SERVER_HOST,
-		port: resolvePort(env.YTLR_PORT),
+		port: resolvePort(env.LIVEKEEPER_PORT),
 		paths: resolveAppPaths(env),
 		storageRoot: resolveStorageRoot(env),
 		webRoot: exists(path.join(webRoot, 'index.html')) ? webRoot : null,
@@ -116,7 +116,7 @@ export function resolveServerConfig(
 			ffmpeg: resolveExecutable('ffmpeg', env, exists),
 			ffprobe: resolveExecutable('ffprobe', env, exists),
 		},
-		allowedOrigins: resolveOrigins(env.YTLR_PUBLIC_ORIGIN),
-		metadataLookup: resolveMetadataLookup(env.YTLR_METADATA_LOOKUP),
+		allowedOrigins: resolveOrigins(env.LIVEKEEPER_PUBLIC_ORIGIN),
+		metadataLookup: resolveMetadataLookup(env.LIVEKEEPER_METADATA_LOOKUP),
 	};
 }

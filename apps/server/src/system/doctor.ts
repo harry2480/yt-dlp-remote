@@ -35,7 +35,7 @@ type CheckResult = {
 };
 
 /** LaunchAgent の識別子（docs/operations.md §1.1） */
-const LAUNCH_AGENT_LABEL = 'com.local.youtube-live-recorder';
+const LAUNCH_AGENT_LABEL = 'com.local.livekeeper';
 
 const LAUNCHCTL_PATH = '/bin/launchctl';
 const PS_PATH = '/bin/ps';
@@ -68,7 +68,7 @@ export type DoctorDeps = {
 	exists: (file: string) => boolean;
 	/** ファイルの所有者の uid。調べられなければ null */
 	ownerUid: (file: string) => number | null;
-	/** ログの置き場所（YTLR_LOG_DIR など）。実行ユーザーの所有かを確かめる */
+	/** ログの置き場所（LIVEKEEPER_LOG_DIR など）。実行ユーザーの所有かを確かめる */
 	logDirectories: ReturnType<typeof resolveLogDirectories>;
 	readPowerSource: () => Promise<PowerSource>;
 	/** 開始時刻まで照合した、動いているサーバーの PID と、調べられなかった印があるか */
@@ -112,9 +112,9 @@ export function checkNode(version: string): CheckResult {
 }
 
 const TOOL_HINTS: Record<string, string> = {
-	'yt-dlp': 'brew install yt-dlp で入れるか、YTLR_YTDLP_PATH に絶対パスを指定してください',
-	ffmpeg: 'brew install ffmpeg で入れるか、YTLR_FFMPEG_PATH に絶対パスを指定してください',
-	ffprobe: 'brew install ffmpeg で入れるか、YTLR_FFPROBE_PATH に絶対パスを指定してください',
+	'yt-dlp': 'brew install yt-dlp で入れるか、LIVEKEEPER_YTDLP_PATH に絶対パスを指定してください',
+	ffmpeg: 'brew install ffmpeg で入れるか、LIVEKEEPER_FFMPEG_PATH に絶対パスを指定してください',
+	ffprobe: 'brew install ffmpeg で入れるか、LIVEKEEPER_FFPROBE_PATH に絶対パスを指定してください',
 };
 
 const TOOL_LABELS: Record<string, string> = {
@@ -145,7 +145,7 @@ async function checkTools(deps: DoctorDeps): Promise<CheckResult[]> {
 			label: 'FFmpeg と FFprobe の場所',
 			status: 'warn',
 			detail: `別のディレクトリにあります（${deps.config.executables.ffmpeg}、${deps.config.executables.ffprobe}）`,
-			hint: 'yt-dlp は FFmpeg と同じディレクトリの FFprobe を使います。YTLR_FFMPEG_PATH と YTLR_FFPROBE_PATH が同じディレクトリを指すようにしてください',
+			hint: 'yt-dlp は FFmpeg と同じディレクトリの FFprobe を使います。LIVEKEEPER_FFMPEG_PATH と LIVEKEEPER_FFPROBE_PATH が同じディレクトリを指すようにしてください',
 		});
 	}
 	return results;
@@ -608,7 +608,7 @@ const STATUS_LABELS: Record<CheckStatus, string> = {
 
 /** 画面に出す形にする。念のため、機密情報らしい文字列を最後にマスキングする */
 export function formatReport(results: CheckResult[]): string {
-	const lines = ['YouTube Live Recorder 診断', ''];
+	const lines = ['LiveKeeper 診断', ''];
 	for (const result of results) {
 		lines.push(`[${STATUS_LABELS[result.status]}] ${result.label}: ${result.detail}`);
 		if (result.hint && (result.status === 'fail' || result.status === 'warn')) {

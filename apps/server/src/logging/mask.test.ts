@@ -68,7 +68,7 @@ describe('maskString', () => {
 	});
 
 	it('このアプリの API トークンの平文を置換する', () => {
-		const token = `ytlr_${'A'.repeat(43)}`;
+		const token = `livekeeper_${'A'.repeat(43)}`;
 		expect(maskString(`漏れたトークン ${token} です`)).toBe(`漏れたトークン ${REDACTED} です`);
 	});
 

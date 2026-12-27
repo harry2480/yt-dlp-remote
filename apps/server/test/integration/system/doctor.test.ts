@@ -51,12 +51,12 @@ describe('診断（doctor）', () => {
 		mkdirSync(storageRoot, { recursive: true });
 		const config = resolveServerConfig(
 			{
-				YTLR_DATA_DIR: path.join(database.dir, 'data'),
-				YTLR_RECORDINGS_DIR: storageRoot,
-				YTLR_PORT: '3999',
-				YTLR_YTDLP_PATH: '/opt/test/yt-dlp',
-				YTLR_FFMPEG_PATH: '/opt/test/ffmpeg',
-				YTLR_FFPROBE_PATH: '/opt/test/ffprobe',
+				LIVEKEEPER_DATA_DIR: path.join(database.dir, 'data'),
+				LIVEKEEPER_RECORDINGS_DIR: storageRoot,
+				LIVEKEEPER_PORT: '3999',
+				LIVEKEEPER_YTDLP_PATH: '/opt/test/yt-dlp',
+				LIVEKEEPER_FFMPEG_PATH: '/opt/test/ffmpeg',
+				LIVEKEEPER_FFPROBE_PATH: '/opt/test/ffprobe',
 			},
 			() => false,
 		);
@@ -92,12 +92,7 @@ describe('診断（doctor）', () => {
 			}),
 		};
 		const home = path.join(database.dir, 'home');
-		const plist = path.join(
-			home,
-			'Library',
-			'LaunchAgents',
-			'com.local.youtube-live-recorder.plist',
-		);
+		const plist = path.join(home, 'Library', 'LaunchAgents', 'com.local.livekeeper.plist');
 		return {
 			config,
 			nodeVersion: 'v26.1.0',
@@ -138,7 +133,9 @@ describe('診断（doctor）', () => {
 			volumeStats: () => ({ totalBytes: 500 * 1024 ** 3, freeBytes: 200 * 1024 ** 3 }),
 			writable: () => true,
 			ownerUid: () => 501,
-			logDirectories: resolveLogDirectories({ YTLR_LOG_DIR: path.join(database.dir, 'logs') }),
+			logDirectories: resolveLogDirectories({
+				LIVEKEEPER_LOG_DIR: path.join(database.dir, 'logs'),
+			}),
 			exists: (file) =>
 				file === storageRoot || file === '/usr/local/bin/tailscale' || file === plist,
 			readPowerSource: async () => ({ onBattery: false, batteryPercent: null }),

@@ -18,9 +18,9 @@ import { hashToken } from './session';
  */
 
 /** 平文のトークンの接頭辞。漏洩したときに検出・マスキングしやすくする */
-const API_TOKEN_PREFIX = 'ytlr_';
+const API_TOKEN_PREFIX = 'livekeeper_';
 /** 接頭辞を除いた部分（32 バイトの base64url） */
-const API_TOKEN_PATTERN = /^ytlr_[A-Za-z0-9_-]{43}$/;
+const API_TOKEN_PATTERN = /^livekeeper_[A-Za-z0-9_-]{43}$/;
 
 /** 最終利用日時の更新を間引く間隔 */
 const LAST_USED_UPDATE_INTERVAL_MS = 60 * 1_000;

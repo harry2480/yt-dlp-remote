@@ -24,8 +24,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const REPO_DIR = path.resolve(import.meta.dirname, '../../../../..');
 const SERVER_DIR = path.join(REPO_DIR, 'apps', 'server');
-const LABEL = 'com.local.youtube-live-recorder';
-const MARKER = '.youtube-live-recorder';
+const LABEL = 'com.local.livekeeper';
+const MARKER = '.livekeeper';
 const UID = String(os.userInfo().uid);
 const AUTH_SECRET = 'https://login.tailscale.com/a/AUTHSECRET123';
 
@@ -78,7 +78,7 @@ function plistValue(xml: string, key: string): string | undefined {
 }
 
 beforeEach(() => {
-	root = mkdtempSync(path.join(os.tmpdir(), 'ytlr-scripts-'));
+	root = mkdtempSync(path.join(os.tmpdir(), 'livekeeper-scripts-'));
 	bin = path.join(root, 'bin');
 	mkdirSync(bin);
 	mkdirSync(path.join(root, 'home'));
@@ -111,14 +111,14 @@ beforeEach(() => {
 		HOME: path.join(root, 'home'),
 		// macOS の bash 3.2 では無効なロケールになる。全角文字が変数名に混ざらないことも確かめる
 		LANG: 'C.UTF-8',
-		YTLR_DATA_DIR: dataDir(),
-		YTLR_LOG_DIR: logDir(),
-		YTLR_RECORDINGS_DIR: recordingsDir(),
-		YTLR_LAUNCH_AGENTS_DIR: agentsDir(),
-		YTLR_LAUNCHCTL: path.join(bin, 'launchctl'),
-		YTLR_TAILSCALE_PATH: path.join(bin, 'tailscale'),
+		LIVEKEEPER_DATA_DIR: dataDir(),
+		LIVEKEEPER_LOG_DIR: logDir(),
+		LIVEKEEPER_RECORDINGS_DIR: recordingsDir(),
+		LIVEKEEPER_LAUNCH_AGENTS_DIR: agentsDir(),
+		LIVEKEEPER_LAUNCHCTL: path.join(bin, 'launchctl'),
+		LIVEKEEPER_TAILSCALE_PATH: path.join(bin, 'tailscale'),
 		// 誤って動いているサーバーに当たらないよう、使っていないはずのポートにする
-		YTLR_PORT: '39917',
+		LIVEKEEPER_PORT: '39917',
 	};
 });
 
@@ -128,7 +128,7 @@ afterEach(() => {
 
 describe('scripts/install/install-launchagent.sh（plist の生成）', () => {
 	it('テンプレートから plist を生成し、登録はせずにコマンドを表示する', () => {
-		env.YTLR_PUBLIC_ORIGIN = 'https://mac.example.ts.net';
+		env.LIVEKEEPER_PUBLIC_ORIGIN = 'https://mac.example.ts.net';
 		const result = run('scripts/install/install-launchagent.sh');
 		expect(result.stderr).toBe('');
 		expect(result.status).toBe(0);
@@ -171,22 +171,22 @@ describe('scripts/install/install-launchagent.sh（plist の生成）', () => {
 
 		// 録画に使う実行ファイルを絶対パスで渡し、yt-dlp が FFmpeg を見つけられる PATH にする
 		const environment = plistValue(xml, 'EnvironmentVariables') ?? '';
-		expect(plistValue(environment, 'YTLR_YTDLP_PATH')).toBe(
+		expect(plistValue(environment, 'LIVEKEEPER_YTDLP_PATH')).toBe(
 			`<string>${path.join(bin, 'yt-dlp')}</string>`,
 		);
-		expect(plistValue(environment, 'YTLR_FFMPEG_PATH')).toBe(
+		expect(plistValue(environment, 'LIVEKEEPER_FFMPEG_PATH')).toBe(
 			`<string>${path.join(bin, 'ffmpeg')}</string>`,
 		);
-		expect(plistValue(environment, 'YTLR_FFPROBE_PATH')).toBe(
+		expect(plistValue(environment, 'LIVEKEEPER_FFPROBE_PATH')).toBe(
 			`<string>${path.join(bin, 'ffprobe')}</string>`,
 		);
 		expect(plistValue(environment, 'PATH')).toBe(
 			`<string>${bin}:/usr/bin:/bin:/usr/sbin:/sbin</string>`,
 		);
-		expect(plistValue(environment, 'YTLR_PUBLIC_ORIGIN')).toBe(
+		expect(plistValue(environment, 'LIVEKEEPER_PUBLIC_ORIGIN')).toBe(
 			'<string>https://mac.example.ts.net</string>',
 		);
-		expect(plistValue(environment, 'YTLR_DATA_DIR')).toBe(`<string>${dataDir()}</string>`);
+		expect(plistValue(environment, 'LIVEKEEPER_DATA_DIR')).toBe(`<string>${dataDir()}</string>`);
 
 		// launchd は所有者以外が書き込める plist を読まない
 		expect(statSync(plistFile()).mode & 0o777).toBe(0o644);
@@ -210,7 +210,7 @@ describe('scripts/install/install-launchagent.sh（plist の生成）', () => {
 	});
 
 	it('パスに XML の特殊文字があっても、文字参照に直して書く', () => {
-		env.YTLR_LOG_DIR = path.join(root, 'a&b<c>"d\'');
+		env.LIVEKEEPER_LOG_DIR = path.join(root, 'a&b<c>"d\'');
 		expect(run('scripts/install/install-launchagent.sh').status).toBe(0);
 		const xml = readFileSync(plistFile(), 'utf8');
 		expect(plistValue(xml, 'StandardErrorPath')).toBe(
@@ -237,11 +237,11 @@ describe('scripts/install/install-launchagent.sh（plist の生成）', () => {
 	});
 
 	it('yt-dlp が見つからなければ警告し、plist には書かない', () => {
-		env.YTLR_YTDLP_PATH = path.join(root, 'missing', 'yt-dlp');
+		env.LIVEKEEPER_YTDLP_PATH = path.join(root, 'missing', 'yt-dlp');
 		const result = run('scripts/install/install-launchagent.sh');
 		expect(result.status).toBe(0);
 		expect(result.stderr).toContain('yt-dlp が見つかりません');
-		expect(readFileSync(plistFile(), 'utf8')).not.toContain('YTLR_YTDLP_PATH');
+		expect(readFileSync(plistFile(), 'utf8')).not.toContain('LIVEKEEPER_YTDLP_PATH');
 	});
 });
 
@@ -284,7 +284,7 @@ describe('scripts/setup/setup.sh（初期セットアップ）', () => {
 	});
 
 	it('依存ツールが足りなければ導入のコマンドを表示して止まり、何も変更しない', () => {
-		env.YTLR_YTDLP_PATH = path.join(root, 'missing', 'yt-dlp');
+		env.LIVEKEEPER_YTDLP_PATH = path.join(root, 'missing', 'yt-dlp');
 		const result = run('scripts/setup/setup.sh');
 		expect(result.status).toBe(1);
 		expect(result.stdout).toContain('brew install yt-dlp');
@@ -315,17 +315,17 @@ describe('scripts/setup/setup.sh（初期セットアップ）', () => {
 
 	it('相対パスで指定した保存先は、絶対パスにして管理者設定と plist に渡す', () => {
 		// 呼び出し元のディレクトリ（root）からの相対パス。スクリプトは途中でリポジトリへ移動する
-		env.YTLR_DATA_DIR = 'relative-data';
+		env.LIVEKEEPER_DATA_DIR = 'relative-data';
 		const seen = path.join(root, 'admin-env.txt');
 		fakeCommand(
 			'pnpm',
-			`case "$*" in *admin:set-password*) printf '%s' "$YTLR_DATA_DIR" > "${seen}" ;; esac`,
+			`case "$*" in *admin:set-password*) printf '%s' "$LIVEKEEPER_DATA_DIR" > "${seen}" ;; esac`,
 		);
 		const result = run('scripts/setup/setup.sh');
 		expect(result.status).toBe(0);
 		const expected = path.join(realpathSync(root), 'relative-data');
 		expect(readFileSync(seen, 'utf8')).toBe(expected);
-		expect(plistValue(readFileSync(plistFile(), 'utf8'), 'YTLR_DATA_DIR')).toBe(
+		expect(plistValue(readFileSync(plistFile(), 'utf8'), 'LIVEKEEPER_DATA_DIR')).toBe(
 			`<string>${expected}</string>`,
 		);
 	});
@@ -390,19 +390,19 @@ describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 		mkdirSync(installedRecordings);
 		writeFileSync(
 			plistFile(),
-			`<plist><dict><key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>YTLR_DATA_DIR</key>\n\t\t<string>${dataDir()}</string>\n\t\t<key>YTLR_LOG_DIR</key>\n\t\t<string>${logDir()}</string>\n\t\t<key>YTLR_RECORDINGS_DIR</key>\n\t\t<string>${installedRecordings.replace('&', '&amp;')}</string>\n\t</dict></dict></plist>`,
+			`<plist><dict><key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>LIVEKEEPER_DATA_DIR</key>\n\t\t<string>${dataDir()}</string>\n\t\t<key>LIVEKEEPER_LOG_DIR</key>\n\t\t<string>${logDir()}</string>\n\t\t<key>LIVEKEEPER_RECORDINGS_DIR</key>\n\t\t<string>${installedRecordings.replace('&', '&amp;')}</string>\n\t</dict></dict></plist>`,
 		);
 		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
 		expect(result.status).toBe(0);
-		expect(result.stderr).toContain('YTLR_RECORDINGS_DIR がインストール時');
-		expect(result.stderr).not.toContain('YTLR_DATA_DIR がインストール時');
+		expect(result.stderr).toContain('LIVEKEEPER_RECORDINGS_DIR がインストール時');
+		expect(result.stderr).not.toContain('LIVEKEEPER_DATA_DIR がインストール時');
 		expect(existsSync(path.join(dataDir(), 'database', 'app.sqlite'))).toBe(true);
 		expect(existsSync(logDir())).toBe(true);
 		expect(existsSync(plistFile())).toBe(false);
 	});
 
 	it('改行を含む保存先の指定は受け付けない', () => {
-		env.YTLR_DATA_DIR = `${dataDir()}\n`;
+		env.LIVEKEEPER_DATA_DIR = `${dataDir()}\n`;
 		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain('制御文字');
@@ -449,7 +449,7 @@ describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 	});
 
 	it('録画データの保存先を含む場所は、削除を選んでも削除しない', () => {
-		env.YTLR_RECORDINGS_DIR = path.join(dataDir(), 'videos');
+		env.LIVEKEEPER_RECORDINGS_DIR = path.join(dataDir(), 'videos');
 		mkdirSync(path.join(dataDir(), 'videos'));
 		writeFileSync(path.join(dataDir(), 'videos', 'video.mp4'), 'video');
 		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
@@ -465,7 +465,7 @@ describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 		const partial = path.join(recordingsDir(), 'partial');
 		mkdirSync(partial);
 		writeFileSync(path.join(partial, 'part.mp4.part'), 'partial');
-		env.YTLR_LOG_DIR = partial;
+		env.LIVEKEEPER_LOG_DIR = partial;
 		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
 		expect(result.status).toBe(0);
 		expect(result.stderr).toContain('削除しません');
@@ -479,7 +479,7 @@ describe('scripts/uninstall/uninstall.sh（アンインストール）', () => {
 		['リポジトリ', () => REPO_DIR],
 	])('%s は削除しない', (_label, dataPath) => {
 		writeFileSync(path.join(env.HOME as string, 'keep.txt'), 'keep');
-		env.YTLR_DATA_DIR = dataPath();
+		env.LIVEKEEPER_DATA_DIR = dataPath();
 		const result = run('scripts/uninstall/uninstall.sh', ['--yes', '--delete-data']);
 		expect(result.status).toBe(0);
 		expect(result.stderr).toContain('削除しません');

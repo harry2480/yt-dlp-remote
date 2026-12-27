@@ -217,7 +217,7 @@ describe('SSE（GET /api/v1/events）', () => {
 		const app = setup({ heartbeatMs: 50 });
 		const { token } = createSession(t.db);
 		const res = await app.request('/api/v1/events', {
-			headers: { Cookie: `__Host-ytlr_session=${token}` },
+			headers: { Cookie: `__Host-livekeeper_session=${token}` },
 		});
 		expect(res.status).toBe(200);
 		if (!res.body) throw new Error('本文がありません');

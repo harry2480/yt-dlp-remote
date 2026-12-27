@@ -165,7 +165,7 @@ B を受けて、本アプリは録画後の処理で、映像と音声の部分
 
 分かったこと：
 
-- 本アプリの画面を `http://127.0.0.1:3000` で開くと、ログインが `ORIGIN_NOT_ALLOWED`（403）で拒否される。常駐アプリは `YTLR_PUBLIC_ORIGIN` の Tailscale の URL だけを送信元として許可しているため。Mac からも Tailscale の URL で開く。
+- 本アプリの画面を `http://127.0.0.1:3000` で開くと、ログインが `ORIGIN_NOT_ALLOWED`（403）で拒否される。常駐アプリは `LIVEKEEPER_PUBLIC_ORIGIN` の Tailscale の URL だけを送信元として許可しているため。Mac からも Tailscale の URL で開く。
 - 2026-12-06 の夜、yt-dlp が YouTube から「Sign in to confirm you're not a bot」と拒否され、録画が `PROCESS_ERROR` で失敗した。端末から直接 yt-dlp を実行しても、どの動画でも同じだった。yt-dlp を 2026.08.19 から 2026.11.23 に更新しても解けず、約 2 時間後（12-07 1:52）には解けていた。同じ日に `--live-from-start` の試験で短時間に多くの取得をしたことが引き金になった可能性があるが、確かめていない。
 
 ### 3.5 画面ロック・配信開始待機・3 件同時録画の実機試験（2026-12-08）
@@ -213,7 +213,7 @@ macOS固有の機能（launchd、Tailscale、Keychain、スリープ制御）は
 
 ### 5.1 結合テストの DB
 
-結合テストは `apps/server/test/helpers/temp-database.ts` でテストごとに一時ディレクトリへ SQLite を作り、マイグレーションを適用してから使います。利用者の DB（`~/Library/Application Support/YouTubeLiveRecorder/` など）には触れません。CI では `pnpm test:integration` を `pnpm verify` の後に実行します。
+結合テストは `apps/server/test/helpers/temp-database.ts` でテストごとに一時ディレクトリへ SQLite を作り、マイグレーションを適用してから使います。利用者の DB（`~/Library/Application Support/LiveKeeper/` など）には触れません。CI では `pnpm test:integration` を `pnpm verify` の後に実行します。
 
 ### 5.2 E2E
 
@@ -238,36 +238,36 @@ pnpm exec playwright show-trace test-results/<テスト名>/trace.zip  # 失敗�
 
 #### 構成
 
-| ファイル                                   | 役割                                                                                                 |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `playwright.config.ts`                     | 端末（iPhone 13 相当・Chromium）、タイムゾーン（Asia/Tokyo）、サーバーの起動（`webServer`）          |
-| `tests/e2e/support/start-server.mjs`       | 一時ディレクトリを用意し、画面をビルドして、本番と同じ `node --import tsx src/main.ts` で起動する    |
-| `tests/e2e/support/mock-tool.mjs`          | 模擬の yt-dlp・FFmpeg・FFprobe（§2 の模擬を呼ぶ）。動画 ID の先頭 1 文字で録画の動作を選ぶ           |
-| `tests/e2e/support/configure-settings.mjs` | 起動前に一時 DB の設定を E2E 向けにする（最低空き容量）                                              |
-| `tests/e2e/support/environment.ts`         | ポート（空いているものを選ぶ。`YTLR_E2E_PORT` で固定）・一時ディレクトリ・テスト用の管理者パスワード |
-| `tests/e2e/support/fixtures.ts`            | 外部への通信の遮断、動画情報の取得の差し替え、ログインと後片付け                                     |
-| `tests/e2e/support/pages.ts`               | 画面の操作（ボトムナビ、録画・予約の登録、一覧の行の取り出し）                                       |
+| ファイル                                   | 役割                                                                                                       |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `playwright.config.ts`                     | 端末（iPhone 13 相当・Chromium）、タイムゾーン（Asia/Tokyo）、サーバーの起動（`webServer`）                |
+| `tests/e2e/support/start-server.mjs`       | 一時ディレクトリを用意し、画面をビルドして、本番と同じ `node --import tsx src/main.ts` で起動する          |
+| `tests/e2e/support/mock-tool.mjs`          | 模擬の yt-dlp・FFmpeg・FFprobe（§2 の模擬を呼ぶ）。動画 ID の先頭 1 文字で録画の動作を選ぶ                 |
+| `tests/e2e/support/configure-settings.mjs` | 起動前に一時 DB の設定を E2E 向けにする（最低空き容量）                                                    |
+| `tests/e2e/support/environment.ts`         | ポート（空いているものを選ぶ。`LIVEKEEPER_E2E_PORT` で固定）・一時ディレクトリ・テスト用の管理者パスワード |
+| `tests/e2e/support/fixtures.ts`            | 外部への通信の遮断、動画情報の取得の差し替え、ログインと後片付け                                           |
+| `tests/e2e/support/pages.ts`               | 画面の操作（ボトムナビ、録画・予約の登録、一覧の行の取り出し）                                             |
 
 サーバーの起動（`start-server.mjs`）は次のとおりです。本番の起動経路に E2E 専用の分岐は入れず、環境変数だけを差し替えます。
 
-1. 一時ディレクトリ（`$TMPDIR/ytlr-e2e-*`）に `data/`（DB・ログ、`YTLR_DATA_DIR`）・`recordings/`（`YTLR_RECORDINGS_DIR`）・`web/`（`YTLR_WEB_DIR`）・`bin/` を作る
-2. `bin/` に yt-dlp・ffmpeg・ffprobe のラッパーを書き、`YTLR_YTDLP_PATH` などに絶対パスで渡す。ラッパーは node を絶対パスで呼ぶ（サーバーは子プロセスの PATH を絞るため）
+1. 一時ディレクトリ（`$TMPDIR/livekeeper-e2e-*`）に `data/`（DB・ログ、`LIVEKEEPER_DATA_DIR`）・`recordings/`（`LIVEKEEPER_RECORDINGS_DIR`）・`web/`（`LIVEKEEPER_WEB_DIR`）・`bin/` を作る
+2. `bin/` に yt-dlp・ffmpeg・ffprobe のラッパーを書き、`LIVEKEEPER_YTDLP_PATH` などに絶対パスで渡す。ラッパーは node を絶対パスで呼ぶ（サーバーは子プロセスの PATH を絞るため）
 3. 画面を `web/` へビルドする（`apps/web/dist` は動いている本番が配信している可能性があるため触らない）
 4. `set-admin-password --stdin` でテスト用の管理者パスワードを一時 DB に設定する
 5. `configure-settings.mjs` が本番と同じ設定サービスで、最低空き容量を設定できる最小値（1GB）にする。手元や CI の空きが少なくても録画を始められるようにするため
-6. サーバーを `127.0.0.1:<ポート>` で起動する。ポートは設定の読み込み時に空いているものを OS に選ばせ（`YTLR_E2E_PORT` を指定すればそれを使う）、別の worktree の E2E と同時に動かしてもぶつからないようにする。`YTLR_PUBLIC_ORIGIN` は `http://127.0.0.1:<ポート>`
+6. サーバーを `127.0.0.1:<ポート>` で起動する。ポートは設定の読み込み時に空いているものを OS に選ばせ（`LIVEKEEPER_E2E_PORT` を指定すればそれを使う）、別の worktree の E2E と同時に動かしてもぶつからないようにする。`LIVEKEEPER_PUBLIC_ORIGIN` は `http://127.0.0.1:<ポート>`
 7. Playwright が終了の合図（SIGTERM）をプロセスグループに送ると、サーバーを止めて一時ディレクトリを消す
 
 Playwright の親プロセスが SIGKILL などで落ちると、サーバーや一時ディレクトリが残ることがあります。次で確かめて片付けます（一時ディレクトリには E2E のデータしか入っていません）。
 
 ```sh
 pgrep -fl 'tests/e2e/support/start-server.mjs|src/main.ts'   # 残ったプロセスを探す
-ps eww <PID> | grep -o 'YTLR_DATA_DIR=[^ ]*'                  # E2E のサーバーなら ytlr-e2e-* を指す
+ps eww <PID> | grep -o 'LIVEKEEPER_DATA_DIR=[^ ]*'                  # E2E のサーバーなら livekeeper-e2e-* を指す
 kill <PID>                                                    # SIGTERM で止める（サーバーは録画を止めてから終わる）
-ls -d "${TMPDIR:-/tmp}"/ytlr-e2e-*                           # 残った一時ディレクトリ。サーバーを止めてから消す
+ls -d "${TMPDIR:-/tmp}"/livekeeper-e2e-*                           # 残った一時ディレクトリ。サーバーを止めてから消す
 ```
 
-本番のサーバー（LaunchAgent）も `src/main.ts` で動くため、`pkill` でまとめて止めず、`YTLR_DATA_DIR` で E2E のサーバーだと確かめてから止めてください。
+本番のサーバー（LaunchAgent）も `src/main.ts` で動くため、`pkill` でまとめて止めず、`LIVEKEEPER_DATA_DIR` で E2E のサーバーだと確かめてから止めてください。
 
 模擬録画エンジンの動作は、テストで作る動画 ID（`uniqueVideoId()`）の先頭 1 文字で選びます。サーバーは秘密情報を渡さないよう子プロセスへ環境変数を引き継がない（要件定義 §15）ため、`MOCK_YTDLP_SCENARIO` はラッパーの中で決めます。
 

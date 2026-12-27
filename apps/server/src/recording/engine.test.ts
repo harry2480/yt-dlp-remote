@@ -28,8 +28,8 @@ const spec = {
 	quality: '1080p',
 	liveFromStart: true,
 	waitForLive: false,
-	outputTemplate: '/tmp/ytlr/rec-1/%(id)s.%(ext)s',
-	workingDirectory: '/tmp/ytlr/rec-1',
+	outputTemplate: '/tmp/livekeeper/rec-1/%(id)s.%(ext)s',
+	workingDirectory: '/tmp/livekeeper/rec-1',
 } as const;
 
 describe('createSpawnRecordingEngine', () => {
@@ -41,7 +41,7 @@ describe('createSpawnRecordingEngine', () => {
 		expect(call?.file).toBe('/opt/homebrew/bin/yt-dlp');
 		expect(call?.options.shell).toBe(false);
 		expect(call?.options.detached).toBe(true);
-		expect(call?.options.cwd).toBe('/tmp/ytlr/rec-1');
+		expect(call?.options.cwd).toBe('/tmp/livekeeper/rec-1');
 		expect(call?.args).toContain('--ignore-config');
 		expect(call?.args.at(-2)).toBe('--');
 		expect(call?.args.at(-1)).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');

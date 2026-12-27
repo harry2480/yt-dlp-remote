@@ -94,9 +94,9 @@ YouTube側の仕様変更で、yt-dlpが動作しなくなることがありま�
 ### 2.11 サービスが起動しない・起動をやめた（再起動ループの抑制）
 
 - LaunchAgent は異常終了のときだけ 30 秒おいて再起動し、10 分間に 5 回異常終了すると起動をやめます（[operations.md](operations.md) §1.1）。
-- 起動をやめたときは、アプリケーションログに `RESTART_LOOP_DETECTED` が残り、`~/Library/Logs/YouTubeLiveRecorder/launchd/stderr.log` にも理由が書かれます。
+- 起動をやめたときは、アプリケーションログに `RESTART_LOOP_DETECTED` が残り、`~/Library/Logs/LiveKeeper/launchd/stderr.log` にも理由が書かれます。
 - 異常終了の原因は、その前のアプリケーションログと `launchd/stderr.log` で確かめます（設定の誤り、ポートの重複、依存パッケージの不足など）。
-- 原因を直したら、`launchctl kickstart -k gui/$(id -u)/com.local.youtube-live-recorder` で起動し直します。
+- 原因を直したら、`launchctl kickstart -k gui/$(id -u)/com.local.livekeeper` で起動し直します。
 - plist の node や yt-dlp のパスが古くなっている場合は、`scripts/install/install-launchagent.sh --load` で作り直して登録し直します。
 
 ### 2.12 Tailscaleが切断された
@@ -122,7 +122,7 @@ YouTube側の仕様変更で、yt-dlpが動作しなくなることがありま�
 - 「この形式（mkv など）はブラウザで再生できません」と表示される：コンテナかコーデックがブラウザで再生できない形式です（直接配信するのは、mp4・m4v・mov・webm で、コーデックが分かっていれば H.264・HEVC・VP8・VP9・AV1 のもの）。トランスコードはしないので、「ダウンロード」で保存するか、Mac 上で再生します。
 - 再生ボタンを押すと「再生できませんでした」と表示される：端末のブラウザが映像のコーデック（VP9・AV1 など）に対応していない可能性があります。ダウンロードするか、Mac 上で再生します。
 - 録画中・後処理中は、再生とダウンロードのボタンを表示しません（API では `409`）。録画が終わるのを待ちます。
-- 「ファイルが見つかりません」と表示される：Mac 上でファイルが移動・削除されています（`FILE_MISSING`）。保存先（`~/Movies/YouTubeLiveRecorder/`）を確認します。
+- 「ファイルが見つかりません」と表示される：Mac 上でファイルが移動・削除されています（`FILE_MISSING`）。保存先（`~/Movies/LiveKeeper/`）を確認します。
 
 ### 2.16 ホーム画面のアプリ（PWA）で困ったとき【未検証】
 

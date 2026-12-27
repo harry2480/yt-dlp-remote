@@ -70,7 +70,7 @@ export function tailscaleCardNeedsAttention(
 }
 
 /**
- * ダッシュボードの Tailscale のカードの中身。公開オリジン（YTLR_PUBLIC_ORIGIN）の警告は、
+ * ダッシュボードの Tailscale のカードの中身。公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）の警告は、
  * Tailscale の状態を確認できたかに関係なく出す（§15.4）
  */
 export function TailscaleCardBody({
@@ -85,7 +85,8 @@ export function TailscaleCardBody({
 			{status ? <TailscaleStatus status={status} /> : '確認できません'}
 			{!publicOriginConfigured && (
 				<p className="font-normal text-destructive text-xs">
-					公開オリジン（YTLR_PUBLIC_ORIGIN）が未設定です。Mac で設定してサーバーを再起動してください
+					公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）が未設定です。Mac
+					で設定してサーバーを再起動してください
 				</p>
 			)}
 		</>

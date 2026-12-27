@@ -87,7 +87,7 @@ describe('システム・設定 API', () => {
 			logger,
 			appVersion: '0.1.0',
 			startedAt: new Date(Date.now() - 90_000),
-			storageRoot: '/Users/example/Movies/YouTubeLiveRecorder',
+			storageRoot: '/Users/example/Movies/LiveKeeper',
 			storage:
 				options.storage === false
 					? undefined
@@ -199,7 +199,7 @@ describe('システム・設定 API', () => {
 			expect(JSON.stringify(res.body)).not.toMatch(/AUTHSECRET|100\.64\.0\.9/);
 		});
 
-		it('公開オリジン（YTLR_PUBLIC_ORIGIN）を設定しているかを返す', async () => {
+		it('公開オリジン（LIVEKEEPER_PUBLIC_ORIGIN）を設定しているかを返す', async () => {
 			const unset = await request(setup(), 'GET', '/api/v1/system');
 			expect(unset.body.publicOriginConfigured).toBe(false);
 			const configured = createApp({
@@ -248,7 +248,7 @@ describe('システム・設定 API', () => {
 			const res = await request(setup(), 'GET', '/api/v1/system/storage');
 			expect(res.status).toBe(200);
 			expect(res.body).toEqual({
-				root: '/Users/example/Movies/YouTubeLiveRecorder',
+				root: '/Users/example/Movies/LiveKeeper',
 				freeBytes: 50 * GB,
 				minimumFreeBytes: 10 * GB,
 				requiredBytes: 11 * GB,

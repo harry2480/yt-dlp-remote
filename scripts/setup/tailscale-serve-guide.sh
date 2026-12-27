@@ -4,9 +4,9 @@
 # Usage: scripts/setup/tailscale-serve-guide.sh
 set -euo pipefail
 
-port="${YTLR_PORT:-3000}"
+port="${LIVEKEEPER_PORT:-3000}"
 if ! [[ "$port" =~ ^[0-9]{1,5}$ ]]; then
-	echo "YTLR_PORT が正しくありません（数字で指定してください）" >&2
+	echo "LIVEKEEPER_PORT が正しくありません（数字で指定してください）" >&2
 	exit 2
 fi
 

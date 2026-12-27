@@ -15,7 +15,7 @@ export function AppLayout() {
 	return (
 		<div className="min-h-dvh bg-background text-foreground md:flex">
 			<aside className="hidden w-56 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground md:flex">
-				<div className="px-4 py-5 font-bold">YouTube Live Recorder</div>
+				<div className="px-4 py-5 font-bold">LiveKeeper</div>
 				<nav aria-label="メインメニュー">
 					<ul className="space-y-1 px-2">
 						{NAV_ITEMS.map((item) => (

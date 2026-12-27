@@ -42,9 +42,9 @@ export default defineConfig({
 		stdout: 'ignore',
 		stderr: 'pipe',
 		env: {
-			YTLR_E2E_ROOT: E2E_ROOT,
-			YTLR_E2E_PORT: String(E2E_PORT),
-			YTLR_E2E_ADMIN_PASSWORD: ADMIN_PASSWORD,
+			LIVEKEEPER_E2E_ROOT: E2E_ROOT,
+			LIVEKEEPER_E2E_PORT: String(E2E_PORT),
+			LIVEKEEPER_E2E_ADMIN_PASSWORD: ADMIN_PASSWORD,
 		},
 	},
 });

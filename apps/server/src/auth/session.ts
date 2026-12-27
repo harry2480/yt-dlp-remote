@@ -10,7 +10,7 @@ import { readSettings } from '../services/settings-service';
  */
 
 /** セッション Cookie の名前。__Host- 接頭辞で Secure・Path=/・Domain なしを強制する */
-export const SESSION_COOKIE_NAME = 'ytlr_session';
+export const SESSION_COOKIE_NAME = 'livekeeper_session';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 

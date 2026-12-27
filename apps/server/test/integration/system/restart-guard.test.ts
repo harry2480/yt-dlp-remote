@@ -35,14 +35,14 @@ describe('再起動ループの抑制（サーバーのプロセス）', () => {
 	let child: ChildProcess | undefined;
 
 	beforeEach(async () => {
-		root = mkdtempSync(path.join(os.tmpdir(), 'ytlr-restart-'));
+		root = mkdtempSync(path.join(os.tmpdir(), 'livekeeper-restart-'));
 		env = {
 			PATH: process.env.PATH,
 			HOME: root,
-			YTLR_DATA_DIR: path.join(root, 'data'),
-			YTLR_RECORDINGS_DIR: path.join(root, 'recordings'),
-			YTLR_PORT: String(await freePort()),
-			YTLR_YTDLP_PATH: '/nonexistent/yt-dlp',
+			LIVEKEEPER_DATA_DIR: path.join(root, 'data'),
+			LIVEKEEPER_RECORDINGS_DIR: path.join(root, 'recordings'),
+			LIVEKEEPER_PORT: String(await freePort()),
+			LIVEKEEPER_YTDLP_PATH: '/nonexistent/yt-dlp',
 		};
 	});
 
@@ -78,7 +78,7 @@ describe('再起動ループの抑制（サーバーのプロセス）', () => {
 		const deadline = Date.now() + 20_000;
 		while (Date.now() < deadline) {
 			try {
-				const response = await fetch(`http://127.0.0.1:${env.YTLR_PORT}/api/v1/health`);
+				const response = await fetch(`http://127.0.0.1:${env.LIVEKEEPER_PORT}/api/v1/health`);
 				if (response.ok) return;
 			} catch {
 				// 起動を待つ
@@ -122,7 +122,7 @@ describe('再起動ループの抑制（サーバーのプロセス）', () => {
 		// ログの置き場所にファイルを置き、ディレクトリを作れないようにする
 		const blocked = path.join(root, 'blocked-log');
 		writeFileSync(blocked, '');
-		env.YTLR_LOG_DIR = blocked;
+		env.LIVEKEEPER_LOG_DIR = blocked;
 
 		const { exited } = start();
 		const result = await exited;
@@ -144,7 +144,7 @@ describe('再起動ループの抑制（サーバーのプロセス）', () => {
 
 	it('起動に失敗して異常終了したときは記録を残す', async () => {
 		// 待受ポートを使えないようにして、起動を失敗させる
-		env.YTLR_PORT = '70000';
+		env.LIVEKEEPER_PORT = '70000';
 		const { exited } = start();
 		const result = await exited;
 		expect(result.code).toBe(1);

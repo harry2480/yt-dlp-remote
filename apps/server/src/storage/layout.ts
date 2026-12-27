@@ -27,19 +27,19 @@ const MAX_SEQUENCE = 1_000;
 
 const RECORDING_ID = /^[A-Za-z0-9-]{1,64}$/;
 
-/** 録画データの保存先ルート。既定は ~/Movies/YouTubeLiveRecorder。YTLR_RECORDINGS_DIR で変更できる */
+/** 録画データの保存先ルート。既定は ~/Movies/LiveKeeper。LIVEKEEPER_RECORDINGS_DIR で変更できる */
 export function resolveStorageRoot(
 	env: NodeJS.ProcessEnv = process.env,
 	home: string = os.homedir(),
 ): string {
-	const configured = env.YTLR_RECORDINGS_DIR;
+	const configured = env.LIVEKEEPER_RECORDINGS_DIR;
 	if (configured) {
 		if (!path.isAbsolute(configured)) {
-			throw new Error('YTLR_RECORDINGS_DIR は絶対パスで指定してください');
+			throw new Error('LIVEKEEPER_RECORDINGS_DIR は絶対パスで指定してください');
 		}
 		return path.resolve(configured);
 	}
-	return path.join(home, 'Movies', 'YouTubeLiveRecorder');
+	return path.join(home, 'Movies', 'LiveKeeper');
 }
 
 /**

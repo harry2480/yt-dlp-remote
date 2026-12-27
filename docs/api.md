@@ -96,7 +96,7 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
 
 - セットアップコマンドとサーバーの起動時に、データのルートと `database/` を 0700、DB ファイルと存在する `-wal`・`-shm` を 0600 にします（既存のものも絞ります）。
 - パスワードは 12〜256 文字。Argon2id（m=19456, t=2, p=1）のハッシュだけを `settings` に保存します。Mac 上のコマンドで再設定すると、既存のセッションと API トークンはすべて失効します（画面からの変更は下記）。
-- `POST /auth/login`（`{ "password": "..." }`）に成功すると `__Host-ytlr_session` Cookie（HttpOnly・Secure・SameSite=Strict・Path=/、有効期限は設定 `session_expiration`、既定 30 日）を発行します。応答の `expiresAt` はその期限です。DB にはトークンの SHA-256 ハッシュだけを保存します。
+- `POST /auth/login`（`{ "password": "..." }`）に成功すると `__Host-livekeeper_session` Cookie（HttpOnly・Secure・SameSite=Strict・Path=/、有効期限は設定 `session_expiration`、既定 30 日）を発行します。応答の `expiresAt` はその期限です。DB にはトークンの SHA-256 ハッシュだけを保存します。
 - 失敗が 15 分間に 5 回に達すると、`429`（`TOO_MANY_LOGIN_ATTEMPTS`、`Retry-After` 付き）を返します。照合中の試行も回数に含めるので、並列に送っても上限を超えて照合されません。単一ユーザーのため接続元を問わず合算します。そのため、Tailnet 内の別の端末からの失敗で管理者が一時的にログインできなくなることがあります。このリスクは受け入れる設計です。急いで解除する場合はサーバーを再起動します（回数はメモリ上でだけ数えています）。
 - パスワードは Unicode の NFC に正規化してから照合します（端末による濁点などの表現の違いを吸収します）。
 - 管理者パスワードが未登録の場合と、保存されたハッシュが壊れていて照合できない場合は `503`（`ADMIN_NOT_CONFIGURED`）を返します。照合できない場合は失敗回数に数えず、security ログに `ADMIN_HASH_INVALID` を残します。
@@ -112,14 +112,14 @@ printf '%s' "$PASSWORD" | pnpm --filter server admin:set-password --stdin
   - `POST /auth/reset-password`（`{ "recoveryCode": "...", "newPassword": "..." }`）はログインせずに使えます。成功すると `204` を返し、復旧コードを使えなくし、すべてのセッションを失効させます。API トークンは失効させません。コードは大文字・小文字、ハイフン・空白の有無を問いません。コードが違う・未発行のときは `400`（`INVALID_RECOVERY_CODE`）で、ログインと同じ試行回数制限で数えます。新しいパスワードの長さ違反は `400`（`PASSWORD_POLICY`、コードは消費しない）。
   - 復旧コードも無くした場合は、Mac 上で `pnpm --filter server admin:set-password` を実行して再設定します（すべてのセッション・API トークン・復旧コードが失効します）。
 - 変更系リクエスト（GET / HEAD / OPTIONS 以外）は、`Origin` のホストがリクエスト先と一致する場合だけ受け付けます。`Origin` が無い場合は `Sec-Fetch-Site` が `same-origin` / `none` のときだけ受け付け、それ以外は `403`（`ORIGIN_NOT_ALLOWED`）を返し、security ログに記録します（§15.4）。
-- 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `YTLR_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。未設定のときは、起動時に security ログへ警告（`PUBLIC_ORIGIN_NOT_SET`）を残し、`GET /system` の `publicOriginConfigured` を `false` にします。
+- 公開オリジン（例：`https://<mac>.<tailnet>.ts.net`）を設定すると、`Origin` がそれと完全に一致する場合だけ受け付けます。スキームまで比較し、Host ヘッダーは信用しません（DNS リバインディング対策）。公開オリジンは起動時に環境変数 `LIVEKEEPER_PUBLIC_ORIGIN`（カンマ区切りで複数可）から読みます。未設定のときは、起動時に security ログへ警告（`PUBLIC_ORIGIN_NOT_SET`）を残し、`GET /system` の `publicOriginConfigured` を `false` にします。
 
 ### 2.1 APIトークン
 
 iOS ショートカットなどから、最小限の権限で録画・予約を登録するためのトークンです（§15.3、§9.7）。
 
 - 発行・一覧・失効（`/auth/tokens`）はセッションでだけ使えます。API トークンでトークンを発行・失効することはできません（`403`）。
-- `POST /auth/tokens`（`{ "name": "iPhone", "scopes": ["recordings:create"], "expiresInDays": 365 }`）は `201` を返し、平文のトークン（`token`、`ytlr_` で始まる 48 文字）をこの応答でだけ返します（`Cache-Control: no-store`）。DB にはトークンの SHA-256 ハッシュだけを保存します。
+- `POST /auth/tokens`（`{ "name": "iPhone", "scopes": ["recordings:create"], "expiresInDays": 365 }`）は `201` を返し、平文のトークン（`token`、`livekeeper_` で始まる 48 文字）をこの応答でだけ返します（`Cache-Control: no-store`）。DB にはトークンの SHA-256 ハッシュだけを保存します。
   - `name`：1〜100 文字
   - `scopes`：下表から 1 つ以上（重複は不可）
   - `expiresInDays`：1〜3650 日。省略すると 365 日。無期限のトークンは発行しません。
@@ -133,7 +133,7 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 - 不正なトークンの警告（security ログの `API_TOKEN_INVALID`）は 1 分に 1 件に間引き、間引いた件数を `suppressedCount` に残します。
 - API トークンで使える詳細の API（`/:id`）は、ID が UUID の形式のものに限ります。将来 1 段の API を足しても、表に載せない限りトークンでは使えません。
 - API トークンの要求（`Authorization` ヘッダー付き）は Origin 検証の対象外です。ブラウザは別オリジンから `Authorization` ヘッダーを付けて送れず（CORS を許可していない）、認証に Cookie を使わないため CSRF になりません。ログインなどセッションなしで使える API は、ヘッダーがあっても従来どおり Origin を検証します。
-- トークンの平文・失敗時の値はログに出しません。`ytlr_` で始まる文字列はマスキングの対象です。
+- トークンの平文・失敗時の値はログに出しません。`livekeeper_` で始まる文字列はマスキングの対象です。
 
 | スコープ            | 使える API                               |
 | ------------------- | ---------------------------------------- |
@@ -324,12 +324,12 @@ iOS ショートカットなどから、最小限の権限で録画・予約を�
 
 - `GET /health`：認証なしで応答します（監視・起動確認のため）。DB を読めれば `200` と `{ "status": "ok" }`、読めなければ `503` と `{ "status": "error" }` を返します。構成や内部の情報は含めません（Tailscale の接続状態・保存先のパス・依存ツールの状態も含めません）。
 - `GET /system`：`version`、`serverTime`（UTC）、`timezone`、`startedAt`、`uptimeSeconds`、`nodeVersion`、`platform`、`activeRecordings`（未終了の録画数）、`power`、`tailscale`、`publicOriginConfigured` を返します。
-  - `publicOriginConfigured`：公開オリジン（`YTLR_PUBLIC_ORIGIN`）を設定しているか。`false` なら、画面の Tailscale の欄に設定を促す警告を出します（§2）。
+  - `publicOriginConfigured`：公開オリジン（`LIVEKEEPER_PUBLIC_ORIGIN`）を設定しているか。`false` なら、画面の Tailscale の欄に設定を促す警告を出します（§2）。
   - `power` は電源とスリープ防止の状態（§16.3）です：`{ onBattery, batteryPercent, mode, preventOnBattery, active }`。`onBattery`・`batteryPercent` は調べられなければ `null` です。`active` は caffeinate でスリープを防いでいるかどうかです。スリープ防止を動かしていない場合（テストなど）は `power: null` です。
   - `tailscale` は Tailscale の状態（要件定義 §11.5・§22.3）です：`{ state, backendState, cliFound, serve, funnel, dnsName, serveCommand, checkedAt }`。Tailscale を調べない構成（テストなど）では `tailscale: null` です。
     - `state`：`connected`（接続中）・`disconnected`（ログインしていない・停止中など）・`unknown`（CLI が無い、実行に失敗した、出力を読めない）。`backendState` は CLI が返した状態名（例：`Running`、`NeedsLogin`、`Stopped`）で、読めなければ `null` です。`cliFound` は tailscale の CLI が決まった場所に見つかったかどうかです。
     - `serve`：Tailscale Serve がこのサーバーのポートへ転送しているか（`configured` / `not_configured` / `unknown`）。`funnel`：Tailscale Funnel が有効か（`off` / `on` / `unknown`）。接続していないときは、どちらも `unknown` です。
-    - `dnsName`：この Mac の Tailnet 上の名前（例：`mac.example.ts.net`）。アクセス URL と `YTLR_PUBLIC_ORIGIN` の案内に使います。読めなければ `null` です。Tailnet 名を含むため、認証の無い `/health` には出しません。
+    - `dnsName`：この Mac の Tailnet 上の名前（例：`mac.example.ts.net`）。アクセス URL と `LIVEKEEPER_PUBLIC_ORIGIN` の案内に使います。読めなければ `null` です。Tailnet 名を含むため、認証の無い `/health` には出しません。
     - `serveCommand`：Serve を設定するコマンド（例：`tailscale serve --bg 3000`）。画面で案内するだけで、サーバーからは実行しません。
     - CLI（`tailscale status --json`・`tailscale serve status --json`）はシェルを介さず絶対パスで起動し、3 秒で打ち切ります。結果は 30 秒間使い回し、期限が切れたあとは確かめ直している間も前回の結果を返します（`checkedAt` は確かめた時刻）。CLI の出力（IP アドレス・認証 URL など）はそのまま返さず、上の項目だけを取り出します。CLI の失敗で応答を失敗にはしません。
     - macOS 版の CLI の出力形式（`BackendState`・`Self.DNSName`・Serve 設定の `Web`・`AllowFunnel`・`Foreground`）は公開されている CLI の JSON に合わせたもので、実機では確かめていません。【未検証】（#58）

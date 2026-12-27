@@ -15,8 +15,8 @@ describe('データディレクトリと DB ファイルの権限（docs/securit
 	let paths: ReturnType<typeof resolveAppPaths>;
 
 	beforeEach(() => {
-		base = mkdtempSync(path.join(tmpdir(), 'ytlr-perm-'));
-		paths = resolveAppPaths({ YTLR_DATA_DIR: path.join(base, 'data') });
+		base = mkdtempSync(path.join(tmpdir(), 'livekeeper-perm-'));
+		paths = resolveAppPaths({ LIVEKEEPER_DATA_DIR: path.join(base, 'data') });
 	});
 
 	afterEach(() => {

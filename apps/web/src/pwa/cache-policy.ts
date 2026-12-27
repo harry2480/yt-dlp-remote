@@ -5,7 +5,7 @@
  * Service Worker の外でもテストできるよう、ブラウザの API に頼らない関数にする。
  */
 
-const CACHE_PREFIX = 'ytlr-static-';
+const CACHE_PREFIX = 'livekeeper-static-';
 /**
  * 版はビルドごとに変わる（vite.config.ts の __BUILD_ID__）。デプロイのたびに sw.js の中身が変わって
  * 更新が入り、インストールで取り直し、有効化のときに古い版のキャッシュ（古い assets/ を含む）を消す

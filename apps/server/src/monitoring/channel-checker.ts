@@ -54,8 +54,7 @@ const STDERR_TAIL_LIMIT = 4_000;
 
 type Aborted = { ok: false; code: 'aborted'; detail: null };
 type StoppedOutcome =
-	| Aborted
-	| { ok: false; code: 'spawn_failed' | 'timeout' | 'output_too_large'; detail: null };
+	Aborted | { ok: false; code: 'spawn_failed' | 'timeout' | 'output_too_large'; detail: null };
 type CommandOutput = { exitCode: number | null; stdout: string; stderr: string };
 
 export function createYtDlpChannelChecker(

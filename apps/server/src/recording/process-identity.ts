@@ -13,9 +13,7 @@ const START_TIME_TOLERANCE_MS = 1_000;
 
 /** ps で調べた結果。ps 自体の失敗（error）と、プロセスが無いこと（not_found）を区別する */
 export type ProcessInspection =
-	| { state: 'running'; startedAt: Date }
-	| { state: 'not_found' }
-	| { state: 'error' };
+	{ state: 'running'; startedAt: Date } | { state: 'not_found' } | { state: 'error' };
 
 export type ProcessInspector = {
 	inspect(pid: number): Promise<ProcessInspection>;

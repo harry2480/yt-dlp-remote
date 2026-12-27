@@ -50,9 +50,7 @@ export function settingRange(field: NumberField): { min: number; max: number } {
 }
 
 type NumberCommit =
-	| { kind: 'unchanged' }
-	| { kind: 'invalid'; message: string }
-	| { kind: 'change'; value: number };
+	{ kind: 'unchanged' } | { kind: 'invalid'; message: string } | { kind: 'change'; value: number };
 
 /**
  * 入力欄の文字列から、保存する値を決める。

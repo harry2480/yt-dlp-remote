@@ -465,6 +465,8 @@ describe('チャンネル監視と自動録画', () => {
 			engine: createMockEngine('normal'),
 			logger,
 			storageRoot: t.dir,
+			// 監視と同じ時計を使う。実際の日時だと、固定した日付を過ぎてから待機期限切れ（missed）になる
+			now: () => clock.now,
 			// ワーカーの周期では間に合わない間隔にして、監視からの通知で起動することを確かめる
 			pollIntervalMs: 60_000,
 		});
@@ -809,6 +811,8 @@ describe('チャンネル監視と自動録画', () => {
 				engine: createMockEngine('long'),
 				logger,
 				storageRoot: t.dir,
+				// 監視と同じ時計を使う。実際の日時だと、固定した日付を過ぎてから待機期限切れ（missed）になる
+				now: () => clock.now,
 				pollIntervalMs: 60_000,
 			});
 			worker.start();
